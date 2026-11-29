@@ -44,16 +44,18 @@ def active_names(db: Session) -> list[str]:
     return [league.name for league in ordered(db, active_only=True)]
 
 
-def usage_counts(db: Session) -> dict[str, int]:
-    """Matches per exact level text."""
-    return {level: n for level, n in db.execute(select(Match.level, func.count()).group_by(Match.level))}
+def usage_counts(db: Session, *, standalone: bool = False) -> dict[str, int]:
+    """Matches per exact level text; with `standalone` the clips without a match instead."""
+    return {level: n for level, n in db.execute(
+        select(Match.level, func.count()).where(Match.standalone.is_(standalone)).group_by(Match.level))}
 
 
 def filter_levels(db: Session) -> list[str]:
     """Leagues in admin order (inactive too), then legacy match levels that are not in the list."""
     names = [league.name for league in ordered(db)]
     known = set(names)
-    legacy = {lv.strip() for lv in db.scalars(select(Match.level).distinct()) if lv and lv.strip()} - known
+    legacy = {lv.strip() for lv in db.scalars(select(Match.level).where(Match.standalone.is_(False)).distinct())
+              if lv and lv.strip()} - known
     return [*names, *sorted(legacy, key=lambda lv: (normalize(lv), lv))]
 
 
@@ -145,11 +147,13 @@ def set_active(db: Session, league: League, active: bool) -> None:
 
 def delete(db: Session, league: League) -> None:
     """A league used by matches can only be deactivated."""
-    used = usage_counts(db).get(league.name, 0)
-    if used:
+    used, clips = usage_counts(db).get(league.name, 0), usage_counts(db, standalone=True).get(league.name, 0)
+    if used or clips:
+        where = f"w meczach ({used})" + (f" i w klipach bez meczu ({clips})" if clips else "") if used else \
+            f"w klipach bez meczu ({clips})"
         raise LeagueInUseError(
-            f"Liga „{league.name}” jest użyta w meczach ({used}) — nie można jej usunąć, tylko dezaktywować "
-            "(znika z wyboru w formularzu meczu, a istniejące mecze dalej ją pokazują).")
+            f"Liga „{league.name}” jest użyta {where} — nie można jej usunąć, tylko dezaktywować "
+            "(znika z wyboru w formularzach, a istniejące mecze i klipy dalej ją pokazują).")
     db.delete(league)
     db.flush()
     renumber(db)

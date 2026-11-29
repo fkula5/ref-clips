@@ -7,14 +7,14 @@ from app.models import Clip, Comment, Match, MatchScoresheet, PeriodMark, ShareL
 
 def get_match(match_id: int, db: Session = Depends(get_db)) -> Match:
     match = db.get(Match, match_id)
-    if match is None:
+    if match is None or match.standalone:  # the carrier of a clip without a match is not a match page
         raise HTTPException(404, "Nie ma takiego meczu")
     return match
 
 
 def get_video(video_id: int, db: Session = Depends(get_db)) -> Video:
     video = db.get(Video, video_id)
-    if video is None:
+    if video is None or video.match.standalone:  # the file of a clip without a match is not a recording
         raise HTTPException(404, "Nie ma takiego nagrania")
     return video
 

@@ -292,6 +292,7 @@ def _leagues_page(request: Request, db: Session, *, status_code: int = 200, erro
                   new_name: str = "", edit_values: dict[int, str] | None = None):
     return render_admin(request, db, "admin_leagues.html", status_code=status_code, error=error,
                         items=leagues.ordered(db), used=leagues.usage_counts(db),
+                        clips_used=leagues.usage_counts(db, standalone=True),
                         new_name=new_name, edit_values=edit_values or {})
 
 

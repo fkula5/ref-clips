@@ -21,7 +21,7 @@
 <h2>Lista lig</h2>
 {% if not items %}<p class="muted">Brak lig — w formularzu meczu nie będzie z czego wybierać.</p>{% else %}
 <table class="responsive categories-table">
-  <thead><tr><th>Nazwa</th><th>Mecze</th><th>Stan</th><th></th></tr></thead>
+  <thead><tr><th>Nazwa</th><th>Mecze</th><th>Klipy bez meczu</th><th>Stan</th><th></th></tr></thead>
   <tbody>
   {% for lg in items %}
     <tr class="{{ 'inactive' if not lg.is_active }}" data-league="{{ lg.name }}">
@@ -31,6 +31,7 @@
         <input form="lg-{{ lg.id }}" name="name" required maxlength="100" aria-label="Nazwa ligi" value="{{ edit_values.get(lg.id, lg.name) }}">
       </td>
       <td data-label="Mecze">{{ used.get(lg.name, 0) }}</td>
+      <td data-label="Klipy bez meczu">{{ clips_used.get(lg.name, 0) }}</td>
       <td data-label="Stan">{% if lg.is_active %}<span class="badge ready">aktywna</span>{% else %}<span class="badge error">nieaktywna</span>{% endif %}</td>
       <td class="actions-cell"><div class="table-actions">
         <button form="lg-{{ lg.id }}" class="btn small primary">Zapisz</button>
@@ -42,7 +43,7 @@
         {% else %}
           <form method="post" action="/admin/leagues/{{ lg.id }}/active" class="inline">{{ csrf_input() }}<input type="hidden" name="active" value="1"><button class="btn small">Aktywuj</button></form>
         {% endif %}
-        {% if not used.get(lg.name, 0) %}
+        {% if not used.get(lg.name, 0) and not clips_used.get(lg.name, 0) %}
           <form method="post" action="/admin/leagues/{{ lg.id }}/delete" class="inline" onsubmit='return confirm({{ ("Usunąć ligę „" ~ lg.name ~ "”?")|tojson }})'>
             {{ csrf_input() }}<button class="btn small danger">Usuń</button></form>
         {% endif %}

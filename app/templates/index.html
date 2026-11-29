@@ -5,7 +5,10 @@
 {% block content %}
 <div class="row between">
   <h1>Mecze</h1>
-  {% if perm.can_create_match(user) %}<a class="btn primary" href="/matches/new">+ Nowy mecz</a>{% endif %}
+  <div class="row">
+    {% if perm.can_add_standalone_clip(user) %}<a class="btn" href="/clips/new">+ Klip bez meczu</a>{% endif %}
+    {% if perm.can_create_match(user) %}<a class="btn primary" href="/matches/new">+ Nowy mecz</a>{% endif %}
+  </div>
 </div>
 
 {# Plain GET form (works without JS); HTMX only refreshes the list without reloading the page. #}

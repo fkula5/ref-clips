@@ -137,3 +137,33 @@ def make_upload(db, user, match, *, size=10_000, offset=0, silent_minutes=0.0, r
     db.commit()
     storage.open_update(uploads.part_key(up.id)).close()
     return up
+
+
+def make_standalone_clip(db, author, *, league="II liga", function="CC", referee=None, category="kroki",
+                         tag_ids=(), description="", cut=True):
+    """A clip without a match as the app leaves it after conversion: the carrier match, a ready video and (with
+    `cut`) a clip file, without ffmpeg. `referee` is a User or a typed name; `function="crew"` is the whole crew.
+    """
+    from app import standalone
+
+    who = referee if referee is not None else author
+    details = standalone.Details(
+        league=league, function=function, user_id=who.id if isinstance(who, User) else None,
+        name=None if isinstance(who, User) else who, category_id=category_named(db, category),
+        custom_category=None, description=description, tag_ids=list(tag_ids))
+
+    def video_for(match):
+        video = Video(match_id=match.id, status="ready", duration=20.0, fps=25, created_by=author.id)
+        db.add(video)
+        db.flush()
+        return video
+
+    _match, video, clip = standalone.create_clip(db, author, details, video_for)
+    db.commit()
+    if cut:
+        key = f"clips/{clip.id}_v1.mp4"
+        with storage.open_write(key) as fh:
+            fh.write(b"fakeclip")
+        clip.clip_path, clip.clip_version, clip.status = key, 1, "cut"
+        db.commit()
+    return clip

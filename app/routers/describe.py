@@ -6,7 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app import permissions, services, tags
+from app import permissions, services, standalone, tags
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match
@@ -25,7 +25,7 @@ def scope_video(match: Match, video_id: int | None):
 
 
 def form_values(clip: Clip) -> dict:
-    return {"official": "team" if clip.whole_team else str(clip.official_id or ""),
+    return {**(standalone.form_values(clip) if clip.match.standalone else {}), "official": "team" if clip.whole_team else str(clip.official_id or ""),
             "tag_ids": [str(t.id) for t in clip.tags],
             "category_id": str(clip.category_id or ""),
             "custom_category": clip.custom_category or "",

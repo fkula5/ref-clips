@@ -592,3 +592,26 @@ def test_tags_migration_is_additive_and_cascades_both_ways(tmp_path):
         assert conn.execute(text("SELECT count(*) FROM tags")).scalar() == 1
     command.downgrade(cfg, "mvp0017")
     assert not {"tags", "clip_tags"} & set(inspect(create_engine(url)).get_table_names())
+
+
+def test_standalone_flag_migration_keeps_matches_and_downgrade_drops_carriers(tmp_path):
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "mvp0018")
+    engine = create_engine(url)
+    assert "standalone" not in {c["name"] for c in inspect(engine).get_columns("matches")}
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO matches (id, date, level, team_a_name, team_a_color, team_b_name, team_b_color) "
+                          "VALUES (1, '2026-10-28', 'II liga', 'A', '', 'B', '')"))
+    command.upgrade(cfg, "head")
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT standalone FROM matches WHERE id = 1")).scalar() == 0
+        conn.execute(text("INSERT INTO matches (id, date, level, team_a_name, team_a_color, team_b_name, team_b_color, "
+                          "standalone) VALUES (2, '2026-11-01', 'II liga', '', '', '', '', 1)"))
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+    command.downgrade(cfg, "mvp0018")
+    assert "standalone" not in {c["name"] for c in inspect(create_engine(url)).get_columns("matches")}
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT id FROM matches")).scalars().all() == [1]

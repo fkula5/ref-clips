@@ -213,7 +213,7 @@ def collect(db: Session, user: User, pref: EmailPreference | None, since: dateti
     if "new_match_in_groups" in events:
         for match in db.scalars(select(Match).where(
                 Match.id.in_(_coached_matches(user.id)), Match.created_at > since, Match.created_at <= until,
-                or_(Match.created_by.is_(None), Match.created_by != user.id))):
+                Match.standalone.is_(False), or_(Match.created_by.is_(None), Match.created_by != user.id))):
             block(match).new_match = True
 
     kinds = []
@@ -263,7 +263,11 @@ def collect(db: Session, user: User, pref: EmailPreference | None, since: dateti
 
 
 def _section(b: _MatchBlock, texts: dict[int, str], base: str) -> Section:
-    match, match_url = b.match, f"{base}/matches/{b.match.id}"
+    match = b.match
+    if match.standalone:  # no match page: the section points at the clip
+        match_url = f"{base}/clips/{match.clips[0].id}" if match.clips else f"{base}/clips"
+    else:
+        match_url = f"{base}/matches/{match.id}"
     entries = []
     if b.new_match:
         crew = ", ".join(o.label for o in match.officials) or "brak"
@@ -295,7 +299,7 @@ def _section(b: _MatchBlock, texts: dict[int, str], base: str) -> Section:
                              f"{base}{notify.target_url(note)}"))
     for note in b.self_assessments:
         entries.append(Entry(f"Wysłano samoocenę sędziego: {_actor_name(note)}", f"{base}{notify.target_url(note)}"))
-    return Section(f"Mecz {match.title}", match_url, entries)
+    return Section(match.title if match.standalone else f"Mecz {match.title}", match_url, entries)
 
 
 def _standalone_entry(note: Notification, base: str) -> Entry:

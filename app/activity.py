@@ -55,7 +55,7 @@ class JobRow:
     job: Job
     kind: str
     name: str
-    match_id: int
+    match_id: int | None  # None for a clip without a match: there is no match page to link to
     match_title: str
     owner: str
     percent: int
@@ -76,7 +76,8 @@ def running_uploads(db: Session, now: datetime) -> list[UploadRow]:
         elapsed = (up.updated_at - up.created_at).total_seconds()
         result.append(UploadRow(
             handle=handle(up.id), user_name=user_name, match_id=match.id if match else None,
-            match_title=match.title if match else "mecz usunięty", filename=up.filename, size=up.size_bytes,
+            match_title=match.title if match else (
+                "klip bez meczu" if uploads.meta(up).get("standalone") is not None else "mecz usunięty"), filename=up.filename, size=up.size_bytes,
             offset=up.offset_bytes, percent=int(up.offset_bytes * 100 // up.size_bytes),
             speed=up.offset_bytes / elapsed if up.offset_bytes and elapsed >= MIN_SPEED_SECONDS else None,
             updated_at=up.updated_at, idle=idle,
@@ -102,8 +103,8 @@ def _job_row(job: Job, video: Video, match: Match, clip: Clip | None, owner: str
         kind, name = "Cięcie klipu", f"Klip z {format_clock(clip.time_sec) if clip else '?'} — {video.display_name}"
     else:
         kind, name = "Konwersja", video.display_name
-    return JobRow(job=job, kind=kind, name=name, match_id=match.id, match_title=match.title,
-                  owner=owner or "—", percent=0 if waiting else int(min(max(job.progress, 0), 1) * 100),
+    return JobRow(job=job, kind=kind, name=name, match_id=None if match.standalone else match.id,
+                  match_title=match.title, owner=owner or "—", percent=0 if waiting else int(min(max(job.progress, 0), 1) * 100),
                   since=since, seconds=int((now - since).total_seconds()))
 
 
