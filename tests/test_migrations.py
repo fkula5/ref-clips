@@ -15,7 +15,7 @@ EXPECTED_TABLES = {
     "sheet_elements", "sheets", "sheet_columns", "sheet_rows", "sheet_cells", "notifications",
     "training_groups", "group_members", "training_sets", "training_set_clips", "training_set_groups",
     "match_scoresheets", "email_preferences", "self_assessments", "self_assessment_clips", "leagues",
-    "password_reset_requests", "audit_events",
+    "password_reset_requests", "audit_events", "tags", "clip_tags",
 }
 
 
@@ -549,3 +549,46 @@ def test_recording_share_link_migration_cascades_and_downgrade_drops_those_links
     command.upgrade(cfg, "head")
     with create_engine(url).connect() as conn:
         assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+
+
+def test_tags_migration_is_additive_and_cascades_both_ways(tmp_path):
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "mvp0017")
+    engine = create_engine(url)
+    assert not {"tags", "clip_tags"} & set(inspect(engine).get_table_names())
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO matches (id, date, level, team_a_name, team_a_color, team_b_name, team_b_color) "
+                          "VALUES (1, '2026-10-28', '', '', '', '', '')"))
+        conn.execute(text("INSERT INTO videos (id, match_id, size_bytes, content, status, label, original_filename) "
+                          "VALUES (1, 1, 1, 'full', 'ready', '', '')"))
+        conn.execute(text("INSERT INTO clips (id, match_id, video_id, whole_team, time_sec, margin_before, margin_after, "
+                          "description, status, clip_version) VALUES (1, 1, 1, 0, 10, 15, 15, 'Zostaje', 'cut', 1)"))
+    command.upgrade(cfg, "head")
+    assert {"ix_clip_tags_tag_id"} <= {i["name"] for i in inspect(create_engine(url)).get_indexes("clip_tags")}
+    with engine.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys=ON"))
+        assert conn.execute(text("SELECT description FROM clips")).scalar() == "Zostaje"
+        conn.execute(text("INSERT INTO tags (id, code, name, position) VALUES (1, 'DW', 'Double whistle', 10), "
+                          "(2, 'HD', 'Help defender', 20)"))
+        assert conn.execute(text("SELECT description FROM tags WHERE id = 1")).scalar() == ""
+        conn.execute(text("INSERT INTO clip_tags VALUES (1, 1), (1, 2)"))
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+    for sql in ("INSERT INTO clip_tags VALUES (1, 1)",  # the pair is unique
+                "INSERT INTO tags (code, name, position) VALUES ('DW', 'Drugi', 30)",
+                "INSERT INTO clip_tags VALUES (1, 99)",  # unknown tag
+                "INSERT INTO clip_tags VALUES (99, 1)"):  # unknown clip
+        with engine.begin() as conn, pytest.raises(Exception):
+            conn.execute(text("PRAGMA foreign_keys=ON"))
+            conn.execute(text(sql))
+    with engine.begin() as conn:
+        conn.execute(text("PRAGMA foreign_keys=ON"))
+        conn.execute(text("DELETE FROM tags WHERE id = 1"))
+        assert conn.execute(text("SELECT tag_id FROM clip_tags")).scalars().all() == [2]
+        conn.execute(text("DELETE FROM clips"))
+        assert conn.execute(text("SELECT count(*) FROM clip_tags")).scalar() == 0
+        assert conn.execute(text("SELECT count(*) FROM tags")).scalar() == 1
+    command.downgrade(cfg, "mvp0017")
+    assert not {"tags", "clip_tags"} & set(inspect(create_engine(url)).get_table_names())

@@ -69,3 +69,20 @@ def test_zip_export(v2_client, db):
         csv_text = zf.read("opisy.csv").decode("utf-8-sig")
         assert "Filip Kowalski" in csv_text and "Q1" in csv_text and csv_text.startswith("plik;")
     assert v2_client.get("/clips/export.zip", params={"ids": [9999]}).status_code == 404
+
+
+def test_export_names_carry_the_tag_codes(v2_client, db):
+    from app import tags
+
+    video = make_ready_video(db, make_match(db))
+    dw, hd = tags.create(db, "DW", "Double whistle"), tags.create(db, "HD", "Help defender")
+    for i, chosen in enumerate(([hd, dw], [])):
+        clip = Clip(match_id=video.match_id, video_id=video.id, time_sec=10 * (i + 1), status="cut",
+                    clip_path=f"clips/tagged{i}.mp4", official_id=video.match.official("CC").id, tags=chosen)
+        db.add(clip)
+        with storage.open_write(clip.clip_path) as fh:
+            fh.write(b"clip")
+    db.commit()
+    z = v2_client.get("/clips/export.zip", params={"match_id": video.match_id})
+    with zipfile.ZipFile(io.BytesIO(z.content)) as zf:
+        assert sorted(zf.namelist()) == ["II-liga_Kowalski.mp4", "II-liga_Kowalski_DW-HD.mp4", "opisy.csv"]

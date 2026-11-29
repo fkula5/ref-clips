@@ -52,6 +52,7 @@
       return;
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === " " && tag === "input" && e.target.type === "checkbox") return; // Space ticks a tag chip
     if (tag === "button" || tag === "a") return;
     if (e.key === "Enter" && form && tag !== "video") {
       e.preventDefault();

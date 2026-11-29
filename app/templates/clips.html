@@ -7,7 +7,7 @@
 {% if created is not none %}
   <div class="banner ok">Dodano {{ created }} klipów do wycięcia{% if skipped %} (pominięto {{ skipped }} z niepoprawnym czasem){% endif %}.</div>
 {% endif %}
-{{ clip_filters(f, "/clips", people, categories, matches, groups) }}
+{{ clip_filters(f, "/clips", people, categories, matches, groups, tags) }}
 
 {{ share_bar(shareable) }}
 

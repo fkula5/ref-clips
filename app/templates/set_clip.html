@@ -42,6 +42,7 @@
       <dl class="facts">
         <dt>{{ 'Sędzia' if s.show_names else 'Funkcja' }}</dt><dd>{{ set_official(c, s.show_names) or '—' }}</dd>
         <dt>Kategoria</dt><dd>{{ c.category_label or '—' }}</dd>
+        <dt>Tagi</dt><dd id="clip-tags">{% for t in c.tags %}<span class="tag-badge" title="{{ t.name }}">{{ t.code }}</span> {% else %}—{% endfor %}</dd>
         <dt>Opis klipu</dt><dd class="note-text">{{ c.description or '—' }}</dd>
       </dl>
     </div>

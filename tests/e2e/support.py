@@ -267,6 +267,28 @@ class Server:
                 db.commit()
             return clip.id
 
+    def add_tag(self, code: str, name: str) -> int:
+        from app import tags
+        with self.db() as db:
+            return tags.create(db, code, name).id
+
+    def remove_tags(self) -> None:
+        from app.models import Tag
+        with self.db() as db:
+            db.execute(Tag.__table__.delete())
+            db.commit()
+
+    def tag_codes(self, clip_id: int) -> list[str]:
+        from app.models import Clip
+        with self.db() as db:
+            return [t.code for t in db.get(Clip, clip_id).tags]
+
+    def tag_clip(self, clip_id: int, *tag_ids: int) -> None:
+        from app.models import Clip, Tag
+        with self.db() as db:
+            db.get(Clip, clip_id).tags = [db.get(Tag, i) for i in tag_ids]
+            db.commit()
+
     def category_id(self, name: str) -> int:
         from app.models import Category
         with self.db() as db:

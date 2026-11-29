@@ -7,7 +7,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import clip_list, feedback, groups, permissions, services, share, training_sets
+from app import clip_list, feedback, groups, permissions, services, share, tags, training_sets
 from app.auth import require, via_match
 from app.clip_list import query_clips  # noqa: F401 - also used by app/routers/clips_v2.py
 from app.db import get_db
@@ -36,7 +36,7 @@ def clips_list(request: Request, db: Session = Depends(get_db),
         stats=clip_list.clip_stats(db, clips),
         matches=db.scalars(select(Match).order_by(Match.date.desc(), Match.id.desc())).all(),
         people=person_choices(db), categories=services.all_categories(db), groups=groups.all_groups(db),
-        nav=f.query(scope=False), query=str(request.url.query))
+        tags=tags.ordered(db), nav=f.query(scope=False), query=str(request.url.query))
 
 
 def render_clip(request: Request, db: Session, clip: Clip, f: clip_list.ClipFilters, *,
@@ -51,7 +51,9 @@ def render_clip(request: Request, db: Session, clip: Clip, f: clip_list.ClipFilt
     user = request.state.user
     full_video = clip.video.purged_at is None and clip.video.status == "ready" and bool(clip.video.proxy_path)
     return render(
-        request, "clip_detail.html", status_code=status_code, c=clip, filename=services.clip_filename(clip),
+        request, "clip_detail.html", status_code=status_code, c=clip,
+        filename=services.clip_filename(clip, with_tags=True),
+        tag_choices=tags.ordered(db) if permissions.can_tag_clip(user, clip) else [],
         categories=services.categories_for(db, clip), busy=clip.status in ("new", "queued"),
         previous=previous, following=following, nav=nav, nav_q=f"?{nav}" if nav else "",
         full_video=full_video, problem=describe.cut_problem(clip),
@@ -75,13 +77,20 @@ def clip_update(request: Request, db: Session = Depends(get_db), clip: Clip = De
                 user: User = require(permissions.can_describe_clip, get_clip),
                 official: str = Form(""), category_id: str = Form(""),
                 custom_category: str = Form(""), description: str = Form(""),
+                tags_form: str = Form(""), tag_ids: list[str] = Form(default=[]),
                 context: str = "", video_id: int | None = None):
+    """`tags_form` says the form carried the tag chips: without it (a client that does not show them, or a
+    referee who may describe but not tag) the clip's tags stay as they are.
+    """
     describing = context == "describe"
-    values = {"official": official, "category_id": category_id,
-              "custom_category": custom_category, "description": description}
+    chosen = [str(i) for i in tags.parse_ids(tag_ids)] if tags_form else describe.form_values(clip)["tag_ids"]
+    values = {"official": official, "category_id": category_id, "custom_category": custom_category,
+              "description": description, "tag_ids": chosen}
     try:
         services.describe_clip(db, clip, user, official=official, category_id=category_id,
                                custom_category=custom_category, description=description)
+        if tags_form and permissions.can_tag_clip(user, clip):
+            tags.assign(db, clip, tag_ids)
     except services.ClipDescribeError as exc:
         db.rollback()
         if describing:
@@ -144,7 +153,7 @@ def _clip_file(clip: Clip, download: bool):
     if not clip.clip_path or not storage.exists(clip.clip_path):
         raise HTTPException(404, "Klip nie jest jeszcze wycięty")
     return file_response(storage.local_path(clip.clip_path),
-                         download_name=services.clip_filename(clip) if download else None)
+                         download_name=services.clip_filename(clip, with_tags=True) if download else None)
 
 
 @router.get("/clips/{clip_id}/file")
