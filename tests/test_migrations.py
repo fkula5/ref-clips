@@ -515,3 +515,37 @@ def test_password_reset_requests_migration_creates_the_table_with_indexes_and_do
     assert "password_reset_requests" not in inspect(create_engine(url)).get_table_names()
     command.upgrade(cfg, "head")
     assert "password_reset_requests" in inspect(create_engine(url)).get_table_names()
+
+
+def test_recording_share_link_migration_cascades_and_downgrade_drops_those_links(tmp_path):
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "mvp0016")
+    engine = create_engine(url)
+    assert "video_id" not in {c["name"] for c in inspect(engine).get_columns("share_links")}
+    command.upgrade(cfg, "head")
+    new_video = ("INSERT INTO videos (id, match_id, label, original_filename, size_bytes, content, status, created_at) "
+             "VALUES ({}, 1, '', '', 0, 'full', 'ready', CURRENT_TIMESTAMP)")
+    insert = ("INSERT INTO share_links (id, token_hash, expires_at, video_id) VALUES "
+              "({}, '{}', '2030-01-01', {})")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+        conn.execute(text("INSERT INTO matches (id, date, level, team_a_name, team_a_color, team_b_name, team_b_color) "
+            "VALUES (1, '2026-10-28', '', '', '', '', '')"))
+        conn.execute(text(new_video.format(1)))
+        conn.execute(text(insert.format(1, "a", 1)))
+        conn.execute(text(insert.format(2, "b", "NULL")))
+        conn.execute(text("DELETE FROM videos"))
+        assert conn.execute(text("SELECT id FROM share_links")).scalars().all() == [2]
+        conn.execute(text(new_video.format(2)))
+        conn.execute(text(insert.format(3, "c", 2)))
+    command.downgrade(cfg, "mvp0016")
+    inspector = inspect(create_engine(url))
+    assert "video_id" not in {c["name"] for c in inspector.get_columns("share_links")}
+    with create_engine(url).connect() as conn:
+        assert conn.execute(text("SELECT id FROM share_links")).scalars().all() == [2]
+    command.upgrade(cfg, "head")
+    with create_engine(url).connect() as conn:
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []

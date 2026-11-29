@@ -266,6 +266,8 @@ class Video(Base):
         back_populates="video", cascade="all, delete-orphan", order_by="Clip.time_sec")
     jobs: Mapped[list[Job]] = relationship(
         back_populates="video", cascade="all, delete-orphan", order_by="Job.id")
+    share_links: Mapped[list[ShareLink]] = relationship(
+        back_populates="video", cascade="all, delete-orphan", passive_deletes=True)
 
     @property
     def display_name(self) -> str:
@@ -638,7 +640,8 @@ class SheetCell(Base):
 
 class ShareLink(Base):
     """Only the SHA-256 hash of the code is stored; the creator sees the code once. Validity is always
-    bounded (`expires_at`).
+    bounded (`expires_at`). A link is either a set of clips (`items`) or one whole recording (`video_id`,
+    no items); SQL cannot check the second table, so `app/share.py` is the only place that creates them.
     """
     __tablename__ = "share_links"
 
@@ -649,8 +652,10 @@ class ShareLink(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
     view_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    video_id: Mapped[int | None] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), index=True)
 
     creator: Mapped[User | None] = relationship(foreign_keys=[created_by])
+    video: Mapped[Video | None] = relationship(back_populates="share_links")
     items: Mapped[list[ShareLinkClip]] = relationship(
         back_populates="link", cascade="all, delete-orphan", order_by="ShareLinkClip.position")
 

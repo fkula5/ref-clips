@@ -141,6 +141,13 @@ def can_share_clip(user, clip) -> bool:
     return can_view(user) and (_has(user, ADMIN, COACH) or (_has(user, REFEREE) and clip.author_id == user.id))
 
 
+def can_share_video(user, video) -> bool:
+    """A whole recording is shared by staff, or by a referee of the match: its crew or the one who added it."""
+    match = video.match
+    return can_view(user) and (_has(user, ADMIN, COACH) or (
+        _has(user, REFEREE) and (match.created_by == user.id or is_official(user, match))))
+
+
 def can_revoke_share(user, link) -> bool:
     return can_view(user) and (_has(user, ADMIN) or link.created_by == user.id)
 

@@ -156,3 +156,45 @@ def test_phone_view_390_px_without_horizontal_scrolling(ui, server, shared):
     guest.goto(f"{server.base_url}/s/{'A' * 43}")
     expect(guest.locator("h1")).to_have_text("Link jest nieaktywny")
     assert_no_scroll(guest, "strona nieaktywnego linku")
+
+
+def test_recording_link_from_the_match_page_to_revocation(ui, server):
+    ui.allow(r"status of 404")
+    match_id = server.make_match(level="III liga")
+    video_id = server.make_ready_video(match_id)
+    coach = ui.page("coach")
+    coach.goto(f"/matches/{match_id}")
+    box = coach.locator(f"#video-share-{video_id}")
+    expect(box.locator("select[name=days]")).to_have_value("7")
+    box.get_by_role("button", name="Udostępnij nagranie").click()
+    url = created_url(coach)
+    assert url.startswith(server.base_url + "/s/")
+    expect(coach.locator(".share-warning")).to_contain_text("całe nagranie")
+
+    guest = ui.page()
+    guest.goto(url)
+    expect(guest.locator("h1")).to_have_text("Udostępnione nagranie")
+    body = guest.locator("body").inner_text()
+    assert "Legia – Wisła" in body and "III liga" in body and "Link jest ważny do" in body
+    assert not any(secret in body for secret in ("Roman", "Sędzia", "Kasia", "Całość")), body
+    expect(guest.locator("a[href]:not(#share-download)")).to_have_count(0)
+    guest.wait_for_function("document.querySelector('video').readyState >= 1 && document.querySelector('video').duration > 0")
+    guest.evaluate("document.querySelector('video').currentTime = 20")
+    guest.wait_for_function("Math.abs(document.querySelector('video').currentTime - 20) < 1.5 && document.querySelector('video').readyState >= 2")
+    with guest.expect_download() as download:
+        guest.locator("#share-download").click()
+    assert download.value.suggested_filename == "2026-10-28_Legia-Wisla_caly-mecz.mp4"
+    assert download.value.path().stat().st_size > 10_000
+    assert guest.context.cookies() == []
+
+    coach.goto(f"/matches/{match_id}")
+    expect(box.locator(".share-list li")).to_have_count(1)
+    expect(box.locator(".share-list li")).to_contain_text("wejść: 1")
+    coach.on("dialog", lambda d: d.accept())
+    box.get_by_role("button", name="Unieważnij").click()
+    expect(coach).to_have_url(re.compile(rf"/matches/{match_id}#nagrania$"))
+    expect(box.locator(".share-list")).to_have_count(0)
+    guest.reload()
+    expect(guest.locator("h1")).to_have_text("Link jest nieaktywny")
+    assert guest.locator("video").count() == 0
+    assert_code_not_in_server_log(server, url)

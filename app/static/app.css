@@ -370,6 +370,9 @@ tr.no-activity td { background: var(--warn-wash); }
 .share-list { list-style: none; margin: 6px 0; padding: 0; }
 .share-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 12px; padding: 6px 0; border-top: 1px solid var(--line); }
 .share-list form { margin: 0; }
+.video-share { flex: 1 1 100%; border-top: 1px solid var(--line); padding-top: 8px; }
+.video-share .share-form { align-items: flex-end; }
+.video-share .small-note { margin: 6px 0; }
 .share-contents { overflow-wrap: anywhere; }
 .clips-table .select-cell { width: 1%; white-space: nowrap; }
 .clips-table .select-cell input { margin: 0; }

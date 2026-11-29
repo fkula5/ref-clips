@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 from app import flash, permissions, share
 from app.auth import require
 from app.db import get_db
-from app.loaders import get_share_link
-from app.models import ShareLink, User
+from app.loaders import get_share_link, get_video
+from app.models import ShareLink, User, Video
 from app.security import hash_token, tokens_equal
 from app.web import render
 
@@ -29,6 +29,17 @@ def create_link(db: Session = Depends(get_db), user: User = require(permissions.
     return flash.redirect_with_share("/share-links/created", link.id, code)
 
 
+@router.post("/videos/{video_id}")
+def create_video_link(db: Session = Depends(get_db), video: Video = Depends(get_video),
+                      user: User = require(permissions.can_share_video, get_video), days: str = Form("")):
+    try:
+        link, code = share.create_video_link(db, user, video, days)
+    except share.ShareError as exc:
+        db.rollback()
+        raise HTTPException(exc.status_code, str(exc)) from None
+    return flash.redirect_with_share("/share-links/created", link.id, code)
+
+
 @router.get("/created")
 def created_page(request: Request, db: Session = Depends(get_db), user: User = require(permissions.can_view)):
     """Shown once; after a refresh the code is gone."""
@@ -37,7 +48,7 @@ def created_page(request: Request, db: Session = Depends(get_db), user: User = r
     if link is not None and not (link.created_by == user.id and tokens_equal(link.token_hash, hash_token(pending[1]))):
         link = None
     clips = [(item.position, item.clip) for item in link.items] if link else []
-    response = render(request, "share_created.html", link=link, clips=clips,
+    response = render(request, "share_created.html", link=link, clips=clips, video=link.video if link else None,
                       url=share.public_url(request, pending[1]) if link else None,
                       public_title=share.public_title)
     flash.clear_share(request, response)
@@ -49,5 +60,7 @@ def created_page(request: Request, db: Session = Depends(get_db), user: User = r
 def revoke_link(db: Session = Depends(get_db), link: ShareLink = Depends(get_share_link),
                 user: User = require(permissions.can_revoke_share, get_share_link), clip_id: str = Form("")):
     share.revoke(db, link)
+    if link.video is not None:
+        return RedirectResponse(f"/matches/{link.video.match_id}#nagrania", status_code=303)
     return RedirectResponse(f"/clips/{clip_id}" if clip_id.isascii() and clip_id.isdecimal() else "/clips",
                             status_code=303)

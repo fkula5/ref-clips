@@ -13,3 +13,12 @@
     {% for d in SHARE_DAYS %}<option value="{{ d }}" {{ 'selected' if d == SHARE_DEFAULT_DAYS }}>{{ d }} {{ 'dzień' if d == 1 else 'dni' }}</option>{% endfor %}
   </select></label>
 {% endmacro %}
+
+{% macro share_video_warning() %}
+<div class="banner warn share-warning" role="note">
+  <strong>Uwaga:</strong> każdy, kto dostanie ten link, może obejrzeć i pobrać całe nagranie bez logowania i przesłać je dalej.
+  Unieważnienie linku nie cofnie już pobranych plików. Na nagraniach mogą być niepełnoletni — udostępniaj świadomie.
+  Osoba z linkiem widzi tylko wideo, nazwę meczu (datę i drużyny), ligę oraz termin ważności linku — bez nazwisk sędziów,
+  opisów, komentarzy, ocen i klipów. Pobierany plik to wersja robocza 720p, nie oryginał.
+</div>
+{% endmacro %}
