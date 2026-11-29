@@ -6,8 +6,8 @@ from __future__ import annotations
 import datetime as dt
 from datetime import datetime
 
-from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index,
-                        Integer, String, Text, UniqueConstraint, func)
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey, Index,
+                        Integer, String, Table, Text, UniqueConstraint, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -366,6 +366,27 @@ class League(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class Tag(Base):
+    """Short labels for clips ("DW", "HD"), kept by admins and coaches. `code` is stored upper-case, which makes
+    the unique constraint case-insensitive; clips reference tags by id, so editing a tag changes it everywhere.
+    """
+    __tablename__ = "tags"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(12), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    position: Mapped[int] = mapped_column(Integer, default=100)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+clip_tags = Table(
+    "clip_tags", Base.metadata,
+    Column("clip_id", ForeignKey("clips.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
+
 class Clip(Base):
     """`described_at = None` means undescribed; `described_by_id` is NULL for clips described before it was recorded."""
     __tablename__ = "clips"
@@ -401,6 +422,7 @@ class Clip(Base):
         back_populates="clip", cascade="all, delete-orphan", order_by="Comment.id")
     ratings: Mapped[list[Rating]] = relationship(
         back_populates="clip", cascade="all, delete-orphan", order_by="Rating.id")
+    tags: Mapped[list[Tag]] = relationship(secondary=clip_tags, order_by="(Tag.position, Tag.id)")
 
     @property
     def is_described(self) -> bool:

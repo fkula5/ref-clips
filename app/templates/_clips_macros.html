@@ -8,7 +8,19 @@
   {% endfor %}
 {% endmacro %}
 
-{% macro clip_filters(f, action, people, categories, matches=none, groups=none) %}
+{% macro tag_badges(clip) %}{% for t in clip.tags %}<span class="tag-badge" title="{{ t.name }}">{{ t.code }}</span>{% endfor %}{% endmacro %}
+
+{% macro tag_picker(tag_choices, selected) %}
+<fieldset class="tag-picker" id="tag-picker">
+  <legend>Tagi</legend>
+  <input type="hidden" name="tags_form" value="1">
+  {% for t in tag_choices %}
+  <label class="tag-choice" title="{{ t.name }}{{ ' — ' ~ t.description if t.description }}"><input type="checkbox" name="tag_ids" value="{{ t.id }}" {{ 'checked' if t.id|string in selected }}><span><b>{{ t.code }}</b> {{ t.name }}</span></label>
+  {% endfor %}
+</fieldset>
+{% endmacro %}
+
+{% macro clip_filters(f, action, people, categories, matches=none, groups=none, tags=none) %}
 <form method="get" action="{{ action }}" class="card row filters clip-filters" id="clip-filters" data-clean-params
       hx-get="{{ action }}" hx-target="#clips-list" hx-select="#clips-list" hx-swap="outerHTML"
       hx-trigger="change, submit" hx-push-url="true">
@@ -37,6 +49,14 @@
   {% if matches is not none %}
   <label>Mecze od
     <input type="date" name="since" value="{{ f.since.isoformat() if f.since }}"></label>
+  {% endif %}
+  {% if tags %}
+  <fieldset class="tag-picker tag-filter" id="tag-filter">
+    <legend>Tagi <span class="muted">(klip ma wszystkie zaznaczone)</span></legend>
+    {% for t in tags %}
+    <label class="tag-choice" title="{{ t.name }}"><input type="checkbox" name="tag" value="{{ t.id }}" {{ 'checked' if t.id in f.tag_ids }}><span><b>{{ t.code }}</b></span></label>
+    {% endfor %}
+  </fieldset>
   {% endif %}
   <label>Opis
     <select name="described"><option value="">Wszystkie</option>
@@ -79,7 +99,7 @@
       {% if shareable %}<td class="select-cell"{% if c.id in shareable %} data-label="Udostępnij"{% endif %}>{% if c.id in shareable %}<input type="checkbox" class="share-check" name="clip_ids" value="{{ c.id }}" form="share-form" aria-label="Zaznacz klip do udostępnienia">{% endif %}</td>{% endif %}
       {% if show_match %}<td data-label="Mecz"><a href="/matches/{{ c.match_id }}">{{ c.match.date|local("%d.%m.%Y") }} {{ c.match.team_a_name or c.match.team_a_color }}–{{ c.match.team_b_name or c.match.team_b_color }}</a></td>{% endif %}
       <td data-label="Sędzia" class="main-cell"><a href="/clips/{{ c.id }}{{ nav_q }}">{{ c.official_label or 'bez sędziego' }}</a></td>
-      <td data-label="Kategoria">{% if c.category_label %}<span class="chip">{{ c.category_label }}</span>{% else %}—{% endif %}</td>
+      <td data-label="Kategoria">{% if c.category_label %}<span class="chip">{{ c.category_label }}</span>{% elif not c.tags %}—{% endif %}{{ tag_badges(c) }}</td>
       <td data-label="Kwarta · od początku">{{ period_short(c) }}</td>
       <td data-label="Czas w nagraniu">{{ c.time_sec|clock }}</td>
       <td data-label="Opis" class="desc-cell">{{ (c.description|truncate(80, true, '…')) if c.description else '—' }}</td>

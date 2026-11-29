@@ -8,14 +8,15 @@ from urllib.parse import urlencode
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, feedback, groups, services
-from app.models import PERIODS, RATING_VERDICTS, Clip, Match, MatchOfficial, PeriodMark, Rating, Video
+from app import config, feedback, groups, services, tags
+from app.models import PERIODS, RATING_VERDICTS, Clip, Match, MatchOfficial, PeriodMark, Rating, Tag, Video
 from app.pagination import Page, paginate, parse_page
 
 TEAM = "team"
 NO_PERIOD = "none"
 DESCRIBED_YES, DESCRIBED_NO = "1", "0"
 RATING_ANY, RATING_NONE = "any", "none"
+TAG_FILTER_MAX = 20
 # A verdict means "has at least one such rating".
 RATING_CHOICES = [(RATING_ANY, "z oceną (dowolną)"),
                   *((v, f"ma ocenę: {label}") for v, label in RATING_VERDICTS.items()),
@@ -38,6 +39,7 @@ class ClipFilters:
     rating: str = ""
     group_id: int | None = None
     since: date | None = None  # match date, from
+    tag_ids: tuple[int, ...] = ()  # the clip must have all of them
     page: int = 1
 
     def pairs(self, *, scope: bool) -> list[tuple[str, str]]:
@@ -45,7 +47,8 @@ class ClipFilters:
                  ("category_id", str(self.category_id) if self.category_id else ""),
                  ("period", self.period), ("described", self.described), ("rating", self.rating),
                  ("group", str(self.group_id) if self.group_id else ""),
-                 ("since", self.since.isoformat() if self.since else "")]
+                 ("since", self.since.isoformat() if self.since else ""),
+                 *(("tag", str(tag_id)) for tag_id in self.tag_ids)]
         if scope:
             pairs = [("match_id", str(self.match_id) if self.match_id else ""),
                      ("video_id", str(self.video_id) if self.video_id else ""), *pairs]
@@ -77,6 +80,10 @@ def _date(raw: str | None) -> date | None:
         return None
 
 
+def _all(params: Mapping[str, str], key: str) -> list[str]:
+    return list(params.getlist(key)) if hasattr(params, "getlist") else [v for v in [params.get(key)] if v]
+
+
 def parse_filters(params: Mapping[str, str]) -> ClipFilters:
     period = (params.get("period") or "").strip()
     described = (params.get("described") or "").strip()
@@ -89,6 +96,7 @@ def parse_filters(params: Mapping[str, str]) -> ClipFilters:
         described=described if described in (DESCRIBED_YES, DESCRIBED_NO) else "",
         rating=rating if rating in (RATING_ANY, RATING_NONE, *RATING_VERDICTS) else "",
         group_id=_int(params.get("group")), since=_date(params.get("since")),
+        tag_ids=tuple(tags.parse_ids(_all(params, "tag"))[:TAG_FILTER_MAX]),
         page=parse_page(params.get("page")))
 
 
@@ -100,7 +108,8 @@ def _period_of_clip():
 
 
 def _filtered(db: Session, *, match_id=None, video_id=None, person=None, category_id=None, period=None,
-              described=None, rating=None, group_id=None, ids=None, since: date | None = None):
+              described=None, rating=None, group_id=None, ids=None, since: date | None = None,
+              tag_ids=()):
     stmt = select(Clip)
     if since:
         stmt = stmt.where(Clip.match_id.in_(select(Match.id).where(Match.date >= since)))
@@ -114,6 +123,9 @@ def _filtered(db: Session, *, match_id=None, video_id=None, person=None, categor
         stmt = stmt.where(Clip.match_id.in_(groups.match_ids(group_id)))
     if ids:
         stmt = stmt.where(Clip.id.in_(ids))
+    if tag_ids:  # ids that no longer exist (a deleted tag in an old link) are ignored, not matched
+        for tag_id in db.scalars(select(Tag.id).where(Tag.id.in_(tag_ids))):
+            stmt = stmt.where(Clip.tags.any(Tag.id == tag_id))
     if described == DESCRIBED_YES:
         stmt = stmt.where(Clip.described_at.is_not(None))
     elif described == DESCRIBED_NO:
@@ -137,7 +149,7 @@ def _filtered(db: Session, *, match_id=None, video_id=None, person=None, categor
 
 def _listing(stmt, *, with_comments: bool = False):
     stmt = (stmt.options(selectinload(Clip.video).selectinload(Video.marks),
-                         selectinload(Clip.official).selectinload(MatchOfficial.user))
+                         selectinload(Clip.official).selectinload(MatchOfficial.user), selectinload(Clip.tags))
             .order_by(Clip.match_id.desc(), Clip.video_id, Clip.time_sec, Clip.id))
     return stmt.options(selectinload(Clip.comments)) if with_comments else stmt
 
@@ -150,7 +162,8 @@ def recent_clips(db: Session, limit: int, **filters) -> list[Clip]:
     """Newest markers first (the listing order is by match, which suits a table, not "latest")."""
     stmt = (_filtered(db, **filters)
             .options(selectinload(Clip.video).selectinload(Video.marks),
-                     selectinload(Clip.official).selectinload(MatchOfficial.user), selectinload(Clip.match))
+                     selectinload(Clip.official).selectinload(MatchOfficial.user), selectinload(Clip.match),
+                     selectinload(Clip.tags))
             .order_by(Clip.created_at.desc(), Clip.id.desc()).limit(limit))
     return list(db.scalars(stmt))
 
@@ -159,7 +172,8 @@ def _arguments(filters: ClipFilters, match_id: int | None) -> dict:
     return dict(match_id=match_id or filters.match_id, video_id=filters.video_id,
                 person=filters.person or None, category_id=filters.category_id,
                 period=filters.period or None, described=filters.described or None,
-                rating=filters.rating or None, group_id=filters.group_id, since=filters.since)
+                rating=filters.rating or None, group_id=filters.group_id, since=filters.since,
+                tag_ids=filters.tag_ids)
 
 
 def select_clips(db: Session, filters: ClipFilters, *, match_id: int | None = None) -> list[Clip]:

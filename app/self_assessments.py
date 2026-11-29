@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, notify, permissions, services, share
+from app import config, notify, permissions, services, share, tags
 from app.models import Clip, Match, SelfAssessment, SelfAssessmentClip, User
 from app.pagination import Page, paginate
 from app.textutil import format_clock, slugify
@@ -413,7 +413,8 @@ def build_zip(sa: SelfAssessment, pdf: bytes) -> Path:
             reason = "klip jeszcze nie został wycięty (albo jego plik jest niedostępny)"
         else:
             slug = slugify(row.name_label)[:services.FILENAME_PART_MAX].strip("-") or "klip"
-            members.append((f"klipy/{number:02d}_{slug}.mp4", row.clip.clip_path))
+            codes = slugify(tags.filename_part(row.clip))
+            members.append((f"klipy/{number:02d}_{slug}{'_' + codes if codes else ''}.mp4", row.clip.clip_path))
             continue
         skipped.append(f"{number}. {row.name_label} — {reason}")
     if skipped:

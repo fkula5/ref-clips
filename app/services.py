@@ -8,7 +8,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import config
+from app import config, tags
 from app.models import (OFFICIAL_FUNCTIONS, PERIODS, Category, Clip, Job, Match, MatchOfficial,
                         PeriodMark, Setting, User, Video)
 from app.notes_parser import CategoryDef, ParsedLine, RefereeDef, parse_notes
@@ -478,14 +478,16 @@ def _filename_part(text: str) -> str:
     return slugify(text)[:FILENAME_PART_MAX].strip("-")
 
 
-def clip_filename(clip: Clip, *, with_referee: bool = True, function_only: bool = False) -> str:
+def clip_filename(clip: Clip, *, with_referee: bool = True, function_only: bool = False,
+                  with_tags: bool = False) -> str:
     """category-of-competition_surname_decision.mp4, e.g. III-liga_Kowalski_blok-szarza.mp4 (surname =
     last word of the referee's name, "zespol" for whole-team clips; empty parts are skipped; ASCII
     only; computed on the fly, so after a description change the downloaded file already has the new
     name). `with_referee=False` (links without account) omits the referee and does not even read the
     crew: III-liga_blok-szarza.mp4. `function_only=True` (training sets with names hidden) puts the
-    crew function instead of the surname: III-liga_CC_blok-szarza.mp4. Names may repeat; ZIPs are
-    numbered by `unique_filenames`.
+    crew function instead of the surname: III-liga_CC_blok-szarza.mp4. `with_tags=True` (logged-in
+    downloads only, never public links) ends with the tag codes: III-liga_Kowalski_blok-szarza_DW-HD.mp4.
+    Names may repeat; ZIPs are numbered by `unique_filenames`.
     """
     referee = ""
     if with_referee:
@@ -493,7 +495,9 @@ def clip_filename(clip: Clip, *, with_referee: bool = True, function_only: bool 
         if clip.official and not clip.whole_team:
             referee = (clip.official.function if function_only
                        else " ".join(clip.official.display_name.split()[-1:]))
-    parts = (_filename_part(value) for value in (clip.match.level, referee, clip.category_label))
+    parts = [_filename_part(value) for value in (clip.match.level, referee, clip.category_label)]
+    if with_tags:
+        parts.append(slugify(tags.filename_part(clip)))
     return ("_".join(part for part in parts if part) or "klip") + ".mp4"
 
 

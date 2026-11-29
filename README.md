@@ -268,7 +268,7 @@ the server). If the mail provider offers link click tracking, turn it off for th
 
 The **Administracja** („Administration”) menu is shown to everyone who may open at least one of its tabs and leads to the first
 one they may open. The server checks the role on every route: **Użytkownicy** and **Retencja i dysk** are for administrators only,
-**Kategorie**, **Arkusz oceny** and **Ligi** are also open to coaches; other roles get 403, logged-out users get 401/a redirect to login,
+**Kategorie**, **Arkusz oceny**, **Ligi** and **Tagi** are also open to coaches; other roles get 403, logged-out users get 401/a redirect to login,
 and writes require a CSRF token. A user sees only the tabs they may open (the out-of-space banner is shown to administrators only).
 
 **Użytkownicy** („Users”) — accounts, roles, invitation links (described above).
@@ -296,6 +296,19 @@ and writes require a CSRF token. A user sees only the tabs they may open (the ou
 - the match-list filter lists all leagues in this order (also inactive ones), then old values that are not on the list.
 - Migration `mvp0014` seeds the list from the distinct trimmed levels of existing matches; spellings equal regardless of case and
   diacritics become one league (the most used spelling), ordered by name; the matches are not changed.
+
+**Tagi** („Tags”, `/admin/tags`) — short labels for clips, e.g. `DW` (Double whistle), `HD` (Help defender); the list starts empty:
+- a tag has a short **code** (up to 12 characters: ASCII letters, digits and hyphen; stored in upper case, so codes are unique regardless of letter case),
+  a full name, an optional description and a position (↑/↓). Editing a tag changes it on every clip (clips reference tags by id);
+  **deleting** a tag removes it from the clips (the confirmation says how many);
+- tags are chosen as checkbox chips in the clip form (describe screen and the clip page) and can only come from this list; ids that are not on it
+  are ignored. A coach or admin tags any clip, a referee only the clips they marked (`can_tag_clip`); a crew referee who did not mark the clip may
+  still describe it, but the tag chips are not shown to them and the clip's tags stay as they are;
+- the code shows as a badge (full name as the tooltip) on the clip page, in the clip lists and in training sets — **not** on public share links;
+- the clip list (`/clips`, also the match tab) filters by tags: a clip must have **all** the selected ones (`?tag=1&tag=2`; AND narrows the list
+  as tags are added, which suits combined situations; an id that no longer exists is ignored);
+- downloads by logged-in users (a single clip, a set clip, the self-assessment ZIP) end the file name with the codes in list order,
+  e.g. `II-liga_Kowalski_kroki_DW-HD.mp4`; public share links keep their names without tags.
 
 **Retencja i dysk** („Retention and disk”, `/admin/retention`):
 - *Retention of full recordings:* number of days (1–365, default 30) after which the proxy of the full recording is deleted.

@@ -8,7 +8,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import clip_list, groups, leagues, match_list, permissions, self_assessments, services, share, sheets, uploads
+from app import clip_list, groups, leagues, match_list, permissions, self_assessments, services, share, sheets, tags, uploads
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match
@@ -137,7 +137,7 @@ def render_match(request: Request, db: Session, match: Match, *, status_code: in
                   nav=f.query(scope=False), list_query=f.query(scope=False, page=pager.page),
                   total_clips=total_clips,
                   people=[*clip_list.match_people(db, match), (clip_list.TEAM, "cały zespół")],
-                  categories=services.all_categories(db),
+                  categories=services.all_categories(db), tags=tags.ordered(db),
                   state=services.match_state(match.videos, services.transcode_queue(db)),
                   undescribed=undescribed,
                   **comment_context(request, db, match_id=match.id), **extra)

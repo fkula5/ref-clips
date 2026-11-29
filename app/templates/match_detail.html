@@ -92,7 +92,7 @@
     <a class="btn {{ 'primary' if undescribed }}" id="btn-describe" href="/matches/{{ match.id }}/describe">Opisz znaczniki ({{ undescribed }})</a>
   {% endif %}
 </div>
-{{ clip_filters(f, "/matches/" ~ match.id ~ "#klipy", people, categories) }}
+{{ clip_filters(f, "/matches/" ~ match.id ~ "#klipy", people, categories, tags=tags) }}
 {{ share_bar(shareable) }}
 <div id="clips-list" {% if pending %}hx-get="/matches/{{ match.id }}{{ '?' ~ list_query if list_query }}" hx-trigger="every 3s" hx-select="#clips-list" hx-select-oob="#clips-head" hx-swap="outerHTML"{% endif %}>
 {% if not total_clips %}
