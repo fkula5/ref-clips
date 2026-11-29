@@ -6,7 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy.orm import Session
 
-from app import accounts, auth, config, password_reset
+from app import accounts, audit, auth, config, password_reset
 from app.db import get_db
 from app.models import INVITE_PURPOSES
 from app.web import render
@@ -47,6 +47,9 @@ def login_page(request: Request, next: str = "", ok: int = 0):
 @public_router.post("/login")
 def login(request: Request, db: Session = Depends(get_db), email: str = Form(""),
           password: str = Form(""), next: str = Form("")):
+    typed = accounts.normalize_email(email)  # a password typed into the wrong field must not be kept
+    audit.annotate(request, action="auth.login_failed", label="Nieudane logowanie",
+                   target=f"email {typed}" if accounts.valid_email(typed) else "email (niepoprawny)")
     try:
         user = accounts.authenticate(db, email, password, auth.client_ip(request))
     except accounts.LoginThrottled:
@@ -55,6 +58,7 @@ def login(request: Request, db: Session = Depends(get_db), email: str = Form("")
     except accounts.InvalidCredentials:
         return render(request, "login.html", status_code=401, next=next, ok=False,
                       error="Nieprawidłowy e-mail lub hasło.", email=email)
+    audit.annotate(request, user_id=user.id, action="auth.login", label="Logowanie", target="")
     accounts.end_session(db, request.cookies.get(config.SESSION_COOKIE))
     token = accounts.create_session(db, user)
     response = RedirectResponse(safe_next(next), status_code=303)
@@ -80,6 +84,7 @@ def forgot_password(request: Request, background: BackgroundTasks, db: Session =
     if not accounts.valid_email(address):
         return render(request, "forgot_password.html", status_code=422, sent=False, email=email[:255],
                       error="Podaj poprawny adres e-mail.")
+    audit.annotate(request, target=f"email {address[:200]}")
     try:
         pending = password_reset.request_reset(db, address, auth.client_ip(request))
     except password_reset.ResetThrottled:
@@ -152,4 +157,5 @@ def set_password(request: Request, token: str, db: Session = Depends(get_db),
     if error:
         return _token_page(request, status_code=422, invite=invite, error=error,
                            purpose=INVITE_PURPOSES[invite.purpose])
+    audit.annotate(request, user_id=invite.user_id)
     return RedirectResponse("/login?ok=1", status_code=303)

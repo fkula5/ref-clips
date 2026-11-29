@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_pager.html" import pagination %}
+{% block title %}Dziennik aktywności{% endblock %}
+{% block content %}
+{% set tab = "audit" %}{% include "_admin_tabs.html" %}
+<h1>Dziennik aktywności</h1>
+<p class="muted">Operacje użytkowników (dodawanie, zmiany, usuwanie, logowanie, wgrywanie i pobieranie plików), od najnowszych.
+  Treści komentarzy, hasła, tokeny i kody linków nie są zapisywane. Wpisy są przechowywane {{ keep_days }} dni.</p>
+
+{% if error %}<div class="banner error" role="alert" id="admin-error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="banner ok" role="status" id="admin-notice">{{ notice }}</div>{% endif %}
+{% for note in f.notes %}<div class="banner warn" role="status">{{ note }}</div>{% endfor %}
+
+<form method="get" action="/admin/audit" class="card row filters match-filters" id="audit-filters">
+  <label>Użytkownik
+    <select name="user"><option value="">Wszyscy</option>
+      {% for uid, name in users %}<option value="{{ uid }}" {{ 'selected' if f.user_id == uid }}>{{ name }}</option>{% endfor %}
+    </select></label>
+  <label>Operacja
+    <select name="action"><option value="">Wszystkie</option>
+      {% for key, title in actions %}<option value="{{ key }}" {{ 'selected' if f.action == key }}>{{ title }}</option>{% endfor %}
+    </select></label>
+  <label>Okres
+    <select name="period"><option value="">Zakres dat poniżej</option>
+      {% for key, title in periods.items() %}<option value="{{ key }}" {{ 'selected' if f.period == key }}>{{ title }}</option>{% endfor %}
+    </select></label>
+  <label>Od <input type="date" name="date_from" value="{{ f.date_from.isoformat() if f.date_from }}"></label>
+  <label>Do <input type="date" name="date_to" value="{{ f.date_to.isoformat() if f.date_to }}"></label>
+  <label class="inline"><input type="checkbox" name="errors" value="1" {{ 'checked' if f.errors_only }}> tylko błędy (kod 400 i wyższy)</label>
+  <button class="btn primary">Filtruj</button>
+  <a class="btn" href="/admin/audit">Wyczyść</a>
+</form>
+
+{% if not rows %}
+  <p class="muted" id="audit-empty">Brak wpisów dla tych filtrów.</p>
+{% else %}
+<table class="responsive audit-table" id="audit-table">
+  <thead><tr><th>Kiedy</th><th>Kto</th><th>Operacja</th><th>Obiekt</th><th>Kod</th><th>Adres IP</th></tr></thead>
+  <tbody>
+  {% for e in rows %}
+    <tr data-action="{{ e.action }}">
+      <td data-label="Kiedy">{{ e.created_at|local("%d.%m.%Y %H:%M:%S") }}</td>
+      <td data-label="Kto">{% if e.user_label %}{{ e.user_label }}{% if not e.user_id %} <small class="muted">(konto usunięte)</small>{% endif %}{% else %}<span class="muted">niezalogowany</span>{% endif %}</td>
+      <td data-label="Operacja" class="main-cell">{{ e.label }}</td>
+      <td data-label="Obiekt">{{ describe_target(e.target) if e.target else '—' }}</td>
+      <td data-label="Kod"><span class="badge {{ 'error' if e.status_code >= 400 else 'ready' }}">{{ e.status_code }}</span></td>
+      <td data-label="Adres IP">{{ e.ip or '—' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{{ pagination(pager, "Wpisy", page_href, "/admin/audit", prev="‹ Nowsze", next="Starsze ›") }}
+{% endif %}
+{% endblock %}

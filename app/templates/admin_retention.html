@@ -12,12 +12,16 @@
 <div class="banner warn" id="rejected-banner" role="alert">
   <strong>Brak miejsca na dysku.</strong> W ostatnich {{ warn_days }} dniach odrzucono uploady z tego powodu: {{ rejections|length }}.
   Zwolnij miejsce (usuń pełne nagrania poniżej) albo skróć retencję.
+  <form method="post" action="/admin/retention/rejections/clear" class="inline" id="rejections-clear"
+        onsubmit="return confirm('Usunąć wszystkie wpisy o odrzuconych uploadach? Ostrzeżenie zniknie.')">
+    {{ csrf_input() }}<button class="btn small danger">Wyczyść wszystkie</button></form>
   <table id="odrzucone" class="rejections">
-    <thead><tr><th>Kiedy</th><th>Kto</th><th>Plik</th><th>Rozmiar</th><th>Wolne wtedy</th></tr></thead>
+    <thead><tr><th>Kiedy</th><th>Kto</th><th>Plik</th><th>Rozmiar</th><th>Wolne wtedy</th><th></th></tr></thead>
     <tbody>
     {% for r in rejections %}
       <tr><td>{{ r.created_at|local("%d.%m.%Y %H:%M") }}</td><td>{{ r.user.name if r.user else '—' }}</td>
-          <td>{{ r.filename or '—' }}</td><td>{{ r.size_bytes|filesize }}</td><td>{{ r.free_bytes|filesize }}</td></tr>
+          <td>{{ r.filename or '—' }}</td><td>{{ r.size_bytes|filesize }}</td><td>{{ r.free_bytes|filesize }}</td>
+          <td><form method="post" action="/admin/retention/rejections/{{ r.id }}/delete" class="inline">{{ csrf_input() }}<button class="btn small danger">Usuń</button></form></td></tr>
     {% endfor %}
     </tbody>
   </table>

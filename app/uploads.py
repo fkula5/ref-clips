@@ -15,7 +15,7 @@ from datetime import timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app import config, permissions, services
+from app import audit, config, permissions, services
 from app.models import Match, UploadRejection, UploadSession, User, Video
 from app.storage import storage
 from app.textutil import safe_filename
@@ -116,6 +116,18 @@ def prune_rejections(db: Session) -> int:
     return removed
 
 
+def delete_rejection(db: Session, rejection_id: int) -> bool:
+    removed = db.execute(delete(UploadRejection).where(UploadRejection.id == rejection_id)).rowcount
+    db.commit()
+    return bool(removed)
+
+
+def clear_rejections(db: Session) -> int:
+    removed = db.execute(delete(UploadRejection)).rowcount
+    db.commit()
+    return removed
+
+
 def discard(db: Session, up: UploadSession) -> None:
     storage.delete(part_key(up.id))
     db.delete(up)
@@ -170,6 +182,8 @@ def finish(db: Session, up: UploadSession) -> Video | None:
     up.metadata_json = json.dumps(info)
     up.updated_at = utcnow()
     db.commit()
+    audit.record(user_id=up.user_id, action=audit.UPLOAD_FINISHED[0], label=audit.UPLOAD_FINISHED[1],
+                 target=f"video {video.id}, match {video.match_id}")
     return video
 
 

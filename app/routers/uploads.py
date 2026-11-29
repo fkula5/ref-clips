@@ -15,7 +15,7 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.requests import ClientDisconnect
 
-from app import config, permissions, services, uploads, web
+from app import audit, config, permissions, services, uploads, web
 from app.auth import require
 from app.db import get_db
 from app.models import Match, UploadSession, User
@@ -108,6 +108,7 @@ def create_upload(request: Request, db: Session = Depends(get_db), user: User = 
         match = db.get(Match, int(match_id)) if match_id.isdigit() else None
         if match is None:
             raise UploadError(400, "Brak meczu w metadanych uploadu (match_id)")
+        audit.annotate(request, target=f"match {match.id}")
         if not permissions.can_upload_to_match(user, match):
             raise UploadError(403, "Brak uprawnień do wgrywania nagrań do tego meczu")
         try:
@@ -159,10 +160,12 @@ def upload_offset(upload_id: str, db: Session = Depends(get_db), user: User = up
 
 
 @router.delete("/uploads/{upload_id}", dependencies=[Depends(tus_version)])
-def terminate_upload(upload_id: str, db: Session = Depends(get_db), user: User = uploader):
+def terminate_upload(request: Request, upload_id: str, db: Session = Depends(get_db), user: User = uploader):
     up = db.get(UploadSession, upload_id)
     if up is None or up.user_id != user.id:
         raise _fail(UploadError(404, "Nie ma takiego wgrywania"))
+    if up.match_id:
+        audit.annotate(request, target=f"match {up.match_id}")
     if uploads.is_complete(up) and uploads.meta(up).get("video_id"):
         raise _fail(UploadError(409, "Wgrywanie jest już zakończone"))
     uploads.discard(db, up)

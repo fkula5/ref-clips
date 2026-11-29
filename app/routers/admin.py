@@ -5,7 +5,8 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import accounts, categories, config, disk, flash, leagues, permissions, retention, services, sheet_elements
+from app import (accounts, audit, audit_log, categories, config, disk, flash, leagues, permissions, retention, services,
+                 sheet_elements, uploads)
 from app.auth import require
 from app.db import get_db
 from app.models import Category, League, SheetElement, User, Video
@@ -18,6 +19,7 @@ categories_admin = require(permissions.can_manage_categories)
 sheet_elements_admin = require(permissions.can_manage_sheet_elements)
 leagues_admin = require(permissions.can_manage_leagues)
 retention_admin = require(permissions.can_manage_retention)
+audit_admin = require(permissions.can_view_audit)
 
 
 def render_admin(request: Request, db: Session, template: str, status_code: int = 200,
@@ -393,3 +395,27 @@ def purge_video(request: Request, video_id: int, db: Session = Depends(get_db), 
         db.rollback()
         return _retention_page(request, db, status_code=409, error=f"Nie usunięto nagrania „{name}”: {exc}")
     return flash.redirect_with_notice("/admin/retention", f"Usunięto pełne nagranie „{name}”. Klipy zostają.")
+
+
+@router.post("/retention/rejections/clear")
+def clear_rejections(db: Session = Depends(get_db), _admin: User = retention_admin):
+    removed = uploads.clear_rejections(db)
+    return flash.redirect_with_notice("/admin/retention", f"Wyczyszczono listę odrzuconych uploadów ({removed}).")
+
+
+@router.post("/retention/rejections/{rejection_id}/delete")
+def delete_rejection(rejection_id: int, db: Session = Depends(get_db), _admin: User = retention_admin):
+    if not uploads.delete_rejection(db, rejection_id):
+        raise HTTPException(404, "Nie ma takiego wpisu")
+    return flash.redirect_with_notice("/admin/retention", "Usunięto wpis o odrzuconym uploadzie.")
+
+
+@router.get("/audit")
+def audit_page(request: Request, db: Session = Depends(get_db), _admin: User = audit_admin):
+    filters = audit_log.parse_filters(request.query_params)
+    rows, pager = audit_log.events(db, filters)
+    return render_admin(request, db, "admin_audit.html", rows=rows, pager=pager, f=filters,
+                        users=audit_log.user_choices(db), actions=audit_log.action_choices(db),
+                        periods={key: label for key, (label, _) in audit_log.PERIODS.items()},
+                        page_href=filters.query, keep_days=config.AUDIT_KEEP_DAYS,
+                        describe_target=audit.describe_target)
