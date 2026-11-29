@@ -41,11 +41,15 @@ def can_manage_retention(user) -> bool:
     return _has(user, ADMIN)
 
 
+def can_view_audit(user) -> bool:
+    return _has(user, ADMIN)
+
+
 def admin_home_url(user) -> str | None:
     """The first admin area the user may open, or None when there is none."""
     areas = (("/admin/users", can_manage_users), ("/admin/categories", can_manage_categories),
              ("/admin/sheet-elements", can_manage_sheet_elements), ("/admin/leagues", can_manage_leagues),
-             ("/admin/retention", can_manage_retention))
+             ("/admin/retention", can_manage_retention), ("/admin/audit", can_view_audit))
     return next((url for url, check in areas if check(user)), None)
 
 

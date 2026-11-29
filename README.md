@@ -314,7 +314,24 @@ and writes require a CSRF token. A user sees only the tabs they may open (the ou
   would leave them in the queue forever; you have to wait until the worker cuts them.
 - *Out-of-space warning:* an upload rejected with code 507 is recorded (time, user, file, size, free space, in the
   `upload_rejections` table; entries older than 30 days are deleted). Rejections from the last 7 days are shown by a banner on
-  all panel tabs and by a table on the „Retencja i dysk” tab.
+  all panel tabs and by a table on the „Retencja i dysk” tab. Each row has **Usuń** and above the table **Wyczyść wszystkie**
+  (both POST with CSRF, administrators only; the warning disappears once the list is empty).
+
+**Dziennik** („Activity log”, `/admin/audit`, administrators only) — what users do in the app, newest first, with filters
+(user, operation, last 24 h / 7 / 30 days or a date range, only errors = status ≥ 400) and paging:
+- `app/audit.py` has one ASGI middleware (the outermost one) that records every POST/PUT/PATCH/DELETE of a logged-in or anonymous
+  visitor with its final status, so failed and denied requests (401/403/404/422/5xx) are logged too; requests that match no route
+  (scanners) are not. The Polish label comes from the table `audit.LABELS` keyed by method and route **template**
+  (`/matches/{match_id}/delete`), unknown routes fall back to „METHOD template”; a test fails when a new mutating route has no label.
+  The target („mecz 12”) comes only from whitelisted numeric path parameters (or from the redirect after creating something), so a
+  `/set-password/<token>` or `/s/<code>` never reaches the table. Request bodies, passwords and comment text are never read.
+  Routes add detail with `audit.annotate` (login, failed login with the typed e-mail, password reset request, upload start).
+- tus: the PATCH chunks are not logged; the start, cancel, completion (`uploads.finish`) and a rejection for lack of space (507) are.
+- Downloads (GET, only successful ones): clip MP4, clip ZIP export, recording, clip of a set, shared-link clip and ZIP, self-assessment PDF/ZIP,
+  scoresheet. Not logged: other GET requests, WebSocket (watch room) traffic, read-only note parsing, per-notification „read”/„open”.
+- The event is written after the response was sent, in its own short session; a failure only goes to the server log.
+  The user's name and e-mail are copied into the entry, so it stays readable after the account is deleted. The worker deletes entries
+  older than `AUDIT_KEEP_DAYS` (90) in the hourly cleanup.
 
 ### Retention of full recordings
 
@@ -335,7 +352,7 @@ and writes require a CSRF token. A user sees only the tabs they may open (the ou
 Once an hour (and right after start) `python -m app.worker` performs cleanup; each step is independent (an error in one
 does not stop the others):
 1. inactive uploads (> 24 h) and orphaned `.part` files;
-2. entries about rejected uploads older than 30 days;
+2. entries about rejected uploads older than 30 days and activity log entries older than 90 days;
 3. **the `retention` job** — once a day deletes the proxies of recordings past their deadline (`expires_at` in the past),
    sets `purged_at` and logs the result; it skips recordings being converted and those with clips waiting to be cut
    (they will be handled in the next run). The time of the last run is saved with an atomic `UPDATE` in the `settings` table
@@ -608,6 +625,7 @@ app/storage.py         magazyn plików (lokalny; interfejs pod przyszłe S3)
 app/worker.py          pętla zadań z tabeli jobs, sprzątanie okresowe
 app/retention.py       retencja pełnych nagrań (termin, usuwanie, zadanie dobowe), osierocone pliki klipów
 app/disk.py            zajętość dysku i lista nagrań dla panelu, odrzucone uploady
+app/audit.py           dziennik aktywności: middleware, etykiety operacji; lista dla panelu: app/audit_log.py
 app/share.py           linki udostępniające klipy bez konta: tworzenie, ważność, paczka ZIP; strony: app/routers/share.py,
                        zarządzanie: app/routers/share_links.py, nagłówki prywatności: app/privacy.py
 app/categories.py      słownik kategorii: walidacja nazw i aliasów, kolejność, aktywacja

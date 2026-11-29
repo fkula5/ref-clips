@@ -15,7 +15,7 @@ EXPECTED_TABLES = {
     "sheet_elements", "sheets", "sheet_columns", "sheet_rows", "sheet_cells", "notifications",
     "training_groups", "group_members", "training_sets", "training_set_clips", "training_set_groups",
     "match_scoresheets", "email_preferences", "self_assessments", "self_assessment_clips", "leagues",
-    "password_reset_requests",
+    "password_reset_requests", "audit_events",
 }
 
 

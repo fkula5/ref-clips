@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
 
-from app import config, health, logfilter, permissions, watch
+from app import audit, config, health, logfilter, permissions, watch
 from app import video as vid
 from app.auth import PROTECTED, PUBLIC, SessionRefreshMiddleware, attach_user_if_missing, require
 from app.privacy import SharePrivacyHeadersMiddleware
@@ -50,6 +50,7 @@ class CachedStaticFiles(StaticFiles):
 app = FastAPI(title="ref-clips", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionRefreshMiddleware)
 app.add_middleware(SharePrivacyHeadersMiddleware)
+app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
 app.mount("/static", CachedStaticFiles(directory=BASE / "static"), name="static")
 
 app.include_router(auth.public_router, dependencies=PUBLIC)

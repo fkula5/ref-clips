@@ -307,6 +307,23 @@ class UploadRejection(Base):
     user: Mapped[User | None] = relationship()
 
 
+class AuditEvent(Base):
+    """One user operation (see app/audit.py). `user_label` is copied so the entry stays readable after the
+    account is deleted. Never holds request bodies, tokens or share codes.
+    """
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    user_label: Mapped[str] = mapped_column(String(255), default="")
+    action: Mapped[str] = mapped_column(String(64), index=True)
+    label: Mapped[str] = mapped_column(String(255))
+    target: Mapped[str] = mapped_column(String(255), default="")
+    status_code: Mapped[int] = mapped_column(Integer)
+    ip: Mapped[str] = mapped_column(String(64), default="")
+
+
 class PeriodMark(Base):
     __tablename__ = "period_marks"
     __table_args__ = (UniqueConstraint("video_id", "period"),)
