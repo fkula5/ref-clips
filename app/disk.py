@@ -37,6 +37,19 @@ def fill_proxy_sizes(db: Session) -> None:
         db.commit()
 
 
+@dataclass
+class Room:
+    free: int
+    reserved: int
+    acceptable: int
+
+
+def room(db: Session) -> Room:
+    """Cheap (no file walk), so the live activity panel can poll it."""
+    free, reserved = storage.free_bytes(), uploads.reserved_bytes(db)
+    return Room(free, reserved, max(0, free - reserved - config.DISK_SAFETY_BYTES - config.DRAFT_RESERVE_BYTES))
+
+
 def usage(db: Session) -> DiskUsage:
     fill_proxy_sizes(db)
     drafts = db.scalar(select(func.coalesce(func.sum(Video.proxy_bytes), 0)).where(
@@ -46,10 +59,9 @@ def usage(db: Session) -> DiskUsage:
     partial = db.scalar(select(func.coalesce(func.sum(UploadSession.offset_bytes), 0)).where(
         UploadSession.offset_bytes < UploadSession.size_bytes)) or 0
     clip_sizes = [size for _key, size, _mtime in storage.iter_files("clips")]
-    free, reserved = storage.free_bytes(), uploads.reserved_bytes(db)
-    acceptable = max(0, free - reserved - config.DISK_SAFETY_BYTES - config.DRAFT_RESERVE_BYTES)
+    space = room(db)
     return DiskUsage(int(drafts), int(originals), int(partial), sum(clip_sizes), len(clip_sizes),
-                     free, storage.total_bytes(), reserved, acceptable)
+                     space.free, storage.total_bytes(), space.reserved, space.acceptable)
 
 
 @dataclass

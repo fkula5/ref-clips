@@ -76,6 +76,9 @@ UPLOAD_MAX_BYTES = _gb("REFCLIPS_UPLOAD_MAX_GB", 8)
 DRAFT_RESERVE_BYTES = _gb("REFCLIPS_DRAFT_RESERVE_GB", 1.5)
 DISK_SAFETY_BYTES = _gb("REFCLIPS_DISK_SAFETY_GB", 3)
 UPLOAD_STALE_HOURS = 24
+# An unfinished upload silent for longer than this stops reserving disk space (it can still be resumed until
+# UPLOAD_STALE_HOURS pass); a stalled client must not block everybody else for a day.
+UPLOAD_IDLE_MINUTES = 60
 UPLOAD_CLEANUP_SECONDS = 3600
 # tus chunk size in the browser. E2E only: a small chunk lets tests interrupt a short upload midway.
 # Production keeps 50 MB.

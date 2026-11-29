@@ -404,7 +404,10 @@ Publicly only the video, the league and the decision category are visible — no
    Limits: max 8 GB per file, one unfinished upload per user (another one returns a clear error with the option to cancel
    the previous one), an inactive upload older than 24 h is deleted by the worker (every hour). **Space reservation:** an upload is accepted only
    when the free disk space is ≥ the file size + 1.5 GB (proxy) + 3 GB of margin, counting the reservations of other uploads and originals waiting for conversion; otherwise error 507
-   „Brak miejsca na serwerze, spróbuj później.” („No space on the server, try again later.”). The same people who create clips may upload to a match
+   „Brak miejsca na serwerze, spróbuj później.” („No space on the server, try again later.”). An upload silent for more than
+   `UPLOAD_IDLE_MINUTES` (60) is „bezczynny” (idle): it stops reserving space (the bytes it already wrote still count as used), so a
+   stalled client cannot block the others for 24 h. It can still be resumed until the 24 h pass; the first PATCH of an idle upload
+   re-checks that the rest of the file fits (otherwise the same 507 message, and the rejection is recorded) and takes the reservation back. The same people who create clips may upload to a match
    (administrator, coach, referee from the crew); nobody can touch someone else's upload.
    The content declaration can be corrected after the upload (**Edytuj** — "Edit" next to the recording). A file with one
    quarter automatically gets a quarter-start marker at 0:00 (it can be moved), so it does not

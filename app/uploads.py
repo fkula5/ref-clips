@@ -10,7 +10,7 @@ import json
 import logging
 import secrets
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -48,6 +48,15 @@ def is_stale(up: UploadSession) -> bool:
     return utcnow() > expires_at(up)
 
 
+def idle_cutoff(now: datetime | None = None) -> datetime:
+    return (now or utcnow()) - timedelta(minutes=config.UPLOAD_IDLE_MINUTES)
+
+
+def is_idle(up: UploadSession, now: datetime | None = None) -> bool:
+    """Silent for longer than UPLOAD_IDLE_MINUTES: its reservation no longer counts (see `reserved_bytes`)."""
+    return up.updated_at < idle_cutoff(now)
+
+
 def meta(up: UploadSession) -> dict:
     try:
         return json.loads(up.metadata_json or "{}")
@@ -76,11 +85,13 @@ def active_upload(db: Session, user_id: int) -> UploadSession | None:
 
 def reserved_bytes(db: Session) -> int:
     """Space already promised: unwritten bytes of active uploads (incl. room for the draft) plus drafts
-    of originals waiting for or in conversion.
+    of originals waiting for or in conversion. An idle upload promises nothing: the bytes it already wrote
+    are on the disk (so they are not free), and resuming re-checks the room (`check_resume_space`).
     """
     pending = db.scalar(select(func.coalesce(func.sum(
         UploadSession.reserved_bytes - UploadSession.offset_bytes), 0)).where(
-        UploadSession.offset_bytes < UploadSession.size_bytes)) or 0
+        UploadSession.offset_bytes < UploadSession.size_bytes,
+        UploadSession.updated_at >= idle_cutoff())) or 0
     converting = db.scalar(select(func.count()).select_from(Video).where(
         Video.original_path.is_not(None), Video.status.in_(("queued", "processing")))) or 0
     return int(pending) + converting * config.DRAFT_RESERVE_BYTES
@@ -92,21 +103,40 @@ def acceptable_bytes(db: Session, user: User | None = None) -> int:
     free, reserved = storage.free_bytes(), reserved_bytes(db)
     own = active_upload(db, user.id) if user is not None else None
     if own is not None:
-        reserved -= max(0, own.reserved_bytes - own.offset_bytes)
+        if not is_idle(own):  # an idle upload is not in `reserved` to begin with
+            reserved -= max(0, own.reserved_bytes - own.offset_bytes)
         free += own.offset_bytes
     return max(0, free - reserved - config.DRAFT_RESERVE_BYTES - config.DISK_SAFETY_BYTES)
+
+
+def _require_room(db: Session, need: int, *, size: int, user_id: int | None, filename: str) -> None:
+    free = storage.free_bytes()
+    if free < need:
+        log.warning("Odrzucono upload %d B: wolne %d B, potrzeba %d B", size, free, need)
+        db.add(UploadRejection(created_at=utcnow(), user_id=user_id, filename=filename[:255],
+                               size_bytes=size, free_bytes=free))
+        db.commit()
+        raise UploadError(507, NO_SPACE_MESSAGE)
 
 
 def check_space(db: Session, size: int, user: User | None = None, filename: str = "") -> None:
     """A rejection is stored (time, size, user) so the admin panel can warn about a full disk."""
     need = size + config.DRAFT_RESERVE_BYTES + config.DISK_SAFETY_BYTES + reserved_bytes(db)
-    free = storage.free_bytes()
-    if free < need:
-        log.warning("Odrzucono upload %d B: wolne %d B, potrzeba %d B", size, free, need)
-        db.add(UploadRejection(created_at=utcnow(), user_id=user.id if user else None,
-                               filename=filename[:255], size_bytes=size, free_bytes=free))
-        db.commit()
-        raise UploadError(507, NO_SPACE_MESSAGE)
+    _require_room(db, need, size=size, user_id=user.id if user else None, filename=filename)
+
+
+def check_resume_space(db: Session, up: UploadSession) -> None:
+    """Before an idle upload streams again: the rest of the file must fit next to what others reserved
+    meanwhile. Touching `updated_at` takes the reservation back at once, so two idle uploads resuming
+    together cannot both pass on the same free space.
+    """
+    if not is_idle(up):
+        return
+    need = (up.size_bytes - up.offset_bytes) + config.DRAFT_RESERVE_BYTES + config.DISK_SAFETY_BYTES \
+        + reserved_bytes(db)
+    _require_room(db, need, size=up.size_bytes, user_id=up.user_id, filename=up.filename)
+    up.updated_at = utcnow()
+    db.commit()
 
 
 def prune_rejections(db: Session) -> int:

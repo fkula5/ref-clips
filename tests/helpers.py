@@ -1,10 +1,11 @@
 import base64
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 
-from app import security
-from app.models import Category, League, Match, MatchOfficial, PeriodMark, SheetElement, User, Video
+from app import config, security, uploads
+from app.models import Category, League, Match, MatchOfficial, PeriodMark, SheetElement, UploadSession, User, Video
 from app.storage import storage
+from app.timeutil import utcnow
 
 PASSWORD = "correct-horse-battery"
 
@@ -122,3 +123,17 @@ def seed_leagues(db, names=("II liga",)):
     """The matches that tests create and submit use "II liga"; migration mvp0014 would have seeded it."""
     for name in names:
         make_league(db, name)
+
+
+def make_upload(db, user, match, *, size=10_000, offset=0, silent_minutes=0.0, running_minutes=None,
+               filename="mecz.mp4", reserved=None, upload_id=None):
+    up = UploadSession(
+        id=upload_id or f"id{db.query(UploadSession).count()}-{'a' * 20}", user_id=user.id, match_id=match.id,
+        filename=filename, size_bytes=size, offset_bytes=offset,
+        reserved_bytes=size + config.DRAFT_RESERVE_BYTES if reserved is None else reserved,
+        created_at=utcnow() - timedelta(minutes=silent_minutes + (running_minutes or 0)),
+        updated_at=utcnow() - timedelta(minutes=silent_minutes))
+    db.add(up)
+    db.commit()
+    storage.open_update(uploads.part_key(up.id)).close()
+    return up

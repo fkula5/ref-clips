@@ -357,7 +357,7 @@ def _retention_page(request: Request, db: Session, *, status_code: int = 200, er
     return render_admin(
         request, db, "admin_retention.html", status_code=status_code, error=error, notice=notice,
         days=services.retention_days(db), days_value=days_value, days_min=config.RETENTION_DAYS_MIN,
-        days_max=config.RETENTION_DAYS_MAX, usage=disk.usage(db), rows=rows, pager=pager,
+        days_max=config.RETENTION_DAYS_MAX, usage=disk.usage(db), idle_minutes=config.UPLOAD_IDLE_MINUTES, rows=rows, pager=pager,
         rejections=disk.recent_rejections(db),
         last_run=last_run, last_summary=last_summary)
 
