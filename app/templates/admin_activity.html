@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Trwające{% endblock %}
+{% block content %}
+{% set tab = "activity" %}{% include "_admin_tabs.html" %}
+<h1>Trwające</h1>
+<p class="muted">Co dzieje się teraz: wgrywane pliki i kolejka konwersji. Widok odświeża się sam co kilka sekund.</p>
+
+{% if error %}<div class="banner error" role="alert" id="admin-error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="banner ok" role="status" id="admin-notice">{{ notice }}</div>{% endif %}
+
+{% include "_activity_panel.html" %}
+{% endblock %}

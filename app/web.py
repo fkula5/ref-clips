@@ -20,7 +20,7 @@ from app import permissions
 from app import video as vid
 from app.security import new_token
 from app.textutil import format_clock, normalize
-from app.timeutil import local as local_time
+from app.timeutil import ago, local as local_time
 
 BASE = Path(__file__).parent
 STATIC_DIR = BASE / "static"
@@ -28,6 +28,7 @@ templates = Jinja2Templates(directory=str(BASE / "templates"))
 env = templates.env
 env.filters["clock"] = format_clock
 env.filters["local"] = local_time
+env.filters["ago"] = ago
 
 
 def human_bytes(value: int | float | None) -> str:
@@ -68,6 +69,13 @@ def upload_space(user) -> dict:
 
 
 env.filters["filesize"] = human_bytes
+
+
+def speed_label(bytes_per_second: float | None) -> str:
+    return "—" if bytes_per_second is None else f"{human_bytes(bytes_per_second)}/s"
+
+
+env.filters["speed"] = speed_label
 env.filters["gb"] = gb_label
 
 

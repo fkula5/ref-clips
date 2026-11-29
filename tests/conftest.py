@@ -14,6 +14,7 @@ from app import video as vid  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.seed import seed  # noqa: E402
+from app.storage import storage  # noqa: E402
 from tests.helpers import make_user, seed_leagues, seed_sheet_elements  # noqa: E402
 
 needs_ffmpeg = pytest.mark.skipif(not vid.ffmpeg_available(), reason="brak ffmpeg/ffprobe")
@@ -85,3 +86,16 @@ def admin(make_client):
 @pytest.fixture()
 def client(admin):
     return admin[0]
+
+
+@pytest.fixture()
+def disk_room(monkeypatch):
+    monkeypatch.setattr(config, "DRAFT_RESERVE_BYTES", 1000)
+    monkeypatch.setattr(config, "DISK_SAFETY_BYTES", 500)
+    monkeypatch.setattr(config, "UPLOAD_MAX_BYTES", 20_000)
+    monkeypatch.setattr(config, "UPLOAD_IDLE_MINUTES", 60)
+
+    def set_free(value):
+        monkeypatch.setattr(storage, "free_bytes", lambda: value)
+    set_free(100_000)
+    return set_free

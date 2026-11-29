@@ -211,6 +211,10 @@ async def append_upload(upload_id: str, request: Request, db: Session = Depends(
                                     {"Upload-Offset": str(up.offset_bytes)}))
         if declared.isdigit() and int(declared) > up.size_bytes - up.offset_bytes:
             raise _fail(UploadError(413, "Dane przekraczają zadeklarowany rozmiar pliku"))
+        try:
+            uploads.check_resume_space(db, up)
+        except UploadError as exc:
+            raise _fail(exc) from None
         fh.truncate(up.offset_bytes)  # drops leftovers from an interrupted write
         fh.seek(up.offset_bytes)
         overflow = disconnected = False
@@ -231,7 +235,8 @@ async def append_upload(upload_id: str, request: Request, db: Session = Depends(
                 _append(db, up, fh, bytes(buffer))
     except OSError:
         raise _fail(UploadError(507, uploads.NO_SPACE_MESSAGE)) from None
-    except StaleDataError:  # upload cancelled (DELETE) while appending
+    except (StaleDataError, InvalidRequestError):  # cancelled (user's DELETE or admin) while appending; the
+        # final flush in `finally` then fails on the already rolled back session
         db.rollback()
         raise _fail(UploadError(404, "Wgrywanie zostało przerwane")) from None
     finally:

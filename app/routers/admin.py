@@ -5,7 +5,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import (accounts, audit, audit_log, categories, config, disk, flash, leagues, permissions, retention, services,
+from app import (accounts, activity, audit, audit_log, categories, config, disk, flash, leagues, permissions, retention, services,
                  sheet_elements, uploads)
 from app.auth import require
 from app.db import get_db
@@ -20,6 +20,7 @@ sheet_elements_admin = require(permissions.can_manage_sheet_elements)
 leagues_admin = require(permissions.can_manage_leagues)
 retention_admin = require(permissions.can_manage_retention)
 audit_admin = require(permissions.can_view_audit)
+activity_admin = require(permissions.can_view_activity)
 
 
 def render_admin(request: Request, db: Session, template: str, status_code: int = 200,
@@ -357,7 +358,7 @@ def _retention_page(request: Request, db: Session, *, status_code: int = 200, er
     return render_admin(
         request, db, "admin_retention.html", status_code=status_code, error=error, notice=notice,
         days=services.retention_days(db), days_value=days_value, days_min=config.RETENTION_DAYS_MIN,
-        days_max=config.RETENTION_DAYS_MAX, usage=disk.usage(db), rows=rows, pager=pager,
+        days_max=config.RETENTION_DAYS_MAX, usage=disk.usage(db), idle_minutes=config.UPLOAD_IDLE_MINUTES, rows=rows, pager=pager,
         rejections=disk.recent_rejections(db),
         last_run=last_run, last_summary=last_summary)
 
@@ -408,6 +409,36 @@ def delete_rejection(rejection_id: int, db: Session = Depends(get_db), _admin: U
     if not uploads.delete_rejection(db, rejection_id):
         raise HTTPException(404, "Nie ma takiego wpisu")
     return flash.redirect_with_notice("/admin/retention", "Usunięto wpis o odrzuconym uploadzie.")
+
+
+@router.get("/activity")
+def activity_page(request: Request, db: Session = Depends(get_db), _admin: User = activity_admin):
+    return render_admin(request, db, "admin_activity.html", **activity.snapshot(db))
+
+
+@router.get("/activity/panel")
+def activity_panel(request: Request, db: Session = Depends(get_db), _admin: User = activity_admin):
+    response = render(request, "_activity_panel.html", **activity.snapshot(db))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@router.post("/activity/uploads/cancel")
+def cancel_upload(request: Request, db: Session = Depends(get_db), _admin: User = activity_admin,
+                  upload_id: str = Form("")):
+    """`upload_id` is the page's opaque handle (`activity.handle`), never the tus id. A running PATCH of the
+    same upload is not waited for: its next write finds the row gone and ends with 404.
+    """
+    up = activity.find_running_upload(db, upload_id)
+    if up is None:
+        return flash.redirect_with_notice("/admin/activity", "To wgrywanie już się zakończyło albo zostało przerwane.")
+    owner = db.get(User, up.user_id)
+    audit.annotate(request, target=f"match {up.match_id}, user {up.user_id}" if up.match_id else f"user {up.user_id}")
+    name = up.filename
+    uploads.discard(db, up)
+    return flash.redirect_with_notice(
+        "/admin/activity", f"Przerwano wgrywanie pliku „{name}” ({owner.name if owner else 'konto usunięte'}). "
+                           "Zarezerwowane miejsce zostało zwolnione.")
 
 
 @router.get("/audit")

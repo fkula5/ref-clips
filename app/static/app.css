@@ -350,6 +350,8 @@ tr.no-activity td { background: var(--warn-wash); }
 }
 .usage th { width: 60%; font-weight: 500; background: none; } .usage td { text-align: right; font-weight: 600; }
 .rejections { margin-top: 8px; }
+.error-cell { overflow-wrap: anywhere; font-size: 13px; }
+#activity progress { width: 120px; }
 .banner.warn table { background: var(--card); }
 @media (max-width: 720px) { .usage th { width: auto; } .admin-tabs a { padding: 6px 10px; } }
 

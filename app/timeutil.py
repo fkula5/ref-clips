@@ -39,3 +39,17 @@ def local(value: datetime | date | None, fmt: str = DEFAULT_LOCAL_FORMAT) -> str
     if isinstance(value, datetime):
         value = to_local(value)
     return value.strftime(fmt)
+
+
+def ago(value: datetime | None, now: datetime | None = None) -> str:
+    """"2 min temu"; abbreviated units avoid Polish plural forms."""
+    if value is None:
+        return ""
+    seconds = max(0, int(((now or utcnow()) - value).total_seconds()))
+    if seconds < 60:
+        return "przed chwilą"
+    if seconds < 3600:
+        return f"{seconds // 60} min temu"
+    if seconds < 86400:
+        return f"{seconds // 3600} godz. temu"
+    return f"{seconds // 86400} dn. temu"
