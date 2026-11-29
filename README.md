@@ -317,6 +317,14 @@ and writes require a CSRF token. A user sees only the tabs they may open (the ou
   all panel tabs and by a table on the „Retencja i dysk” tab. Each row has **Usuń** and above the table **Wyczyść wszystkie**
   (both POST with CSRF, administrators only; the warning disappears once the list is empty).
 
+**Trwające** („In progress”, `/admin/activity`, administrators only) — what is happening now, refreshed every 5 s by HTMX
+(`/admin/activity/panel`, paused while the browser tab is hidden). Summary: free space, reserved space, the largest file a new upload
+can take, and whether the worker's heartbeat is fresh. Unfinished uploads: user, match, file, progress bar, average speed, last
+activity, reserved bytes and state (aktywny / bezczynny with the removal time). **Anuluj** (POST with CSRF, confirm dialog) deletes
+the session and its `.part` file like the user's own cancel; a PATCH still running ends with 404 on its next write. The page
+identifies an upload by an opaque hash, never by the tus id. Worker queue: running and waiting conversions and clip cuts, their
+progress and age, plus failures of the last 7 days with the (truncated) error.
+
 **Dziennik** („Activity log”, `/admin/audit`, administrators only) — what users do in the app, newest first, with filters
 (user, operation, last 24 h / 7 / 30 days or a date range, only errors = status ≥ 400) and paging:
 - `app/audit.py` has one ASGI middleware (the outermost one) that records every POST/PUT/PATCH/DELETE of a logged-in or anonymous

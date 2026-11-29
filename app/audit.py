@@ -57,6 +57,7 @@ LABELS: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/admin/videos/{video_id}/purge"): ("video.purge", "Usunięcie pełnego nagrania (retencja)"),
     ("POST", "/admin/retention/rejections/{rejection_id}/delete"): ("rejection.delete", "Usunięcie wpisu o odrzuconym uploadzie"),
     ("POST", "/admin/retention/rejections/clear"): ("rejection.clear", "Wyczyszczenie listy odrzuconych uploadów"),
+    ("POST", "/admin/activity/uploads/cancel"): ("upload.admin_cancel", "Przerwanie wgrywania nagrania przez administratora"),
     ("POST", "/matches"): ("match.create", "Dodanie meczu"),
     ("POST", "/matches/{match_id}"): ("match.update", "Zmiana meczu"),
     ("POST", "/matches/{match_id}/delete"): ("match.delete", "Usunięcie meczu"),

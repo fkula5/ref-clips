@@ -235,7 +235,8 @@ async def append_upload(upload_id: str, request: Request, db: Session = Depends(
                 _append(db, up, fh, bytes(buffer))
     except OSError:
         raise _fail(UploadError(507, uploads.NO_SPACE_MESSAGE)) from None
-    except StaleDataError:  # upload cancelled (DELETE) while appending
+    except (StaleDataError, InvalidRequestError):  # cancelled (user's DELETE or admin) while appending; the
+        # final flush in `finally` then fails on the already rolled back session
         db.rollback()
         raise _fail(UploadError(404, "Wgrywanie zostało przerwane")) from None
     finally:

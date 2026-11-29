@@ -1,0 +1,85 @@
+{# Replaces itself every 5 s, but not while the tab is hidden; it refreshes at once when the tab is shown again. #}
+<div id="activity" hx-get="/admin/activity/panel" hx-swap="outerHTML"
+     hx-trigger="every 5s [!document.hidden], visibilitychange[!document.hidden] from:document">
+
+<table class="usage" id="activity-summary">
+  <tbody>
+    <tr><th scope="row">Wolne miejsce</th><td id="a-free">{{ room.free|filesize }}</td></tr>
+    <tr><th scope="row">Zarezerwowane (aktywne uploady i konwersje)</th><td id="a-reserved">{{ room.reserved|filesize }}</td></tr>
+    <tr><th scope="row">Największy plik, jaki nowy upload może teraz zająć</th><td id="a-acceptable">{{ room.acceptable|filesize }}</td></tr>
+    <tr><th scope="row">Worker (konwersje i cięcie klipów)</th><td id="a-worker"><span class="badge {{ 'ready' if worker_state == 'ok' else 'error' }}">{{ worker_label }}</span></td></tr>
+  </tbody>
+</table>
+
+<h2>Wgrywane pliki ({{ upload_rows|length }})</h2>
+{% if not upload_rows %}
+  <p class="muted" id="uploads-empty">Nic się teraz nie wgrywa.</p>
+{% else %}
+<p class="muted small-note">Wgrywanie bez aktywności dłużej niż {{ idle_minutes }} min jest „bezczynne”: nie blokuje już miejsca na dysku, ale można je jeszcze wznowić do czasu usunięcia.</p>
+<table class="responsive uploads-table" id="uploads-table">
+  <thead><tr><th>Kto</th><th>Mecz</th><th>Plik</th><th>Postęp</th><th>Prędkość</th><th>Ostatnia aktywność</th><th>Rezerwacja</th><th>Stan</th><th></th></tr></thead>
+  <tbody>
+  {% for u in upload_rows %}
+    <tr data-state="{{ 'idle' if u.idle else 'active' }}">
+      <td data-label="Kto" class="main-cell">{{ u.user_name }}</td>
+      <td data-label="Mecz">{% if u.match_id %}<a href="/matches/{{ u.match_id }}">{{ u.match_title }}</a>{% else %}<span class="muted">{{ u.match_title }}</span>{% endif %}</td>
+      <td data-label="Plik">{{ u.filename or '—' }}</td>
+      <td data-label="Postęp"><progress value="{{ u.percent }}" max="100" aria-label="Postęp wgrywania"></progress> {{ u.percent }}% <small class="muted">({{ u.offset|filesize }} z {{ u.size|filesize }})</small></td>
+      <td data-label="Prędkość">{{ u.speed|speed }}</td>
+      <td data-label="Ostatnia aktywność">{{ u.updated_at|ago(now) }}</td>
+      <td data-label="Rezerwacja">{{ u.reserved|filesize if u.reserved else '—' }}</td>
+      <td data-label="Stan">{% if u.idle %}<span class="badge queued">bezczynny</span> <small class="muted">zniknie {{ u.expires_at|local("%d.%m. %H:%M") }}</small>{% else %}<span class="badge ready">aktywny</span>{% endif %}</td>
+      <td>
+        <form method="post" action="/admin/activity/uploads/cancel" class="inline"
+              onsubmit="return confirm('Przerwać to wgrywanie? Część pliku zostanie usunięta, a użytkownik będzie musiał zacząć od początku.')">
+          {{ csrf_input() }}<input type="hidden" name="upload_id" value="{{ u.handle }}"><button class="btn small danger">Anuluj</button></form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Kolejka konwersji</h2>
+{% if not running_jobs and not waiting_jobs %}
+  <p class="muted" id="queue-empty">Kolejka konwersji jest pusta.</p>
+{% else %}
+<table class="responsive jobs-table" id="queue-table">
+  <thead><tr><th>Zadanie</th><th>Nagranie</th><th>Mecz</th><th>Właściciel</th><th>Stan</th><th>Postęp</th><th>Czas</th></tr></thead>
+  <tbody>
+  {% for r in running_jobs + waiting_jobs %}
+    <tr data-job="{{ r.job.id }}" data-state="{{ r.job.status }}">
+      <td data-label="Zadanie" class="main-cell">{{ r.kind }}</td>
+      <td data-label="Nagranie">{{ r.name }}</td>
+      <td data-label="Mecz"><a href="/matches/{{ r.match_id }}">{{ r.match_title }}</a></td>
+      <td data-label="Właściciel">{{ r.owner }}</td>
+      <td data-label="Stan">{% if r.job.status == 'running' %}<span class="badge processing">w toku</span>{% else %}<span class="badge queued">czeka</span>{% endif %}</td>
+      <td data-label="Postęp">{% if r.job.status == 'running' %}<progress value="{{ r.percent }}" max="100" aria-label="Postęp zadania"></progress> {{ r.percent }}%{% else %}—{% endif %}</td>
+      <td data-label="Czas">{% if r.job.status == 'running' %}trwa {{ r.seconds|clock }} (od {{ r.since|local("%H:%M") }}){% else %}czeka {{ r.seconds|clock }} (od {{ r.since|local("%H:%M") }}){% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>Niedawne błędy ({{ failure_days }} dni)</h2>
+{% if not failed_jobs %}
+  <p class="muted" id="failures-empty">Brak błędów konwersji.</p>
+{% else %}
+<table class="responsive failures-table" id="failures-table">
+  <thead><tr><th>Kiedy</th><th>Zadanie</th><th>Nagranie</th><th>Mecz</th><th>Właściciel</th><th>Błąd</th></tr></thead>
+  <tbody>
+  {% for r in failed_jobs %}
+    <tr data-job="{{ r.job.id }}">
+      <td data-label="Kiedy">{{ r.job.finished_at|local("%d.%m. %H:%M") }}</td>
+      <td data-label="Zadanie" class="main-cell">{{ r.kind }}</td>
+      <td data-label="Nagranie">{{ r.name }}</td>
+      <td data-label="Mecz"><a href="/matches/{{ r.match_id }}">{{ r.match_title }}</a></td>
+      <td data-label="Właściciel">{{ r.owner }}</td>
+      <td data-label="Błąd" class="error-cell">{{ (r.job.error or '—')|truncate(200, true, '…') }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+</div>
