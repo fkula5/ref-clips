@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.0](https://github.com/fkula5/ref-clips/compare/v1.19.0...v1.20.0) (2026-11-29)
+
+
+### Features
+
+* **admin:** add user activity log and deletable upload rejections ([#68](https://github.com/fkula5/ref-clips/issues/68)) ([274e7bf](https://github.com/fkula5/ref-clips/commit/274e7bf5f319cc9838489000108ce1cc86f0efeb))
+
 ## [1.19.0](https://github.com/fkula5/ref-clips/compare/v1.18.0...v1.19.0) (2026-11-27)
 
 
