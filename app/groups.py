@@ -194,6 +194,7 @@ def review_queue(db: Session, group: TrainingGroup, coach_id: int, requested: in
     pager = paginate(review_count(db, group, coach_id), requested, size)
     clips = list(db.scalars(
         select(Clip).where(*_unrated_clips(group, coach_id))
-        .options(selectinload(Clip.video), selectinload(Clip.match), selectinload(Clip.official))
+        .options(selectinload(Clip.video), selectinload(Clip.match), selectinload(Clip.official),
+                 selectinload(Clip.tags))
         .order_by(Clip.described_at.desc(), Clip.id.desc()).limit(size).offset(pager.offset)))
     return clips, pager

@@ -60,6 +60,8 @@ przeglądarka ──HTTPS──► Caddy ──► FastAPI (uvicorn, 2 procesy) 
 | `password_reset_requests` | kind (`reset` / `token_miss`), e-mail hash, ip, mailed, time | throttling of the self-service reset and of unusable links; rows deleted after 24 h |
 | `matches` | date, league (text, picked from `leagues` in the form), teams (name, colour), author | |
 | `leagues` | name, position, is_active; the managed list of leagues | |
+| `tags` | code (unique, upper case), name, description, position; the dictionary of clip tags | |
+| `clip_tags` | clip_id, tag_id (primary key = the pair, ON DELETE CASCADE both ways) | |
 | `match_officials` | match_id, function (`CC`/`U1`/`U2`), user_id **or** a typed first and last name | the check "was in the crew" by user_id |
 | `videos` | match_id, content (`full` / list of quarters), proxy path, duration, status, `expires_at`, `purged_at` | the original only during conversion |
 | `upload_sessions` | tus: id, user_id, size, offset, reserved bytes, metadata | cleaned after 24 h of inactivity |
