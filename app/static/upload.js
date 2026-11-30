@@ -2,6 +2,7 @@
   const form = document.getElementById("upload-form");
   if (!form || !window.tus) return;
   const matchId = form.dataset.match;
+  const standalone = form.dataset.standalone === "1";  // one trimmed clip without a match (app/standalone.py)
   const input = document.getElementById("upload-files");
   const list = document.getElementById("upload-files-list");
   const box = document.getElementById("upload-progress");
@@ -24,9 +25,44 @@
       const res = await fetch("/api/upload-space", { headers: { Accept: "application/json" } });
       if (!res.ok) return null;
       const space = await res.json();
-      if (spaceNote) { spaceNote.textContent = space.note; spaceNote.hidden = !space.note; }
+      // A clip without a match is small: the note about free space only matters when even that would not fit.
+      const note = standalone && space.acceptable_bytes >= parseInt(form.dataset.maxBytes, 10) ? "" : space.note;
+      if (spaceNote) { spaceNote.textContent = note; spaceNote.hidden = !note; }
       return space;
     } catch (e) { return null; }
+  }
+
+  function standaloneSizeProblem(file, space) {
+    const max = parseInt(form.dataset.maxBytes, 10);
+    if (file.size > max) return "Plik ma " + mb(file.size) + " MB — limit to " + form.dataset.maxLabel + ". Przytnij albo zmniejsz plik.";
+    const resumes = space && space.active && space.active.filename === file.name && space.active.size === file.size;
+    if (space && !resumes && file.size > space.acceptable_bytes) {
+      return "Na serwerze zmieści się teraz plik do " + space.acceptable_label + ". Spróbuj później.";
+    }
+    return "";
+  }
+
+  // The browser reads the length from the file header; a format it cannot play just skips the check (the
+  // server checks again after the upload).
+  function durationProblem(file) {
+    const maxSeconds = parseInt(form.dataset.maxSeconds, 10);
+    return new Promise((resolve) => {
+      const probe = document.createElement("video");
+      const url = URL.createObjectURL(file);
+      const done = (problem) => { URL.revokeObjectURL(url); probe.removeAttribute("src"); resolve(problem); };
+      const timer = setTimeout(() => done(""), 5000);
+      probe.preload = "metadata";
+      probe.onloadedmetadata = () => {
+        clearTimeout(timer);
+        const total = Math.round(probe.duration);
+        done(Number.isFinite(total) && total > maxSeconds + 0.5
+          ? "Klip trwa " + Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0") + ", a najdłuższy dozwolony to " +
+            Math.floor(maxSeconds / 60) + ":" + String(maxSeconds % 60).padStart(2, "0") + ". Przytnij plik przed wgraniem."
+          : "");
+      };
+      probe.onerror = () => { clearTimeout(timer); done(""); };
+      probe.src = url;
+    });
   }
 
   function sizeProblem(file, space) {
@@ -45,7 +81,20 @@
     row.querySelector(".content-periods").hidden = row.querySelector(".content-kind").value !== "multi";
   }
 
+  async function pickStandalone() {
+    const problemBox = document.getElementById("file-problem");
+    problemBox.hidden = true;
+    const file = input.files[0];
+    rows = [];
+    if (!file) return;
+    const space = await fetchSpace();
+    const problem = standaloneSizeProblem(file, space) || await durationProblem(file);
+    if (problem) { problemBox.textContent = problem; problemBox.hidden = false; }
+    rows = [{ file, blocked: !!problem }];
+  }
+
   input.addEventListener("change", async () => {
+    if (standalone) return pickStandalone();
     list.innerHTML = "";
     const space = input.files.length ? await fetchSpace() : null;
     rows = Array.from(input.files).map((file) => {
@@ -188,7 +237,7 @@
     return status >= 500 || status === 423;
   }
 
-  function uploadOne(file, content, label, notes) {
+  function uploadOne(file, metadata, notes) {
     return new Promise((resolve, reject) => {
       const row = document.createElement("div");
       row.className = "upload-row";
@@ -205,7 +254,7 @@
         chunkSize: CHUNK,
         retryDelays: [0, 1000, 3000, 5000, 10000, 20000, 30000],
         headers: { "X-CSRF-Token": csrf },
-        metadata: { filename: file.name, match_id: matchId, content: content, label: label },
+        metadata: Object.assign({ filename: file.name }, metadata),
         storeFingerprintForResuming: true,
         removeFingerprintOnSuccess: true,
         onShouldRetry: shouldRetry,
@@ -214,7 +263,11 @@
           const p = Math.floor((sent / total) * 100);
           bar.value = p; pct.textContent = p + "% (" + mb(sent) + " / " + mb(total) + " MB)";
         },
-        onSuccess: () => notesDone.then(() => { stop.remove(); pct.textContent = "gotowe — konwersja w tle"; resolve(); }),
+        onSuccess: () => notesDone.then(() => {
+          stop.remove();
+          pct.textContent = standalone ? "wgrane" : "gotowe — konwersja w tle";
+          resolve(upload.url);
+        }),
         onError: (err) => {
           stop.remove();
           pct.textContent = errorText(err);
@@ -238,7 +291,7 @@
       });
 
       upload.findPreviousUploads().then((previous) => {
-        const same = previous.find((p) => p.metadata && p.metadata.match_id === matchId);
+        const same = previous.find((p) => p.metadata && (standalone ? p.metadata.standalone === "1" : p.metadata.match_id === matchId));
         if (same) {
           upload.resumeFromPreviousUpload(same);
           pct.textContent = "wznawianie…";
@@ -253,8 +306,59 @@
     if (busy) { e.preventDefault(); e.returnValue = ""; }
   });
 
+  function standaloneMetadata() {
+    const field = (name) => (form.elements[name] ? form.elements[name].value : "");
+    const checked = form.querySelector('input[name="function"]:checked');
+    const crew = checked && checked.value === "crew";
+    return {
+      standalone: "1", league: field("league"), function: checked ? checked.value : "",
+      referee_user: crew ? "" : field("referee_user"), referee_name: crew ? "" : field("referee_name"),
+      category_id: field("category_id"), custom_category: field("custom_category"), description: field("description"),
+      tags: Array.from(form.querySelectorAll('input[name="tag_ids"]:checked')).map((c) => c.value).join(","),
+    };
+  }
+
+  async function trackConversion(url) {
+    const panel = document.getElementById("convert-status");
+    const bar = document.getElementById("convert-bar"), pct = document.getElementById("convert-pct");
+    const text = document.getElementById("convert-text"), error = document.getElementById("convert-error");
+    panel.hidden = false;
+    for (;;) {
+      let state = null;
+      try {
+        const res = await fetch(url + "/clip", { headers: { Accept: "application/json" } });
+        if (res.ok) state = await res.json();
+        else if (res.status === 404 || res.status === 410) { text.textContent = "Klip został usunięty."; return; }
+      } catch (err) { /* a dropped connection: try again */ }
+      if (state && state.state === "ready") { location.href = state.clip_url; return; }
+      if (state && state.state === "error") {
+        text.textContent = "Konwersja się nie powiodła.";
+        error.textContent = state.message;
+        error.hidden = false;
+        return;
+      }
+      if (state && state.state === "converting") { bar.value = state.percent; pct.textContent = state.percent + "%"; text.textContent = "Konwersja klipu…"; }
+      else { text.textContent = "Klip czeka w kolejce do konwersji…"; }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+
+  async function submitStandalone() {
+    const ready = rows.filter((r) => !r.blocked);
+    if (!ready.length) { alert(rows.length ? "Ten plik nie może zostać wgrany — sprawdź komunikat przy wyborze pliku." : "Wybierz plik wideo."); return; }
+    const button = form.querySelector("button[type=submit]");
+    button.disabled = true; busy = true;
+    box.innerHTML = "";
+    let url = null;
+    try { url = await uploadOne(ready[0].file, standaloneMetadata(), ""); }
+    catch (err) { /* the row shows the reason */ }
+    busy = false;
+    if (url) await trackConversion(url); else button.disabled = false;
+  }
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (standalone) return submitStandalone();
     const ready = rows.filter((r) => !r.blocked);
     if (!ready.length) {
       if (rows.length) alert("Żaden z wybranych plików nie zmieści się teraz na serwerze.");
@@ -274,7 +378,12 @@
     let failed = false;
     for (let i = 0; i < rows.length; i++) {
       const { file } = rows[i];
-      try { await uploadOne(file, contents[i], rows.length > 1 && label ? label + " (" + file.name + ")" : label, notes[i]); }
+      try {
+        await uploadOne(file, {
+          match_id: matchId, content: contents[i],
+          label: rows.length > 1 && label ? label + " (" + file.name + ")" : label,
+        }, notes[i]);
+      }
       catch (err) { failed = true; if (err.message === "abort") break; }
     }
     busy = false; button.disabled = false;

@@ -404,6 +404,31 @@ no referees, recording label, clips, markers, comments or ratings. The link neve
 purged the link shows „Nagranie jest niedostępne” (410). Active links are listed under the recording and revoked there (creator or administrator).
 Routes: `/s/<kod>/video`, `/video/file` (Range), `/video/download`. Migration `mvp0017` adds `share_links.video_id`.
 
+### Clips without a match
+
+For a clip that belongs to no match (a situation for training) there is **„Dodaj klip bez meczu”** ("Add a clip without a match") on `/clips`
+(and next to „Nowy mecz” on the home page): `/clips/new`. Referees (as the author), coaches and administrators may add one.
+- **What you upload:** an already trimmed file — the app does not trim it; the clip is the whole file. Limits (`app/config.py`):
+  `STANDALONE_MAX_BYTES` 500 MB and `STANDALONE_MAX_SECONDS` 300 s. The size is refused when the upload starts; the length is checked in the
+  browser first and again on the server after probing the finished file (a longer or unreadable file is rejected with a message, nothing is kept).
+  The file goes through the same tus upload (`/uploads/`, the space check with the clip's size, one unfinished upload per user, idle uploads,
+  rejection list, audit entries) and is converted like a recording; the form shows the conversion progress and then opens the clip page.
+- **Required:** league (only from the „Ligi” list), who whistles — CC / U1 / U2 or „cała obsada” (whole crew) — and, unless it is the whole crew,
+  the referee (an account with the referee role **or** a typed first and last name, as in a match crew), and a category (the same dictionary and
+  „własna” rule as for any clip). Tags and a description are optional. Everything is validated before the first byte is sent.
+- **How it is stored (design):** a hidden *carrier* match (`matches.standalone = 1`, migration `mvp0019`) holds the league, the one crew slot and the
+  file, so ratings, comments, notifications, training sets, share links, downloads (`II-liga_Kowalski_kroki_DW.mp4`), the referee profile and the
+  group review queue work unchanged. The carrier is **not a match**: `get_match` and `get_video` answer 404 for it, every match list filters with
+  `standalone.real_matches()`, the digest and the admin screens show „Klip bez meczu · liga” without a link. After conversion the worker reuses
+  the converted file as the clip (no second encode) and removes the recording at once; only the clip file stays, so the full-recording retention
+  never touches it.
+- **In lists:** the clip list marks it „bez meczu” and has a **Źródło** filter (wszystkie / z meczów / bez meczu); quarters and recording time are
+  not shown and the period filter leaves such clips out. The referee's profile counts and lists the clip (and shows no match for it).
+- **Who edits:** coaches and admins, and the author, change league, function and referee on the clip page; whoever may describe the clip (also the
+  referee in it) edits category and description; tags follow the usual rule (author, coaches, admins). Deleting follows `can_delete_clip` (the author,
+  admins) and removes the carrier with its files.
+- **Not supported:** self-assessments pick clips of a match, so a clip without a match cannot be picked there.
+
 ## Workflow
 
 1. **New match** — date, league, teams (name + kit colour) and the crew **CC / U1 / U2**

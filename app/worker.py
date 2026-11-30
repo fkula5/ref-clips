@@ -9,7 +9,7 @@ import time
 from sqlalchemy import and_, case, exists, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import audit, config, digest, health, notify, retention, scoresheets, services, uploads, video as vid
+from app import audit, config, digest, health, notify, retention, scoresheets, services, standalone, uploads, video as vid
 from app.db import SessionLocal
 from app.models import Clip, Job, Video
 from app.storage import storage
@@ -46,6 +46,8 @@ def run_transcode(db: Session, job: Job) -> None:
     db.commit()
     src = storage.local_path(video.original_path)
     info = vid.probe(src)
+    if video.match.standalone and (problem := standalone.duration_problem(info["duration"])):
+        raise vid.FFmpegError(problem)  # normally caught when the upload finishes; this covers a missing ffprobe then
     video.duration, video.fps = info["duration"], info["fps"]
     db.commit()
 
@@ -90,6 +92,9 @@ def run_cut(db: Session, job: Job) -> None:
         # e.g. a moment from notes typed at upload, before the recording length was known
         raise ValueError(f"Moment poza nagraniem: {format_clock(clip.time_sec)} "
                          f"(nagranie trwa {format_clock(video.duration)})")
+    if video.match.standalone:
+        _place_standalone(db, clip, video)
+        return
     start, end = services.clip_range(clip)
     version = clip.clip_version + 1
     key = f"clips/{clip.id}_v{version}.mp4"
@@ -100,6 +105,24 @@ def run_cut(db: Session, job: Job) -> None:
     db.flush()
     if old and old != key:
         storage.delete(old)
+
+
+def _place_standalone(db: Session, clip: Clip, video: Video) -> None:
+    """The whole file is the clip and the conversion already produced it, so it is reused instead of
+    encoded again. The recording is then useless (nothing else points at it) and is removed at once;
+    only the clip's file stays.
+    """
+    key = standalone.place_clip_file(clip, video)
+    old = clip.clip_path
+    clip.clip_path, clip.clip_version = key, clip.clip_version + 1
+    clip.status, clip.error = "cut", None
+    db.flush()
+    if old and old != key:
+        storage.delete(old)
+    try:
+        retention.purge_video(db, video)
+    except retention.PurgeError:
+        pass  # it expires with the normal retention instead
 
 
 HANDLERS = {"transcode": run_transcode, "cut": run_cut}
