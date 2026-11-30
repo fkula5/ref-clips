@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Tagi{% endblock %}
+{% block content %}
+{% set tab = "tags" %}{% include "_admin_tabs.html" %}
+<h1>Tagi</h1>
+<p class="muted">Krótkie oznaczenia klipów, np. DW (Double whistle) albo HD (Help defender). Tagi z tej listy można przypisać do klipu w formularzu opisu,
+  filtrować po nich listę klipów, a ich skróty trafiają do nazw pobieranych plików MP4 (nie dotyczy linków publicznych).
+  Skrót: do {{ code_max }} znaków, litery bez polskich znaków, cyfry i myślnik; wielkość liter nie ma znaczenia (zapisujemy wielkimi).
+  Zmiana skrótu lub nazwy obowiązuje od razu na wszystkich klipach. Usunięcie tagu zdejmuje go ze wszystkich klipów.</p>
+
+{% if error %}<div class="banner error" role="alert" id="admin-error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="banner ok" role="status" id="admin-notice">{{ notice }}</div>{% endif %}
+
+<h2>Nowy tag</h2>
+<form method="post" action="/admin/tags" class="card form row" id="new-tag">
+  {{ csrf_input() }}
+  <label>Skrót <input name="code" required maxlength="{{ code_max }}" value="{{ new_values.code }}" placeholder="np. DW" autocapitalize="characters" autocomplete="off"></label>
+  <label class="grow">Pełna nazwa <input name="name" required maxlength="{{ name_max }}" value="{{ new_values.name }}" placeholder="np. Double whistle"></label>
+  <label class="grow">Opis (opcjonalnie) <input name="description" maxlength="{{ description_max }}" value="{{ new_values.description }}"></label>
+  <button class="btn primary">Dodaj tag</button>
+</form>
+
+<h2>Lista tagów</h2>
+{% if not items %}<p class="muted">Brak tagów — w formularzu klipu nie będzie z czego wybierać.</p>{% else %}
+<table class="responsive categories-table">
+  <thead><tr><th>Skrót</th><th>Pełna nazwa</th><th>Opis</th><th>Klipy</th><th></th></tr></thead>
+  <tbody>
+  {% for t in items %}
+    {% set ev = edit_values.get(t.id, {"code": t.code, "name": t.name, "description": t.description}) %}
+    <tr data-tag="{{ t.code }}">
+      <td data-label="Skrót">
+        <form id="tg-{{ t.id }}" method="post" action="/admin/tags/{{ t.id }}/update">{{ csrf_input() }}</form>
+        <input form="tg-{{ t.id }}" name="code" required maxlength="{{ code_max }}" aria-label="Skrót tagu" value="{{ ev.code }}" autocapitalize="characters" autocomplete="off">
+      </td>
+      <td data-label="Pełna nazwa"><input form="tg-{{ t.id }}" name="name" required maxlength="{{ name_max }}" aria-label="Pełna nazwa tagu" value="{{ ev.name }}"></td>
+      <td data-label="Opis"><input form="tg-{{ t.id }}" name="description" maxlength="{{ description_max }}" aria-label="Opis tagu" value="{{ ev.description }}"></td>
+      <td data-label="Klipy">{{ used.get(t.id, 0) }}</td>
+      <td class="actions-cell"><div class="table-actions">
+        <button form="tg-{{ t.id }}" class="btn small primary">Zapisz</button>
+        <form method="post" action="/admin/tags/{{ t.id }}/move" class="inline">{{ csrf_input() }}<input type="hidden" name="direction" value="up"><button class="btn small" aria-label="Wyżej: {{ t.code }}" title="Wyżej" {{ 'disabled' if loop.first }}>↑</button></form>
+        <form method="post" action="/admin/tags/{{ t.id }}/move" class="inline">{{ csrf_input() }}<input type="hidden" name="direction" value="down"><button class="btn small" aria-label="Niżej: {{ t.code }}" title="Niżej" {{ 'disabled' if loop.last }}>↓</button></form>
+        {% set n = used.get(t.id, 0) %}
+        <form method="post" action="/admin/tags/{{ t.id }}/delete" class="inline" onsubmit='return confirm({{ ("Usunąć tag " ~ t.code ~ " (" ~ t.name ~ ")? " ~ ("Zostanie zdjęty z klipów: " ~ n ~ "." if n else "Żaden klip go nie używa."))|tojson }})'>
+          {{ csrf_input() }}<button class="btn small danger">Usuń</button></form>
+      </div></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

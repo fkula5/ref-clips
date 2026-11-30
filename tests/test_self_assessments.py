@@ -591,6 +591,22 @@ def test_the_zip_has_the_pdf_and_the_clips_numbered_like_the_rows(w):
     assert tmp_files() == []
 
 
+def test_zip_clip_names_end_with_the_tag_codes(w):
+    from app import tags
+
+    sa_id = open_sheet(w)
+    complete(w, sa_id)
+    for c in w.clips[:3]:
+        cut(w, c)
+    dw, hd = tags.create(w.db, "DW", "Double whistle"), tags.create(w.db, "HD", "Help defender")
+    w.db.get(Clip, w.clips[0].id).tags = [hd, dw]
+    w.db.commit()
+    edit(w, "ref", sa_id, f"down:{sheet(w, sa_id).rows[0].id}")
+    submit(w, sa_id)
+    archive = open_zip(w.c["coach"].get(f"/self-assessments/{sa_id}/zip"))
+    assert archive.namelist()[1:] == ["klipy/01_osobisty.mp4", "klipy/02_kroki_DW-HD.mp4", "klipy/03_blok-szarza.mp4"]
+
+
 def test_rows_without_a_cut_file_are_skipped_and_listed_in_the_readme(w):
     sa_id = open_sheet(w)
     complete(w, sa_id)

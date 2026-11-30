@@ -18,7 +18,7 @@ from app.privacy import SharePrivacyHeadersMiddleware
 from app.db import SessionLocal, get_db
 from app.initdb import init_db
 from app.models import Job, User
-from app.routers import (admin, auth, clips, clips_v2, describe, feedback, groups, matches, notifications,
+from app.routers import (admin, auth, clips, clips_v2, describe, feedback, groups, matches, notifications, standalone,
                          referees, scoresheets, self_assessments, settings, share, share_links, sheets, training_sets, unsubscribe, uploads, videos,
                          watch as watch_routes)
 from app.web import BASE, back_url, render
@@ -62,6 +62,7 @@ app.include_router(matches.router, dependencies=PROTECTED)
 app.include_router(describe.router, dependencies=PROTECTED)
 app.include_router(videos.router, dependencies=PROTECTED)
 app.include_router(uploads.router, dependencies=PROTECTED)
+app.include_router(standalone.router, dependencies=PROTECTED)  # before clips: /clips/new must not match /clips/{clip_id}
 if config.ENABLE_V2_FEATURES:  # before clips: /clips/export.zip must not match /clips/{clip_id}
     app.include_router(clips_v2.router, dependencies=PROTECTED)
 app.include_router(clips.router, dependencies=PROTECTED)

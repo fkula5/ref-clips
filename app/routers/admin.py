@@ -6,10 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import (accounts, activity, audit, audit_log, categories, config, disk, flash, leagues, permissions, retention, services,
-                 sheet_elements, uploads)
+                 sheet_elements, tags, uploads)
 from app.auth import require
 from app.db import get_db
-from app.models import Category, League, SheetElement, User, Video
+from app.models import Category, League, SheetElement, Tag, User, Video
 from app.pagination import parse_page
 from app.web import render
 
@@ -18,6 +18,7 @@ admin_only = require(permissions.can_manage_users)
 categories_admin = require(permissions.can_manage_categories)
 sheet_elements_admin = require(permissions.can_manage_sheet_elements)
 leagues_admin = require(permissions.can_manage_leagues)
+tags_admin = require(permissions.can_manage_tags)
 retention_admin = require(permissions.can_manage_retention)
 audit_admin = require(permissions.can_view_audit)
 activity_admin = require(permissions.can_view_activity)
@@ -291,6 +292,7 @@ def _leagues_page(request: Request, db: Session, *, status_code: int = 200, erro
                   new_name: str = "", edit_values: dict[int, str] | None = None):
     return render_admin(request, db, "admin_leagues.html", status_code=status_code, error=error,
                         items=leagues.ordered(db), used=leagues.usage_counts(db),
+                        clips_used=leagues.usage_counts(db, standalone=True),
                         new_name=new_name, edit_values=edit_values or {})
 
 
@@ -349,6 +351,68 @@ def delete_league(request: Request, league_id: int, db: Session = Depends(get_db
     league = _get_league(db, league_id)
     name = league.name
     return _league_action(request, db, lambda: leagues.delete(db, league), f"Usunięto ligę „{name}”.")
+
+
+def _get_tag(db: Session, tag_id: int) -> Tag:
+    tag = db.get(Tag, tag_id)
+    if tag is None:
+        raise HTTPException(404, "Nie ma takiego tagu")
+    return tag
+
+
+def _tags_page(request: Request, db: Session, *, status_code: int = 200, error: str | None = None,
+               new_values: dict | None = None, edit_values: dict[int, dict] | None = None):
+    return render_admin(request, db, "admin_tags.html", status_code=status_code, error=error,
+                        items=tags.ordered(db), used=tags.usage_counts(db), code_max=tags.CODE_MAX,
+                        name_max=tags.NAME_MAX, description_max=tags.DESCRIPTION_MAX,
+                        new_values=new_values or {"code": "", "name": "", "description": ""},
+                        edit_values=edit_values or {})
+
+
+def _tag_action(request: Request, db: Session, action, notice: str | None = None, **failed):
+    try:
+        result = action()
+    except tags.TagError as exc:
+        db.rollback()
+        return _tags_page(request, db, status_code=exc.status_code, error=str(exc), **failed)
+    return flash.redirect_with_notice("/admin/tags", notice(result) if callable(notice) else notice or "")
+
+
+@router.get("/tags")
+def tags_page(request: Request, db: Session = Depends(get_db), _admin: User = tags_admin):
+    return _tags_page(request, db)
+
+
+@router.post("/tags")
+def create_tag(request: Request, db: Session = Depends(get_db), _admin: User = tags_admin,
+               code: str = Form(""), name: str = Form(""), description: str = Form("")):
+    return _tag_action(request, db, lambda: tags.create(db, code, name, description),
+                       lambda tag: f"Dodano tag {tag.code} — {tag.name}.",
+                       new_values={"code": code, "name": name, "description": description})
+
+
+@router.post("/tags/{tag_id}/update")
+def update_tag(request: Request, tag_id: int, db: Session = Depends(get_db), _admin: User = tags_admin,
+               code: str = Form(""), name: str = Form(""), description: str = Form("")):
+    tag = _get_tag(db, tag_id)
+    return _tag_action(request, db, lambda: tags.update(db, tag, code, name, description),
+                       lambda tag: f"Zapisano tag {tag.code}.",
+                       edit_values={tag_id: {"code": code, "name": name, "description": description}})
+
+
+@router.post("/tags/{tag_id}/move")
+def move_tag(request: Request, tag_id: int, db: Session = Depends(get_db), _admin: User = tags_admin,
+             direction: str = Form("")):
+    tag = _get_tag(db, tag_id)
+    return _tag_action(request, db, lambda: tags.move(db, tag, direction))
+
+
+@router.post("/tags/{tag_id}/delete")
+def delete_tag(request: Request, tag_id: int, db: Session = Depends(get_db), _admin: User = tags_admin):
+    tag = _get_tag(db, tag_id)
+    code = tag.code
+    return _tag_action(request, db, lambda: tags.delete(db, tag),
+                       lambda removed: f"Usunięto tag {code}" + (f" (zdjęty z klipów: {removed})." if removed else "."))
 
 
 def _retention_page(request: Request, db: Session, *, status_code: int = 200, error: str | None = None,

@@ -1,7 +1,13 @@
-{% from "_clips_macros.html" import category_options %}
+{% from "_clips_macros.html" import category_options, tag_picker %}
 <form method="post" action="{{ form_action }}" class="form clip-form" id="clip-form">
   {{ csrf_input() }}
   {% if error %}<div class="banner error" role="alert" id="form-error">{{ error }}</div>{% endif %}
+  {% if c.match.standalone %}
+    {% if header %}
+      {% set levels, extra_level = header.levels %}{% set referees = header.referees %}{% set functions = header.functions %}
+      {% include "_standalone_fields.html" %}
+    {% endif %}
+  {% else %}
   <fieldset class="choice-group">
     <legend>Sędzia</legend>
     {% for o in c.match.officials %}
@@ -12,6 +18,7 @@
     <label class="choice"><input type="radio" name="official" value="team" data-key="0" {{ 'checked' if values.official == 'team' }} required>
       {% if keys %}<kbd>0</kbd> {% endif %}cały zespół</label>
   </fieldset>
+  {% endif %}
   <label>Kategoria {% if keys %}<kbd title="Skrót: przejdź do wyboru kategorii">K</kbd>{% endif %}
     <select name="category_id" id="category-select" required>
       <option value="">— wybierz kategorię —</option>
@@ -19,6 +26,7 @@
     </select></label>
   <label id="custom-label">Nazwa własnej kategorii
     <input name="custom_category" maxlength="100" value="{{ values.custom_category }}"></label>
+  {% if tag_choices and perm.can_tag_clip(user, c) %}{{ tag_picker(tag_choices, values.tag_ids or []) }}{% endif %}
   <label>Opis (opcjonalnie) {% if keys %}<kbd title="Skrót: przejdź do opisu (dopisek)">D</kbd>{% endif %}
     <textarea name="description" id="description" rows="3" maxlength="2000">{{ values.description }}</textarea></label>
   <div class="row">

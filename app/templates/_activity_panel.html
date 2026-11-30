@@ -51,7 +51,7 @@
     <tr data-job="{{ r.job.id }}" data-state="{{ r.job.status }}">
       <td data-label="Zadanie" class="main-cell">{{ r.kind }}</td>
       <td data-label="Nagranie">{{ r.name }}</td>
-      <td data-label="Mecz"><a href="/matches/{{ r.match_id }}">{{ r.match_title }}</a></td>
+      <td data-label="Mecz">{% if r.match_id %}<a href="/matches/{{ r.match_id }}">{{ r.match_title }}</a>{% else %}{{ r.match_title }}{% endif %}</td>
       <td data-label="Właściciel">{{ r.owner }}</td>
       <td data-label="Stan">{% if r.job.status == 'running' %}<span class="badge processing">w toku</span>{% else %}<span class="badge queued">czeka</span>{% endif %}</td>
       <td data-label="Postęp">{% if r.job.status == 'running' %}<progress value="{{ r.percent }}" max="100" aria-label="Postęp zadania"></progress> {{ r.percent }}%{% else %}—{% endif %}</td>
@@ -74,7 +74,7 @@
       <td data-label="Kiedy">{{ r.job.finished_at|local("%d.%m. %H:%M") }}</td>
       <td data-label="Zadanie" class="main-cell">{{ r.kind }}</td>
       <td data-label="Nagranie">{{ r.name }}</td>
-      <td data-label="Mecz"><a href="/matches/{{ r.match_id }}">{{ r.match_title }}</a></td>
+      <td data-label="Mecz">{% if r.match_id %}<a href="/matches/{{ r.match_id }}">{{ r.match_title }}</a>{% else %}{{ r.match_title }}{% endif %}</td>
       <td data-label="Właściciel">{{ r.owner }}</td>
       <td data-label="Błąd" class="error-cell">{{ (r.job.error or '—')|truncate(200, true, '…') }}</td>
     </tr>

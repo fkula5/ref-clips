@@ -268,7 +268,7 @@ the server). If the mail provider offers link click tracking, turn it off for th
 
 The **Administracja** („Administration”) menu is shown to everyone who may open at least one of its tabs and leads to the first
 one they may open. The server checks the role on every route: **Użytkownicy** and **Retencja i dysk** are for administrators only,
-**Kategorie**, **Arkusz oceny** and **Ligi** are also open to coaches; other roles get 403, logged-out users get 401/a redirect to login,
+**Kategorie**, **Arkusz oceny**, **Ligi** and **Tagi** are also open to coaches; other roles get 403, logged-out users get 401/a redirect to login,
 and writes require a CSRF token. A user sees only the tabs they may open (the out-of-space banner is shown to administrators only).
 
 **Użytkownicy** („Users”) — accounts, roles, invitation links (described above).
@@ -296,6 +296,19 @@ and writes require a CSRF token. A user sees only the tabs they may open (the ou
 - the match-list filter lists all leagues in this order (also inactive ones), then old values that are not on the list.
 - Migration `mvp0014` seeds the list from the distinct trimmed levels of existing matches; spellings equal regardless of case and
   diacritics become one league (the most used spelling), ordered by name; the matches are not changed.
+
+**Tagi** („Tags”, `/admin/tags`) — short labels for clips, e.g. `DW` (Double whistle), `HD` (Help defender); the list starts empty:
+- a tag has a short **code** (up to 12 characters: ASCII letters, digits and hyphen; stored in upper case, so codes are unique regardless of letter case),
+  a full name, an optional description and a position (↑/↓). Editing a tag changes it on every clip (clips reference tags by id);
+  **deleting** a tag removes it from the clips (the confirmation says how many);
+- tags are chosen as checkbox chips in the clip form (describe screen and the clip page) and can only come from this list; ids that are not on it
+  are ignored. A coach or admin tags any clip, a referee only the clips they marked (`can_tag_clip`); a crew referee who did not mark the clip may
+  still describe it, but the tag chips are not shown to them and the clip's tags stay as they are;
+- the code shows as a badge (full name as the tooltip) on the clip page, in the clip lists and in training sets — **not** on public share links;
+- the clip list (`/clips`, also the match tab) filters by tags: a clip must have **all** the selected ones (`?tag=1&tag=2`; AND narrows the list
+  as tags are added, which suits combined situations; an id that no longer exists is ignored);
+- downloads by logged-in users (a single clip, a set clip, the self-assessment ZIP) end the file name with the codes in list order,
+  e.g. `II-liga_Kowalski_kroki_DW-HD.mp4`; public share links keep their names without tags.
 
 **Retencja i dysk** („Retention and disk”, `/admin/retention`):
 - *Retention of full recordings:* number of days (1–365, default 30) after which the proxy of the full recording is deleted.
@@ -390,6 +403,31 @@ with seeking and downloads the MP4. The page shows only the video, the match tit
 no referees, recording label, clips, markers, comments or ratings. The link never outlives the recording's own retention date; after the recording is
 purged the link shows „Nagranie jest niedostępne” (410). Active links are listed under the recording and revoked there (creator or administrator).
 Routes: `/s/<kod>/video`, `/video/file` (Range), `/video/download`. Migration `mvp0017` adds `share_links.video_id`.
+
+### Clips without a match
+
+For a clip that belongs to no match (a situation for training) there is **„Dodaj klip bez meczu”** ("Add a clip without a match") on `/clips`
+(and next to „Nowy mecz” on the home page): `/clips/new`. Referees (as the author), coaches and administrators may add one.
+- **What you upload:** an already trimmed file — the app does not trim it; the clip is the whole file. Limits (`app/config.py`):
+  `STANDALONE_MAX_BYTES` 500 MB and `STANDALONE_MAX_SECONDS` 300 s. The size is refused when the upload starts; the length is checked in the
+  browser first and again on the server after probing the finished file (a longer or unreadable file is rejected with a message, nothing is kept).
+  The file goes through the same tus upload (`/uploads/`, the space check with the clip's size, one unfinished upload per user, idle uploads,
+  rejection list, audit entries) and is converted like a recording; the form shows the conversion progress and then opens the clip page.
+- **Required:** league (only from the „Ligi” list), who whistles — CC / U1 / U2 or „cała obsada” (whole crew) — and, unless it is the whole crew,
+  the referee (an account with the referee role **or** a typed first and last name, as in a match crew), and a category (the same dictionary and
+  „własna” rule as for any clip). Tags and a description are optional. Everything is validated before the first byte is sent.
+- **How it is stored (design):** a hidden *carrier* match (`matches.standalone = 1`, migration `mvp0019`) holds the league, the one crew slot and the
+  file, so ratings, comments, notifications, training sets, share links, downloads (`II-liga_Kowalski_kroki_DW.mp4`), the referee profile and the
+  group review queue work unchanged. The carrier is **not a match**: `get_match` and `get_video` answer 404 for it, every match list filters with
+  `standalone.real_matches()`, the digest and the admin screens show „Klip bez meczu · liga” without a link. After conversion the worker reuses
+  the converted file as the clip (no second encode) and removes the recording at once; only the clip file stays, so the full-recording retention
+  never touches it.
+- **In lists:** the clip list marks it „bez meczu” and has a **Źródło** filter (wszystkie / z meczów / bez meczu); quarters and recording time are
+  not shown and the period filter leaves such clips out. The referee's profile counts and lists the clip (and shows no match for it).
+- **Who edits:** coaches and admins, and the author, change league, function and referee on the clip page; whoever may describe the clip (also the
+  referee in it) edits category and description; tags follow the usual rule (author, coaches, admins). Deleting follows `can_delete_clip` (the author,
+  admins) and removes the carrier with its files.
+- **Not supported:** self-assessments pick clips of a match, so a clip without a match cannot be picked there.
 
 ## Workflow
 

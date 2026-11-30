@@ -6,8 +6,8 @@ from __future__ import annotations
 import datetime as dt
 from datetime import datetime
 
-from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index,
-                        Integer, String, Text, UniqueConstraint, func)
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey, Index,
+                        Integer, String, Table, Text, UniqueConstraint, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -147,6 +147,9 @@ class Match(Base):
     team_b_color: Mapped[str] = mapped_column(String(50), default="ciemne")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # A hidden "carrier" of one clip added without a match (see app/standalone.py): it holds the league, the
+    # referee and the uploaded file so the clip keeps working like any other. Every match list must skip it.
+    standalone: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
     creator: Mapped[User | None] = relationship(foreign_keys=[created_by])
     officials: Mapped[list[MatchOfficial]] = relationship(
@@ -166,6 +169,8 @@ class Match(Base):
 
     @property
     def teams(self) -> str:
+        if self.standalone:
+            return "klip bez meczu"
         a = self.team_a_name or self.team_a_color or "A"
         b = self.team_b_name or self.team_b_color or "B"
         return f"{a} – {b}"
@@ -175,12 +180,14 @@ class Match(Base):
 
     @property
     def title(self) -> str:
+        if self.standalone:
+            return f"Klip bez meczu · {self.level}" if self.level else "Klip bez meczu"
         return self._title(self.date.strftime("%d.%m.%Y"))
 
     @property
     def export_title(self) -> str:
         """The title with the ISO date: the CSV export keeps its machine format."""
-        return self._title(self.date.isoformat())
+        return self.title if self.standalone else self._title(self.date.isoformat())
 
     def official(self, function: str) -> MatchOfficial | None:
         return next((o for o in self.officials if o.function == function), None)
@@ -366,6 +373,27 @@ class League(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class Tag(Base):
+    """Short labels for clips ("DW", "HD"), kept by admins and coaches. `code` is stored upper-case, which makes
+    the unique constraint case-insensitive; clips reference tags by id, so editing a tag changes it everywhere.
+    """
+    __tablename__ = "tags"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(12), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
+    position: Mapped[int] = mapped_column(Integer, default=100)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+clip_tags = Table(
+    "clip_tags", Base.metadata,
+    Column("clip_id", ForeignKey("clips.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True, index=True),
+)
+
+
 class Clip(Base):
     """`described_at = None` means undescribed; `described_by_id` is NULL for clips described before it was recorded."""
     __tablename__ = "clips"
@@ -401,6 +429,7 @@ class Clip(Base):
         back_populates="clip", cascade="all, delete-orphan", order_by="Comment.id")
     ratings: Mapped[list[Rating]] = relationship(
         back_populates="clip", cascade="all, delete-orphan", order_by="Rating.id")
+    tags: Mapped[list[Tag]] = relationship(secondary=clip_tags, order_by="(Tag.position, Tag.id)")
 
     @property
     def is_described(self) -> bool:
@@ -417,7 +446,7 @@ class Clip(Base):
     @property
     def official_label(self) -> str:
         if self.whole_team:
-            return "cały zespół"
+            return "cała obsada" if self.match.standalone else "cały zespół"
         return self.official.label if self.official else ""
 
 

@@ -8,7 +8,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app import config
+from app import config, tags
 from app.models import (OFFICIAL_FUNCTIONS, PERIODS, Category, Clip, Job, Match, MatchOfficial,
                         PeriodMark, Setting, User, Video)
 from app.notes_parser import CategoryDef, ParsedLine, RefereeDef, parse_notes
@@ -478,22 +478,26 @@ def _filename_part(text: str) -> str:
     return slugify(text)[:FILENAME_PART_MAX].strip("-")
 
 
-def clip_filename(clip: Clip, *, with_referee: bool = True, function_only: bool = False) -> str:
+def clip_filename(clip: Clip, *, with_referee: bool = True, function_only: bool = False,
+                  with_tags: bool = False) -> str:
     """category-of-competition_surname_decision.mp4, e.g. III-liga_Kowalski_blok-szarza.mp4 (surname =
     last word of the referee's name, "zespol" for whole-team clips; empty parts are skipped; ASCII
     only; computed on the fly, so after a description change the downloaded file already has the new
     name). `with_referee=False` (links without account) omits the referee and does not even read the
     crew: III-liga_blok-szarza.mp4. `function_only=True` (training sets with names hidden) puts the
-    crew function instead of the surname: III-liga_CC_blok-szarza.mp4. Names may repeat; ZIPs are
-    numbered by `unique_filenames`.
+    crew function instead of the surname: III-liga_CC_blok-szarza.mp4. `with_tags=True` (logged-in
+    downloads only, never public links) ends with the tag codes: III-liga_Kowalski_blok-szarza_DW-HD.mp4.
+    Names may repeat; ZIPs are numbered by `unique_filenames`.
     """
     referee = ""
     if with_referee:
-        referee = "zespol" if clip.whole_team else ""
+        referee = ("obsada" if clip.match.standalone else "zespol") if clip.whole_team else ""
         if clip.official and not clip.whole_team:
             referee = (clip.official.function if function_only
                        else " ".join(clip.official.display_name.split()[-1:]))
-    parts = (_filename_part(value) for value in (clip.match.level, referee, clip.category_label))
+    parts = [_filename_part(value) for value in (clip.match.level, referee, clip.category_label)]
+    if with_tags:
+        parts.append(slugify(tags.filename_part(clip)))
     return ("_".join(part for part in parts if part) or "klip") + ".mp4"
 
 
@@ -700,6 +704,8 @@ def describe_block(clip: Clip) -> DescribeBlock | None:
     also covers the moment before the first quarter starts.
     """
     video = clip.video
+    if clip.match.standalone:
+        return None  # no quarters in a clip without a match
     if video.purged_at is not None:
         # The full recording is gone, so quarter starts cannot be set; blocking would leave the clip
         # undescribed forever. The quarter is still computed from existing markers (period_marks), or
@@ -721,6 +727,28 @@ def describe_block(clip: Clip) -> DescribeBlock | None:
     return DescribeBlock(message, url, "Ustaw początki kwart w odtwarzaczu" if url else "")
 
 
+def check_category_and_text(db: Session, *, category_id: str, custom_category: str, description: str,
+                            current_category_id: int | None = None) -> tuple[Category, str | None, str]:
+    """The category and description rules shared by describing a clip and adding one without a match.
+    Returns the category, the custom name (only for a custom category) and the trimmed description.
+    """
+    category = db.get(Category, int(category_id)) if str(category_id).strip().isdigit() else None
+    if category is None:
+        raise ClipDescribeError("Wybierz kategorię.")
+    if not category.is_active and category.id != current_category_id:
+        raise ClipDescribeError("Ta kategoria jest nieaktywna — wybierz inną.")
+    custom = " ".join(custom_category.split())
+    if category.is_custom:
+        if not custom:
+            raise ClipDescribeError("Dla kategorii „własna” wpisz jej nazwę.")
+        if len(custom) > CUSTOM_CATEGORY_MAX:
+            raise ClipDescribeError(f"Nazwa własnej kategorii: najwyżej {CUSTOM_CATEGORY_MAX} znaków.")
+    description = description.strip()
+    if len(description) > DESCRIPTION_MAX:
+        raise ClipDescribeError(f"Opis: najwyżej {DESCRIPTION_MAX} znaków.")
+    return category, (custom if category.is_custom else None), description
+
+
 def describe_clip(db: Session, clip: Clip, user: User, *, official: str, category_id: str, custom_category: str,
                   description: str) -> None:
     """`described_at` and `described_by_id` are set once (first approval) and do not change on edits. An error is a
@@ -733,24 +761,13 @@ def describe_clip(db: Session, clip: Clip, user: User, *, official: str, categor
     valid_officials = {str(o.id) for o in clip.match.officials}
     if official != "team" and official not in valid_officials:
         raise ClipDescribeError("Wybierz sędziego (CC, U1, U2) albo „cały zespół”.")
-    category = db.get(Category, int(category_id)) if category_id.strip().isdigit() else None
-    if category is None:
-        raise ClipDescribeError("Wybierz kategorię.")
-    if not category.is_active and category.id != clip.category_id:
-        raise ClipDescribeError("Ta kategoria jest nieaktywna — wybierz inną.")
-    custom = " ".join(custom_category.split())
-    if category.is_custom:
-        if not custom:
-            raise ClipDescribeError("Dla kategorii „własna” wpisz jej nazwę.")
-        if len(custom) > CUSTOM_CATEGORY_MAX:
-            raise ClipDescribeError(f"Nazwa własnej kategorii: najwyżej {CUSTOM_CATEGORY_MAX} znaków.")
-    description = description.strip()
-    if len(description) > DESCRIPTION_MAX:
-        raise ClipDescribeError(f"Opis: najwyżej {DESCRIPTION_MAX} znaków.")
+    category, custom, description = check_category_and_text(
+        db, category_id=category_id, custom_category=custom_category, description=description,
+        current_category_id=clip.category_id)
     clip.whole_team = official == "team"
     clip.official_id = None if clip.whole_team else int(official)
     clip.category_id = category.id
-    clip.custom_category = custom if category.is_custom else None
+    clip.custom_category = custom
     clip.description = description
     if clip.described_at is None:
         clip.described_at = utcnow()

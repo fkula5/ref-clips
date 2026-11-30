@@ -12,8 +12,8 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, notify, permissions
-from app.models import GROUP_ROLES, Clip, GroupMember, MatchOfficial, Rating, TrainingGroup, User, Video
+from app import config, notify, permissions, standalone
+from app.models import GROUP_ROLES, Clip, GroupMember, Match, MatchOfficial, Rating, TrainingGroup, User, Video
 from app.pagination import Page, paginate
 from app.timeutil import utcnow
 
@@ -159,7 +159,8 @@ def activity(db: Session, group: TrainingGroup, days: int, now: datetime | None 
 
     videos = {uid: (n, last) for uid, n, last in db.execute(
         select(Video.created_by, in_period(Video.created_at), func.max(Video.created_at))
-        .where(Video.created_by.in_(ids)).group_by(Video.created_by))}
+        .where(Video.created_by.in_(ids), Video.match_id.in_(select(Match.id).where(standalone.real_matches())))
+        .group_by(Video.created_by))}
     markers = {uid: (n, last) for uid, n, last in db.execute(
         select(Clip.author_id, in_period(Clip.created_at), func.max(Clip.created_at))
         .where(Clip.author_id.in_(ids)).group_by(Clip.author_id))}
@@ -194,6 +195,7 @@ def review_queue(db: Session, group: TrainingGroup, coach_id: int, requested: in
     pager = paginate(review_count(db, group, coach_id), requested, size)
     clips = list(db.scalars(
         select(Clip).where(*_unrated_clips(group, coach_id))
-        .options(selectinload(Clip.video), selectinload(Clip.match), selectinload(Clip.official))
+        .options(selectinload(Clip.video), selectinload(Clip.match), selectinload(Clip.official),
+                 selectinload(Clip.tags))
         .order_by(Clip.described_at.desc(), Clip.id.desc()).limit(size).offset(pager.offset)))
     return clips, pager

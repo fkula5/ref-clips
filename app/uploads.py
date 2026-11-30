@@ -15,7 +15,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app import audit, config, permissions, services
+from app import audit, config, permissions, services, standalone
+from app import video as vid
 from app.models import Match, UploadRejection, UploadSession, User, Video
 from app.storage import storage
 from app.textutil import safe_filename
@@ -164,56 +165,94 @@ def discard(db: Session, up: UploadSession) -> None:
     db.commit()
 
 
-def create_session(db: Session, user: User, match: Match, size: int, filename: str,
-                   label: str, content: str) -> UploadSession:
+def create_session(db: Session, user: User, match: Match | None, size: int, filename: str,
+                   label: str, content: str, details: standalone.Details | None = None) -> UploadSession:
     """One unfinished upload per user: the same file (match, name, size) restarts, a different one gives
-    an error with the upload to cancel.
+    an error with the upload to cancel. A clip without a match has no `match`: its `details` wait in the
+    session until the file arrives (the carrier match is only created then).
     """
+    match_id = match.id if match else None
     previous = active_upload(db, user.id)
     if previous is not None:
-        if (previous.match_id, previous.filename, previous.size_bytes) == (match.id, filename, size):
+        if (previous.match_id, previous.filename, previous.size_bytes) == (match_id, filename, size):
             discard(db, previous)
         else:
             raise UploadError(
                 409, f"Masz niedokończone wgrywanie pliku „{previous.filename}”. Dokończ je (wybierz "
                      "ten sam plik) albo je przerwij.", {"X-Active-Upload": f"/uploads/{previous.id}"})
     check_space(db, size, user, filename)
+    info: dict = {"label": label, "content": content}
+    if details is not None:
+        info["standalone"] = details.to_json()
     up = UploadSession(
-        id=secrets.token_hex(16), user_id=user.id, match_id=match.id, filename=filename,
+        id=secrets.token_hex(16), user_id=user.id, match_id=match_id, filename=filename,
         size_bytes=size, offset_bytes=0, reserved_bytes=size + config.DRAFT_RESERVE_BYTES,
-        metadata_json=json.dumps({"label": label, "content": content}), updated_at=utcnow())
+        metadata_json=json.dumps(info), updated_at=utcnow())
     db.add(up)
     db.commit()
     storage.open_update(part_key(up.id)).close()
     return up
 
 
+def _check_standalone_file(db: Session, up: UploadSession) -> None:
+    """Rejects a file that is not a video or is longer than a clip may be, before anything is created.
+    Without ffmpeg the worker repeats the duration check once it can probe the file.
+    """
+    if not vid.ffmpeg_available():
+        return
+    try:
+        info = vid.probe(storage.local_path(part_key(up.id)))
+    except vid.FFmpegError:
+        discard(db, up)
+        raise UploadError(422, "Nie udało się odczytać tego pliku jako wideo. "
+                               "Wybierz plik w popularnym formacie (MP4, MOV, MKV).") from None
+    if (problem := standalone.duration_problem(info["duration"])):
+        discard(db, up)
+        raise UploadError(422, problem)
+
+
 def finish(db: Session, up: UploadSession) -> Video | None:
     info = meta(up)
     if info.get("video_id"):  # already finished (the recording may have been deleted)
         return db.get(Video, info["video_id"])
-    if not up.match_id or db.get(Match, up.match_id) is None:
+    details = standalone.Details.from_json(info["standalone"]) if info.get("standalone") else None
+    if details is None and (not up.match_id or db.get(Match, up.match_id) is None):
         discard(db, up)
         raise UploadError(410, "Mecz został usunięty")
     if storage.size(part_key(up.id)) != up.size_bytes:
         raise UploadError(500, "Rozmiar zapisanego pliku nie zgadza się z zadeklarowanym")
-    video = Video(match_id=up.match_id, label=info.get("label", ""), original_filename=up.filename,
-                  status="queued", size_bytes=up.size_bytes, created_by=up.user_id,
-                  expires_at=services.video_expiry(db))
-    db.add(video)
-    db.flush()
-    key = f"uploads/{video.id}_{safe_filename(up.filename, 'nagranie')}"
-    storage.local_path(part_key(up.id)).replace(storage.local_path(key))
-    video.original_path = key
-    services.set_content(db, video, info.get("content", "full"))
-    services.queue_transcode(db, video)
+    if details is not None:
+        _check_standalone_file(db, up)
+
+    def new_video(match: Match) -> Video:
+        video = Video(match_id=match.id, label=info.get("label", ""), original_filename=up.filename,
+                      status="queued", size_bytes=up.size_bytes, created_by=up.user_id,
+                      expires_at=services.video_expiry(db))
+        db.add(video)
+        db.flush()
+        key = f"uploads/{video.id}_{safe_filename(up.filename, 'nagranie')}"
+        storage.local_path(part_key(up.id)).replace(storage.local_path(key))
+        video.original_path = key
+        return video
+
+    if details is not None:
+        author = db.get(User, up.user_id)
+        match, video, clip = standalone.create_clip(db, author, details, new_video)
+        services.queue_transcode(db, video)
+        target = f"video {video.id}, clip {clip.id}"
+    else:
+        video = new_video(db.get(Match, up.match_id))
+        services.set_content(db, video, info.get("content", "full"))
+        services.queue_transcode(db, video)
+        target = f"video {video.id}, match {video.match_id}"
     info["video_id"] = video.id
-    apply_notes(db, up, video, info)
+    if details is None:
+        apply_notes(db, up, video, info)
     up.metadata_json = json.dumps(info)
     up.updated_at = utcnow()
     db.commit()
     audit.record(user_id=up.user_id, action=audit.UPLOAD_FINISHED[0], label=audit.UPLOAD_FINISHED[1],
-                 target=f"video {video.id}, match {video.match_id}")
+                 target=target)
     return video
 
 

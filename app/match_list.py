@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, groups, retention, services
+from app import config, groups, retention, services, standalone
 from app.models import Clip, Match, MatchOfficial, MatchScoresheet, Video
 from app.pagination import paginate, parse_page
 
@@ -88,7 +88,7 @@ def _person_match_ids(db: Session, person: str) -> list[int]:
 def list_matches(db: Session, filters: MatchFilters, user_id: int,
                  page_size: int | None = None) -> MatchPage:
     page_size = page_size or config.MATCH_PAGE_SIZE
-    stmt = select(Match)
+    stmt = select(Match).where(standalone.real_matches())
     if filters.date_from:
         stmt = stmt.where(Match.date >= filters.date_from)
     if filters.date_to:

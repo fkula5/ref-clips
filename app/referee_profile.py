@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import clip_list, config, permissions, services
+from app import clip_list, config, permissions, services, standalone
 from app.models import (RATING_VERDICTS, Category, Clip, Comment, GroupMember, Match, MatchOfficial, Rating,
                         TrainingGroup, User)
 from app.pagination import Page, paginate
@@ -141,7 +141,7 @@ def build(db: Session, viewer: User, person: User, period: str, requested_page: 
             per_category.setdefault(category_id, Tally()).add(found)
     categories = [CategoryRow(c, per_category[c.id]) for c in services.all_categories(db) if c.id in per_category]
 
-    match_stmt = select(Match).where(Match.id.in_(list(function_of)))
+    match_stmt = select(Match).where(Match.id.in_(list(function_of)), standalone.real_matches())
     if since:
         match_stmt = match_stmt.where(Match.date >= since)
     count = db.scalar(select(func.count()).select_from(match_stmt.subquery())) or 0

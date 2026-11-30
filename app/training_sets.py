@@ -103,7 +103,8 @@ def items_of(db: Session, training_set: TrainingSet) -> list[TrainingSetClip]:
         select(TrainingSetClip).where(TrainingSetClip.set_id == training_set.id)
         .options(selectinload(TrainingSetClip.clip).selectinload(Clip.match),
                  selectinload(TrainingSetClip.clip).selectinload(Clip.official),
-                 selectinload(TrainingSetClip.clip).selectinload(Clip.category))
+                 selectinload(TrainingSetClip.clip).selectinload(Clip.category),
+                 selectinload(TrainingSetClip.clip).selectinload(Clip.tags))
         .order_by(TrainingSetClip.position, TrainingSetClip.clip_id)))
 
 
@@ -238,11 +239,11 @@ def choices_for(db: Session, clip: Clip) -> list[Choice]:
 
 def official_text(clip: Clip, show_names: bool) -> str:
     if clip.whole_team:
-        return WHOLE_TEAM
+        return "cała obsada" if clip.match.standalone else WHOLE_TEAM
     if clip.official is None:
         return ""
     return clip.official_label if show_names else clip.official.function
 
 
 def filename(clip: Clip, training_set: TrainingSet) -> str:
-    return services.clip_filename(clip, function_only=not training_set.show_names)
+    return services.clip_filename(clip, function_only=not training_set.show_names, with_tags=True)

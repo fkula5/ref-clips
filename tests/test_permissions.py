@@ -42,6 +42,13 @@ def clip(*, in_crew=False, author=OTHER) -> Clip:
     return Clip(match=match(in_crew=in_crew), author_id=author)
 
 
+def alone(*, in_clip=False, owner=OTHER) -> Match:
+    """The hidden carrier of a clip without a match: one crew slot, created by the clip's author."""
+    m = Match(created_by=owner, standalone=True)
+    m.officials = [MatchOfficial(function="CC", user_id=ME if in_clip else OTHER)]
+    return m
+
+
 def sheet(*, author=OTHER, published=False, in_crew=False) -> Sheet:
     return Sheet(match=match(in_crew=in_crew), coach_id=author, status="published" if published else "draft")
 
@@ -90,6 +97,9 @@ ROWS = [
     _row("słownik lig", lambda u, _: p.can_manage_leagues(u), [None],
          **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+    _row("słownik tagów", lambda u, _: p.can_manage_tags(u), [None],
+         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
     _row("przeglądanie", lambda u, _: p.can_view(u), [None],
          **{k: (True,) for k in ROLE_SETS}),
     _row("nowy mecz (formularz)", lambda u, _: p.can_create_match(u), [None],
@@ -126,6 +136,20 @@ ROWS = [
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),
             "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, True)}),
+    _row("dodawanie klipu bez meczu", lambda u, _: p.can_add_standalone_clip(u), [None],
+         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (True,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+    # own (author) / the referee in the clip / foreign
+    _row("opisywanie klipu bez meczu", lambda u, m: p.can_manage_clips(u, m),
+         [alone(owner=ME), alone(in_clip=True), alone()],
+         **{"brak ról": (False, False, False), "admin": (True, True, True), "coach": (True, True, True),
+            "referee": (True, True, False), "admin+coach": (True, True, True),
+            "admin+referee": (True, True, True), "coach+referee": (True, True, True)}),
+    _row("zmiana ligi i sędziego klipu bez meczu", lambda u, c: p.can_edit_standalone_clip(u, c),
+         [clip(author=ME), clip(author=OTHER)],
+         **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),
+            "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
+            "coach+referee": (True, True)}),
     _row("ocena klipu", lambda u, _: p.can_rate(u), [None],
          **{"brak ról": (False,), "admin": (False,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (False,), "coach+referee": (True,)}),
@@ -153,6 +177,11 @@ ROWS = [
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, False),
             "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, False)}),
+    _row("tagowanie klipu", lambda u, c: p.can_tag_clip(u, c),
+         [clip(author=ME), clip(author=OTHER)],
+         **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),
+            "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
+            "coach+referee": (True, True)}),
     _row("udostępnianie klipu", lambda u, c: p.can_share_clip(u, c),
          [clip(author=ME), clip(author=OTHER)],
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),

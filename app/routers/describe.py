@@ -6,7 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
-from app import permissions, services
+from app import permissions, services, standalone, tags
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match
@@ -24,8 +24,9 @@ def scope_video(match: Match, video_id: int | None):
     return next((v for v in match.videos if v.id == video_id), None)
 
 
-def form_values(clip: Clip) -> dict[str, str]:
-    return {"official": "team" if clip.whole_team else str(clip.official_id or ""),
+def form_values(clip: Clip) -> dict:
+    return {**(standalone.form_values(clip) if clip.match.standalone else {}), "official": "team" if clip.whole_team else str(clip.official_id or ""),
+            "tag_ids": [str(t.id) for t in clip.tags],
             "category_id": str(clip.category_id or ""),
             "custom_category": clip.custom_category or "",
             "description": clip.description or ""}
@@ -81,6 +82,7 @@ def render_screen(request: Request, db: Session, match: Match, *, clip_id: int |
         proposal=services.is_proposal(current) if current else False, proposal_note=PROPOSAL_NOTE,
         values=values if values is not None else (form_values(current) if current else {}),
         error=error, categories=services.categories_for(db, current) if current else [],
+        tag_choices=tags.ordered(db) if current and permissions.can_tag_clip(request.state.user, current) else [],
         many_videos=len(match.videos) > 1)
 
 

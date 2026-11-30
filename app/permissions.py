@@ -37,6 +37,10 @@ def can_manage_leagues(user) -> bool:
     return _has(user, ADMIN, COACH)
 
 
+def can_manage_tags(user) -> bool:
+    return _has(user, ADMIN, COACH)
+
+
 def can_manage_retention(user) -> bool:
     return _has(user, ADMIN)
 
@@ -53,7 +57,7 @@ def admin_home_url(user) -> str | None:
     """The first admin area the user may open, or None when there is none."""
     areas = (("/admin/users", can_manage_users), ("/admin/categories", can_manage_categories),
              ("/admin/sheet-elements", can_manage_sheet_elements), ("/admin/leagues", can_manage_leagues),
-             ("/admin/retention", can_manage_retention), ("/admin/activity", can_view_activity),
+             ("/admin/tags", can_manage_tags), ("/admin/retention", can_manage_retention), ("/admin/activity", can_view_activity),
              ("/admin/audit", can_view_audit))
     return next((url for url, check in areas if check(user)), None)
 
@@ -126,11 +130,34 @@ def can_delete_video(user, video) -> bool:
 
 
 def can_manage_clips(user, match) -> bool:
+    """A clip without a match has no crew to speak of: its author (who created the hidden carrier match) and
+    the referee in the clip count as the crew.
+    """
+    if match.standalone:
+        return _has(user, ADMIN, COACH) or (
+            _has(user, REFEREE) and (match.created_by == user.id or is_official(user, match)))
     return _staff_or_official(user, match)
+
+
+def can_add_standalone_clip(user) -> bool:
+    """A clip without a match: referees (as its author), coaches and admins."""
+    return can_create_match(user) and can_view(user)
+
+
+def can_edit_standalone_clip(user, clip) -> bool:
+    """League, function and referee of a clip without a match: staff, or the referee who added it."""
+    return can_view(user) and (_has(user, ADMIN, COACH) or (_has(user, REFEREE) and clip.author_id == user.id))
 
 
 def can_describe_clip(user, clip) -> bool:
     return can_manage_clips(user, clip.match)
+
+
+def can_tag_clip(user, clip) -> bool:
+    """Coaches and admins tag any clip; a referee only the clips they marked. Tags are saved with the description
+    form, so the route still needs `can_describe_clip`.
+    """
+    return can_view(user) and (_has(user, ADMIN, COACH) or (_has(user, REFEREE) and clip.author_id == user.id))
 
 
 def can_delete_clip(user, clip) -> bool:

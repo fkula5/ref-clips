@@ -52,7 +52,7 @@ def export_zip(db: Session = Depends(get_db), user: User = require(permissions.c
     clips = [c for c in clips if c.clip_path and storage.exists(c.clip_path)]
     if not clips:
         raise HTTPException(404, "Brak wyciętych klipów do wyeksportowania")
-    names = dict(zip((c.id for c in clips), services.unique_filenames(services.clip_filename(c) for c in clips)))
+    names = dict(zip((c.id for c in clips), services.unique_filenames(services.clip_filename(c, with_tags=True) for c in clips)))
     fd, tmp_path = tempfile.mkstemp(suffix=".zip", dir=config.DATA_DIR / "tmp")
     with os.fdopen(fd, "wb") as fh, zipfile.ZipFile(fh, "w", zipfile.ZIP_STORED) as zf:
         for c in clips:
