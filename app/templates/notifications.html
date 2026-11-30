@@ -5,8 +5,8 @@
   {%- set c = n.clip -%}
   {{ NOTIFICATION_KINDS[n.kind] }}
   {%- if n.group %} „{{ n.group.name }}”{% else %}
-  {%- if c %} {{ period_short(c) if period_for(c) else c.time_sec|clock }}{% endif %}
-  {{ ' ' if n.kind == 'match_comment' else ' w meczu ' }}{{ n.match.teams if n.match else n.self_assessment.teams }}{% endif %}
+  {%- if c and not c.match.standalone %} {{ period_short(c) if period_for(c) else c.time_sec|clock }}{% endif %}
+  {% if c and c.match.standalone %} w klipie bez meczu{% else %}{{ ' ' if n.kind == 'match_comment' else ' w meczu ' }}{{ n.match.teams if n.match else n.self_assessment.teams }}{% endif %}{% endif %}
 {%- endmacro %}
 {% block content %}
 <div class="row between">

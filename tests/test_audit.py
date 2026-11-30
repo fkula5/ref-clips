@@ -8,7 +8,7 @@ from app import accounts, audit, audit_log, config, uploads, worker
 from app.db import SessionLocal
 from app.main import app
 from app.models import AuditEvent, UploadRejection, User
-from app.timeutil import utcnow
+from app.timeutil import to_local, utcnow
 from tests.helpers import make_match, make_user, tus_create, tus_patch, tus_upload
 from tests.test_auth import do_login
 from tests.test_share import link_to, world  # noqa: F401 (fixture)
@@ -296,7 +296,7 @@ def test_audit_filters(client, admin, db, make_client):
     assert shown("period=24h") == {"A", "B", "C"}
     assert shown("period=7d") == {"A", "B", "C", "D"}
     assert shown("period=30d") == set("ABCDE")
-    day = (utcnow() - timedelta(days=3)).date()
+    day = to_local(utcnow() - timedelta(days=3)).date()
     assert shown(f"date_from={day}&date_to={day}") == {"D"}
     assert shown(f"date_to={day}") == {"D", "E"}
     assert shown(f"user={other.id}&errors=1&action=clip.delete") == {"C"}

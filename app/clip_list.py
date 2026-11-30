@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, feedback, groups, services, tags
+from app import config, feedback, groups, services, standalone, tags
 from app.models import PERIODS, RATING_VERDICTS, Clip, Match, MatchOfficial, PeriodMark, Rating, Tag, Video
 from app.pagination import Page, paginate, parse_page
 
@@ -16,6 +16,8 @@ TEAM = "team"
 NO_PERIOD = "none"
 DESCRIBED_YES, DESCRIBED_NO = "1", "0"
 RATING_ANY, RATING_NONE = "any", "none"
+SOURCE_MATCH, SOURCE_STANDALONE = "match", "standalone"
+SOURCE_CHOICES = [("", "wszystkie"), (SOURCE_MATCH, "z meczów"), (SOURCE_STANDALONE, "bez meczu")]
 TAG_FILTER_MAX = 20
 # A verdict means "has at least one such rating".
 RATING_CHOICES = [(RATING_ANY, "z oceną (dowolną)"),
@@ -40,6 +42,7 @@ class ClipFilters:
     group_id: int | None = None
     since: date | None = None  # match date, from
     tag_ids: tuple[int, ...] = ()  # the clip must have all of them
+    source: str = ""  # "match" (from matches), "standalone" (without a match) or all
     page: int = 1
 
     def pairs(self, *, scope: bool) -> list[tuple[str, str]]:
@@ -47,7 +50,7 @@ class ClipFilters:
                  ("category_id", str(self.category_id) if self.category_id else ""),
                  ("period", self.period), ("described", self.described), ("rating", self.rating),
                  ("group", str(self.group_id) if self.group_id else ""),
-                 ("since", self.since.isoformat() if self.since else ""),
+                 ("since", self.since.isoformat() if self.since else ""), ("source", self.source),
                  *(("tag", str(tag_id)) for tag_id in self.tag_ids)]
         if scope:
             pairs = [("match_id", str(self.match_id) if self.match_id else ""),
@@ -88,6 +91,7 @@ def parse_filters(params: Mapping[str, str]) -> ClipFilters:
     period = (params.get("period") or "").strip()
     described = (params.get("described") or "").strip()
     rating = (params.get("rating") or "").strip()
+    source = (params.get("source") or "").strip()
     return ClipFilters(
         match_id=_int(params.get("match_id")), video_id=_int(params.get("video_id")),
         person=(params.get("person") or "").strip()[:200],
@@ -97,6 +101,7 @@ def parse_filters(params: Mapping[str, str]) -> ClipFilters:
         rating=rating if rating in (RATING_ANY, RATING_NONE, *RATING_VERDICTS) else "",
         group_id=_int(params.get("group")), since=_date(params.get("since")),
         tag_ids=tuple(tags.parse_ids(_all(params, "tag"))[:TAG_FILTER_MAX]),
+        source=source if source in (SOURCE_MATCH, SOURCE_STANDALONE) else "",
         page=parse_page(params.get("page")))
 
 
@@ -109,8 +114,10 @@ def _period_of_clip():
 
 def _filtered(db: Session, *, match_id=None, video_id=None, person=None, category_id=None, period=None,
               described=None, rating=None, group_id=None, ids=None, since: date | None = None,
-              tag_ids=()):
+              tag_ids=(), source=None):
     stmt = select(Clip)
+    if source:
+        stmt = stmt.where(standalone.filter_clause(source))
     if since:
         stmt = stmt.where(Clip.match_id.in_(select(Match.id).where(Match.date >= since)))
     if match_id:
@@ -136,8 +143,8 @@ def _filtered(db: Session, *, match_id=None, video_id=None, person=None, categor
         stmt = stmt.where(Clip.ratings.any())
     elif rating:
         stmt = stmt.where(Clip.ratings.any(Rating.verdict == rating))
-    if period == NO_PERIOD:
-        stmt = stmt.where(_period_of_clip().is_(None))
+    if period == NO_PERIOD:  # a clip without a match has no quarters: it is not "unknown", it is not applicable
+        stmt = stmt.where(_period_of_clip().is_(None), standalone.filter_clause(SOURCE_MATCH))
     elif period:
         stmt = stmt.where(_period_of_clip() == period)
     if person == TEAM:
@@ -173,7 +180,7 @@ def _arguments(filters: ClipFilters, match_id: int | None) -> dict:
                 person=filters.person or None, category_id=filters.category_id,
                 period=filters.period or None, described=filters.described or None,
                 rating=filters.rating or None, group_id=filters.group_id, since=filters.since,
-                tag_ids=filters.tag_ids)
+                tag_ids=filters.tag_ids, source=filters.source or None)
 
 
 def select_clips(db: Session, filters: ClipFilters, *, match_id: int | None = None) -> list[Clip]:

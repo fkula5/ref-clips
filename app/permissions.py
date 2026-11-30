@@ -130,7 +130,23 @@ def can_delete_video(user, video) -> bool:
 
 
 def can_manage_clips(user, match) -> bool:
+    """A clip without a match has no crew to speak of: its author (who created the hidden carrier match) and
+    the referee in the clip count as the crew.
+    """
+    if match.standalone:
+        return _has(user, ADMIN, COACH) or (
+            _has(user, REFEREE) and (match.created_by == user.id or is_official(user, match)))
     return _staff_or_official(user, match)
+
+
+def can_add_standalone_clip(user) -> bool:
+    """A clip without a match: referees (as its author), coaches and admins."""
+    return can_create_match(user) and can_view(user)
+
+
+def can_edit_standalone_clip(user, clip) -> bool:
+    """League, function and referee of a clip without a match: staff, or the referee who added it."""
+    return can_view(user) and (_has(user, ADMIN, COACH) or (_has(user, REFEREE) and clip.author_id == user.id))
 
 
 def can_describe_clip(user, clip) -> bool:

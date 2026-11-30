@@ -267,6 +267,31 @@ class Server:
                 db.commit()
             return clip.id
 
+    def add_standalone_clip(self, *, league: str = "II liga", author: str = "referee", referee: str = "second",
+                            category: str = "kroki", description: str = "Klip do szkolenia", file: bool = True) -> int:
+        """A clip without a match as it is after conversion (the sample file stands in for the clip)."""
+        from app import standalone
+        with self.db() as db:
+            details = standalone.Details(
+                league=league, function="CC", user_id=self.users[referee], name=None,
+                category_id=self.category_id(category), custom_category=None, description=description)
+
+            def video_for(match):
+                video = Video(match_id=match.id, status="ready", duration=self.sample_duration(), fps=25.0,
+                              original_filename="klip.mp4", created_by=self.users[author])
+                db.add(video)
+                db.flush()
+                return video
+
+            _match, _video, clip = standalone.create_clip(db, db.get(User, self.users[author]), details, video_for)
+            db.commit()
+            if file:
+                clip.clip_path, clip.clip_version, clip.status = f"clips/{clip.id}_v1.mp4", 1, "cut"
+                (self.data_dir / clip.clip_path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(self.sample, self.data_dir / clip.clip_path)
+                db.commit()
+            return clip.id
+
     def add_tag(self, code: str, name: str) -> int:
         from app import tags
         with self.db() as db:

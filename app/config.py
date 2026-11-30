@@ -88,6 +88,9 @@ try:
 except ValueError:
     pass
 TRANSCODE_MAX_FPS = 30
+# A clip added without a match is an already trimmed file, so it is far smaller than a recording.
+STANDALONE_MAX_BYTES = 500 * 1024 * 1024
+STANDALONE_MAX_SECONDS = 300
 
 WORKER_HEARTBEAT_SECONDS = 30
 try:

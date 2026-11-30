@@ -75,6 +75,8 @@ def has_file(clip: Clip) -> bool:
 
 
 def _label(clip: Clip) -> str:
+    if clip.match.standalone:  # the whole file: the moment 0:00 says nothing
+        return f"{clip.match.title} · {clip.category_label or 'klip'}"
     return f"{clip.match.title} · {format_clock(clip.time_sec)}"
 
 

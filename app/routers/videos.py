@@ -151,7 +151,8 @@ def _state(video: Video, user: User) -> dict:
 
 
 def _can_delete_marker(user: User, clip: Clip) -> bool:
-    return permissions.can_delete_clip(user, clip) and permissions.can_manage_clips(user, clip.match)
+    return (not clip.match.standalone and permissions.can_delete_clip(user, clip)
+            and permissions.can_manage_clips(user, clip.match))
 
 
 @router.get("/videos/{video_id}")

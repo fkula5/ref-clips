@@ -67,7 +67,7 @@
   {% for r in rows %}
     {% set v = r.video %}
     <tr data-video="{{ v.id }}">
-      <td data-label="Mecz" class="main-cell"><a href="/matches/{{ v.match_id }}">{{ v.match.title }}</a></td>
+      <td data-label="Mecz" class="main-cell">{% if v.match.standalone %}{{ v.match.title }}{% else %}<a href="/matches/{{ v.match_id }}">{{ v.match.title }}</a>{% endif %}</td>
       <td data-label="Nagranie">{{ v.display_name }} <span class="badge {{ v.status }}">{{ VIDEO_STATUSES.get(v.status, v.status) }}</span></td>
       <td data-label="Wgrano">{{ v.created_at|local("%d.%m.%Y") }}</td>
       <td data-label="Termin usunięcia">{% if v.expires_at %}{{ v.expires_at|local("%d.%m.%Y") }}

@@ -147,6 +147,9 @@ class Match(Base):
     team_b_color: Mapped[str] = mapped_column(String(50), default="ciemne")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # A hidden "carrier" of one clip added without a match (see app/standalone.py): it holds the league, the
+    # referee and the uploaded file so the clip keeps working like any other. Every match list must skip it.
+    standalone: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
     creator: Mapped[User | None] = relationship(foreign_keys=[created_by])
     officials: Mapped[list[MatchOfficial]] = relationship(
@@ -166,6 +169,8 @@ class Match(Base):
 
     @property
     def teams(self) -> str:
+        if self.standalone:
+            return "klip bez meczu"
         a = self.team_a_name or self.team_a_color or "A"
         b = self.team_b_name or self.team_b_color or "B"
         return f"{a} – {b}"
@@ -175,12 +180,14 @@ class Match(Base):
 
     @property
     def title(self) -> str:
+        if self.standalone:
+            return f"Klip bez meczu · {self.level}" if self.level else "Klip bez meczu"
         return self._title(self.date.strftime("%d.%m.%Y"))
 
     @property
     def export_title(self) -> str:
         """The title with the ISO date: the CSV export keeps its machine format."""
-        return self._title(self.date.isoformat())
+        return self.title if self.standalone else self._title(self.date.isoformat())
 
     def official(self, function: str) -> MatchOfficial | None:
         return next((o for o in self.officials if o.function == function), None)
@@ -439,7 +446,7 @@ class Clip(Base):
     @property
     def official_label(self) -> str:
         if self.whole_team:
-            return "cały zespół"
+            return "cała obsada" if self.match.standalone else "cały zespół"
         return self.official.label if self.official else ""
 
 

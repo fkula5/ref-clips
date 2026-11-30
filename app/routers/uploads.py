@@ -10,15 +10,16 @@ from datetime import UTC
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.requests import ClientDisconnect
 
-from app import audit, config, permissions, services, uploads, web
+from app import audit, config, permissions, services, standalone, uploads, web
 from app.auth import require
 from app.db import get_db
-from app.models import Match, UploadSession, User
+from app.models import Clip, Match, UploadSession, User
 from app.storage import storage
 from app.timeutil import utcnow
 from app.uploads import UploadError
@@ -70,7 +71,12 @@ def _own_upload(db: Session, user: User, upload_id: str) -> UploadSession:
     return up
 
 
-def _match_of(db: Session, user: User, up: UploadSession) -> Match:
+def _match_of(db: Session, user: User, up: UploadSession) -> Match | None:
+    """None for a clip without a match, whose permission does not depend on any match."""
+    if uploads.meta(up).get("standalone") is not None:
+        if not permissions.can_add_standalone_clip(user):
+            raise _fail(UploadError(403, "Brak uprawnień do dodawania klipów"))
+        return None
     match = db.get(Match, up.match_id) if up.match_id else None
     if match is None or not permissions.can_upload_to_match(user, match):
         raise _fail(UploadError(403, "Brak uprawnień do wgrywania nagrań do tego meczu"))
@@ -104,9 +110,13 @@ def create_upload(request: Request, db: Session = Depends(get_db), user: User = 
         raise _fail(UploadError(413, f"Plik jest za duży (maksymalnie {config.UPLOAD_MAX_BYTES / config.GB:g} GB)"))
     try:
         info = uploads.parse_metadata(h.get("upload-metadata"))
+        filename = (info.get("filename") or "nagranie").replace("\\", "/").rsplit("/", 1)[-1][:255]
+        if info.get("standalone") == "1":
+            up = _create_standalone(request, db, user, info, size, filename)
+            return _created(up)
         match_id = info.get("match_id", "")
         match = db.get(Match, int(match_id)) if match_id.isdigit() else None
-        if match is None:
+        if match is None or match.standalone:
             raise UploadError(400, "Brak meczu w metadanych uploadu (match_id)")
         audit.annotate(request, target=f"match {match.id}")
         if not permissions.can_upload_to_match(user, match):
@@ -115,13 +125,54 @@ def create_upload(request: Request, db: Session = Depends(get_db), user: User = 
             content = services.normalize_content(info.get("content"))
         except services.MatchFormError as exc:
             raise UploadError(400, str(exc)) from None
-        filename = (info.get("filename") or "nagranie").replace("\\", "/").rsplit("/", 1)[-1][:255]
         up = uploads.create_session(db, user, match, size, filename, info.get("label", "").strip()[:100],
                                     content)
     except UploadError as exc:
         raise _fail(exc) from None
+    return _created(up)
+
+
+def _created(up: UploadSession) -> Response:
     return Response(status_code=201, headers=_headers(**{
         "Location": f"/uploads/{up.id}", "Upload-Expires": _http_date(uploads.expires_at(up))}))
+
+
+def _create_standalone(request: Request, db: Session, user: User, info: dict[str, str], size: int,
+                       filename: str) -> UploadSession:
+    """A clip without a match: everything the form carries is checked here, before a single byte is sent."""
+    audit.annotate(request, target="clip bez meczu")
+    if not permissions.can_add_standalone_clip(user):
+        raise UploadError(403, "Brak uprawnień do dodawania klipów")
+    if (problem := standalone.size_problem(size)):
+        raise UploadError(413, problem)
+    try:
+        details = standalone.parse_details(db, info, (info.get("tags") or "").split(","))
+    except standalone.StandaloneError as exc:
+        raise UploadError(exc.status_code, str(exc)) from None
+    return uploads.create_session(db, user, None, size, filename, "", "full", details)
+
+
+@router.get("/uploads/{upload_id}/clip")
+def conversion_state(upload_id: str, db: Session = Depends(get_db),
+                     user: User = uploader):
+    """Polled by the add form after the last byte: the clip made from the upload and how far its
+    conversion is.
+    """
+    up = _own_upload(db, user, upload_id)
+    video_id = uploads.meta(up).get("video_id")
+    clip = db.scalar(select(Clip).where(Clip.video_id == video_id)) if video_id else None
+    if clip is None:
+        if video_id:
+            raise HTTPException(404, "Ten klip został usunięty")
+        return {"state": "waiting"}
+    job = clip.video.latest_job
+    if clip.status == "error" or clip.video.status == "error":
+        return {"state": "error", "clip_url": f"/clips/{clip.id}",
+                "message": clip.error or clip.video.error or "Konwersja się nie powiodła."}
+    if clip.status == "cut":
+        return {"state": "ready", "clip_url": f"/clips/{clip.id}"}
+    percent = int(min(max(job.progress, 0), 1) * 100) if job and job.status == "running" else 0
+    return {"state": "converting", "percent": percent, "clip_url": f"/clips/{clip.id}"}
 
 
 class NotesIn(BaseModel):
@@ -139,6 +190,8 @@ def upload_notes(body: NotesIn, upload_id: str, db: Session = Depends(get_db), u
     """Resending before the end replaces the previous text."""
     up = _own_upload(db, user, upload_id)
     match = _match_of(db, user, up)
+    if match is None:
+        raise _fail(UploadError(400, "Do klipu bez meczu nie dodaje się notatek"))
     if not permissions.can_manage_clips(user, match):
         raise _fail(UploadError(403, "Brak uprawnień do tworzenia klipów w tym meczu"))
     try:

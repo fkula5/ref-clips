@@ -2,6 +2,12 @@
 <form method="post" action="{{ form_action }}" class="form clip-form" id="clip-form">
   {{ csrf_input() }}
   {% if error %}<div class="banner error" role="alert" id="form-error">{{ error }}</div>{% endif %}
+  {% if c.match.standalone %}
+    {% if header %}
+      {% set levels, extra_level = header.levels %}{% set referees = header.referees %}{% set functions = header.functions %}
+      {% include "_standalone_fields.html" %}
+    {% endif %}
+  {% else %}
   <fieldset class="choice-group">
     <legend>Sędzia</legend>
     {% for o in c.match.officials %}
@@ -12,6 +18,7 @@
     <label class="choice"><input type="radio" name="official" value="team" data-key="0" {{ 'checked' if values.official == 'team' }} required>
       {% if keys %}<kbd>0</kbd> {% endif %}cały zespół</label>
   </fieldset>
+  {% endif %}
   <label>Kategoria {% if keys %}<kbd title="Skrót: przejdź do wyboru kategorii">K</kbd>{% endif %}
     <select name="category_id" id="category-select" required>
       <option value="">— wybierz kategorię —</option>

@@ -239,7 +239,7 @@ def choices_for(db: Session, clip: Clip) -> list[Choice]:
 
 def official_text(clip: Clip, show_names: bool) -> str:
     if clip.whole_team:
-        return WHOLE_TEAM
+        return "cała obsada" if clip.match.standalone else WHOLE_TEAM
     if clip.official is None:
         return ""
     return clip.official_label if show_names else clip.official.function
