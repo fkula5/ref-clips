@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.21.0](https://github.com/fkula5/ref-clips/compare/v1.20.0...v1.21.0) (2026-11-30)
+
+
+### Features
+
+* **admin:** live uploads and conversions tab; idle uploads stop reserving space ([#70](https://github.com/fkula5/ref-clips/issues/70)) ([5f65e07](https://github.com/fkula5/ref-clips/commit/5f65e078d315e6d24ac0efcba28c1f35f425eff3))
+* **share:** share a whole recording by a public link ([#72](https://github.com/fkula5/ref-clips/issues/72)) ([a004909](https://github.com/fkula5/ref-clips/commit/a004909c8f87b1e0475df694e27cbc306d0d0ca8))
+
 ## [1.20.0](https://github.com/fkula5/ref-clips/compare/v1.19.0...v1.20.0) (2026-11-29)
 
 
