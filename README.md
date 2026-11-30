@@ -335,7 +335,7 @@ progress and age, plus failures of the last 7 days with the (truncated) error.
   `/set-password/<token>` or `/s/<code>` never reaches the table. Request bodies, passwords and comment text are never read.
   Routes add detail with `audit.annotate` (login, failed login with the typed e-mail, password reset request, upload start).
 - tus: the PATCH chunks are not logged; the start, cancel, completion (`uploads.finish`) and a rejection for lack of space (507) are.
-- Downloads (GET, only successful ones): clip MP4, clip ZIP export, recording, clip of a set, shared-link clip and ZIP, self-assessment PDF/ZIP,
+- Downloads (GET, only successful ones): clip MP4, clip ZIP export, recording, clip of a set, shared-link clip, ZIP and recording, self-assessment PDF/ZIP,
   scoresheet. Not logged: other GET requests, WebSocket (watch room) traffic, read-only note parsing, per-notification „read”/„open”.
 - The event is written after the response was sent, in its own short session; a failure only goes to the server log.
   The user's name and e-mail are copied into the entry, so it stays readable after the account is deleted. The worker deletes entries
@@ -381,6 +381,15 @@ Publicly only the video, the league and the decision category are visible — no
 (file name: `III-liga_blok-szarza.mp4`). Text typed manually as a „własna” category is also public. The `/s/*` pages have `noindex`, `no-referrer` and `no-store`, and the code does not get into the logs (`/s/[ukryty]` — "/s/[hidden]"). Clips cut before this feature was introduced may carry metadata of the source file (title, GPS): after deployment run
 `python -m app.strip_metadata` once (see `docs/wdrozenie.md`). Limits: `SHARE_MAX_CLIPS` (30 clips per link),
 `SHARE_ZIP_MAX_PARALLEL` (2 parallel ZIP packages) in `app/config.py`.
+
+### Sharing a whole recording
+
+Next to each ready recording on the match page („Udostępnij nagranie” — "Share the recording") the administrator, coaches and the match's referees
+(its crew or the one who added the match) create a link of the same kind (`/s/<kod>`, 1, 7 or 30 days). The recipient watches the 720p working copy
+with seeking and downloads the MP4. The page shows only the video, the match title (date and teams), the league, what the file holds and the expiry —
+no referees, recording label, clips, markers, comments or ratings. The link never outlives the recording's own retention date; after the recording is
+purged the link shows „Nagranie jest niedostępne” (410). Active links are listed under the recording and revoked there (creator or administrator).
+Routes: `/s/<kod>/video`, `/video/file` (Range), `/video/download`. Migration `mvp0017` adds `share_links.video_id`.
 
 ## Workflow
 
@@ -637,7 +646,7 @@ app/worker.py          pętla zadań z tabeli jobs, sprzątanie okresowe
 app/retention.py       retencja pełnych nagrań (termin, usuwanie, zadanie dobowe), osierocone pliki klipów
 app/disk.py            zajętość dysku i lista nagrań dla panelu, odrzucone uploady
 app/audit.py           dziennik aktywności: middleware, etykiety operacji; lista dla panelu: app/audit_log.py
-app/share.py           linki udostępniające klipy bez konta: tworzenie, ważność, paczka ZIP; strony: app/routers/share.py,
+app/share.py           linki udostępniające klipy i całe nagrania bez konta: tworzenie, ważność, paczka ZIP; strony: app/routers/share.py,
                        zarządzanie: app/routers/share_links.py, nagłówki prywatności: app/privacy.py
 app/categories.py      słownik kategorii: walidacja nazw i aliasów, kolejność, aktywacja
 Dockerfile, compose.yaml, .env.example   obraz i uruchomienie w Dockerze (app, worker, init)

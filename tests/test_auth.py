@@ -205,10 +205,11 @@ def test_pages_redirect_to_login_and_api_returns_401(anon_client):
     assert r.status_code == 401 and r.headers["hx-redirect"] == "/login"
 
 
-# Public clip links (/s/<code>): no session, read only; tests/test_share.py checks them.
+# Public clip and recording links (/s/<code>): no session, read only; tests/test_share.py checks them.
 # /unsubscribe/<token>: the token is the proof; tests/test_digest_web.py checks it.
 PUBLIC_PATHS = {"/login", "/forgot-password", "/set-password/{token}", "/health", "/s/{code}", "/s/{code}/clips/{position}/file",
-                "/s/{code}/clips/{position}/download", "/s/{code}/zip", "/unsubscribe/{token}"}
+                "/s/{code}/clips/{position}/download", "/s/{code}/zip", "/s/{code}/video/file",
+                "/s/{code}/video/download", "/unsubscribe/{token}"}
 
 
 def test_every_route_requires_login_except_public_ones(anon_client):

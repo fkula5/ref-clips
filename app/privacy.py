@@ -1,4 +1,4 @@
-"""Added to EVERY response under `/s/` (shared clips) and `/unsubscribe/` (page, file, ZIP, errors), whatever the route:
+"""Added to EVERY response under `/s/` (shared clips and recordings) and `/unsubscribe/` (page, file, ZIP, errors), whatever the route:
 - `X-Robots-Tag: noindex, nofollow`: search engines do not index links.
 - `Referrer-Policy: no-referrer`: the link code must not leak in Referer (Caddy does not override it
 for `/s/*` and `/unsubscribe/*`, see `deploy/ref-clips.caddy`).

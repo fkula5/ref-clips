@@ -1,7 +1,7 @@
 """Public pages: no login, session or CSRF (read-only). Routes do not use `current_user`, `render()` or
 base.html: no session cookie is read or set, and no user data is shown even if the browser is logged
-in. URLs carry the stable position of the clip in the link, never the clip id or file path. Privacy
-headers come from `app.privacy`.
+in. URLs carry the stable position of the clip in the link, never the clip id or file path; a recording
+link has one fixed `/s/{code}/video...` set of routes. Privacy headers come from `app.privacy`.
 """
 from __future__ import annotations
 
@@ -35,14 +35,56 @@ def gone_response(request: Request):
                         "przesłała, o nowy.")
 
 
+def recording_gone_response(request: Request, problem: str):
+    """The link itself is alive (the visitor holds a valid code), only the recording is gone."""
+    return message_page(request, 410, "Nagranie jest niedostępne",
+                        share.VIDEO_PROBLEMS[problem] + " Poproś osobę, która przesłała link, o nowy.",
+                        NO_STORE)
+
+
 @router.api_route("/s/{code}", methods=["GET", "HEAD"])
 def share_page(request: Request, code: str, db: Session = Depends(get_db)):
     view = share.open_link(db, code)
     if view is None:
-        return gone_response(request)
+        recording = share.open_video_link(db, code)
+        if recording is None:
+            return gone_response(request)
+        if recording.problem:
+            return recording_gone_response(request, recording.problem)
+        if request.method == "GET":
+            share.count_view(db, recording.link.id)
+        return templates.TemplateResponse(request, "share_video.html", {"code": code, "rec": recording},
+                                          headers=NO_STORE)
     if request.method == "GET":  # only page visits count; files, Range, HEAD and ZIP do not
         share.count_view(db, view.link.id)
     return templates.TemplateResponse(request, "share.html", {"code": code, "view": view}, headers=NO_STORE)
+
+
+def _playable_recording(request: Request, db: Session, code: str):
+    """(recording, None) or (None, the response to send instead)."""
+    recording = share.open_video_link(db, code)
+    if recording is None:
+        return None, gone_response(request)
+    if recording.problem:
+        return None, recording_gone_response(request, recording.problem)
+    return recording, None
+
+
+@router.api_route("/s/{code}/video/file", methods=["GET", "HEAD"])
+def share_video_file(request: Request, code: str, db: Session = Depends(get_db)):
+    recording, response = _playable_recording(request, db, code)
+    if recording is None:
+        return response
+    return FileResponse(storage.local_path(recording.video.proxy_path), media_type="video/mp4", headers=VIDEO_HEADERS)
+
+
+@router.get("/s/{code}/video/download")
+def share_video_download(request: Request, code: str, db: Session = Depends(get_db)):
+    recording, response = _playable_recording(request, db, code)
+    if recording is None:
+        return response
+    return FileResponse(storage.local_path(recording.video.proxy_path), media_type="video/mp4",
+                        filename=recording.filename, content_disposition_type="attachment", headers=NO_STORE)
 
 
 @router.api_route("/s/{code}/clips/{position}/file", methods=["GET", "HEAD"])

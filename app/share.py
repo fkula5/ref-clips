@@ -1,6 +1,9 @@
-"""People with a link see only the video, the league (`Match.level`) and the decision category
+"""People with a clip link see only the video, the league (`Match.level`) and the decision category
 (`Clip.category_label`). Referee names, teams, dates, descriptions, ratings and comments are never
 read here, so they cannot reach the page, file name or ZIP.
+A recording link (`ShareLink.video_id`) shows one whole recording with the match title (date and teams,
+which the owners allowed), the league and the expiry; still no referee names, recording label, comments,
+ratings, clips or markers.
 The link code is `security.new_token()` (256 bits); only its SHA-256 hash is stored.
 """
 from __future__ import annotations
@@ -23,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app import config, permissions, services
-from app.models import Clip, ShareLink, ShareLinkClip, User
+from app.models import Clip, ShareLink, ShareLinkClip, User, Video
 from app.security import hash_token, new_token
 from app.storage import storage
 from app.textutil import format_clock
@@ -111,6 +114,56 @@ def create_link(db: Session, user: User, clip_ids: list[str], days: str) -> tupl
     return link, code
 
 
+def video_problem(video: Video, now: datetime | None = None) -> str | None:
+    """Why the recording cannot be watched right now (a key of `VIDEO_PROBLEMS`), or None."""
+    if video.purged_at is not None:
+        return "purged"
+    if video.expires_at is not None and video.expires_at <= (now or utcnow()):
+        return "expired"  # retention has not removed it yet, but it is due
+    if video.status != "ready" or not video.proxy_path:
+        return "not_ready"
+    if not storage.exists(video.proxy_path):
+        return "missing"
+    return None
+
+
+VIDEO_PROBLEMS = {
+    "purged": "Pełne nagranie zostało usunięte zgodnie z okresem przechowywania.",
+    "expired": "Okres przechowywania nagrania minął, w najbliższym sprzątaniu zostanie usunięte.",
+    "not_ready": "Nagranie nie jest jeszcze gotowe (trwa wgrywanie albo konwersja).",
+    "missing": "Pliku nagrania nie ma na serwerze.",
+}
+
+
+def create_video_link(db: Session, user: User, video: Video, days: str) -> tuple[ShareLink, str]:
+    """Same flow as `create_link`. The link never outlives the recording's own retention date."""
+    valid_days = parse_days(days)
+    if not permissions.can_share_video(user, video):
+        raise ShareError("Nie możesz udostępnić tego nagrania. Linki mogą tworzyć administratorzy, szkoleniowcy "
+                         "oraz sędziowie tego meczu.", 403)
+    if problem := video_problem(video):
+        raise ShareError(f"Nie można udostępnić nagrania. {VIDEO_PROBLEMS[problem]}", 409)
+    now = utcnow()
+    expires_at = now + timedelta(days=valid_days)
+    if video.expires_at is not None:
+        expires_at = min(expires_at, video.expires_at)
+    code = new_token()
+    link = ShareLink(token_hash=hash_token(code), created_by=user.id, expires_at=expires_at, video_id=video.id)
+    db.add(link)
+    try:
+        db.commit()
+    except IntegrityError:  # recording deleted between the check and the write
+        db.rollback()
+        raise ShareError("Nagranie zostało właśnie usunięte — odśwież stronę meczu.", 409) from None
+    return link, code
+
+
+def video_offerable(user: User, video: Video) -> bool:
+    """The server rechecks everything on creation, including the file on disk."""
+    return (video.status == "ready" and video.purged_at is None and bool(video.proxy_path)
+            and permissions.can_share_video(user, video))
+
+
 def offerable(user: User, clip: Clip) -> bool:
     """The server rechecks everything on creation, including the file on disk."""
     return clip.status == "cut" and bool(clip.clip_path) and permissions.can_share_clip(user, clip)
@@ -127,6 +180,24 @@ def active_links(db: Session, clip_id: int, now: datetime | None = None) -> list
             ShareLink.expires_at > (now or utcnow()))
         .options(selectinload(ShareLink.creator), selectinload(ShareLink.items))
         .order_by(ShareLink.expires_at.desc(), ShareLink.id.desc())))
+
+
+def active_video_links(db: Session, video_ids: list[int], now: datetime | None = None) -> dict[int, list[ShareLink]]:
+    found: dict[int, list[ShareLink]] = {video_id: [] for video_id in video_ids}
+    if video_ids:
+        for link in db.scalars(
+                select(ShareLink).where(
+                    ShareLink.video_id.in_(video_ids), ShareLink.revoked_at.is_(None),
+                    ShareLink.expires_at > (now or utcnow()))
+                .options(selectinload(ShareLink.creator))
+                .order_by(ShareLink.expires_at.desc(), ShareLink.id.desc())):
+            found[link.video_id].append(link)
+    return found
+
+
+def video_shares(db: Session, user: User, videos: list[Video]) -> dict[int, list[ShareLink]]:
+    """Active links per recording, only for recordings the user is offered to share."""
+    return active_video_links(db, [v.id for v in videos if video_offerable(user, v)])
 
 
 def revoke(db: Session, link: ShareLink) -> None:
@@ -164,20 +235,53 @@ class SharedView:
         return next((c for c in self.clips if c.position == int(position)), None)
 
 
-def open_link(db: Session, code: str, now: datetime | None = None) -> SharedView | None:
-    """Missing, expired, revoked and empty links all give None, so the response does not reveal which."""
+def _live_link(db: Session, code: str, now: datetime | None) -> ShareLink | None:
     if not CODE_FORMAT.match(code):
         return None
     link = db.scalar(select(ShareLink).where(ShareLink.token_hash == hash_token(code)).options(
         selectinload(ShareLink.items).selectinload(ShareLinkClip.clip).selectinload(Clip.match),
-        selectinload(ShareLink.items).selectinload(ShareLinkClip.clip).selectinload(Clip.video)))
+        selectinload(ShareLink.items).selectinload(ShareLinkClip.clip).selectinload(Clip.video),
+        selectinload(ShareLink.video).selectinload(Video.match)))
     if link is None or link.revoked_at is not None or link.expires_at <= (now or utcnow()):
+        return None
+    return link
+
+
+def open_link(db: Session, code: str, now: datetime | None = None) -> SharedView | None:
+    """Missing, expired, revoked and empty links all give None, so the response does not reveal which.
+    A recording link has no clips, so it is empty here.
+    """
+    link = _live_link(db, code, now)
+    if link is None:
         return None
     clips = [SharedClip(item.position, item.clip, item.clip.match.level.strip(), item.clip.category_label.strip(),
                         services.clip_filename(item.clip, with_referee=False),
                         item.clip.video.fps or 25.0)
              for item in link.items if has_file(item.clip)]
     return SharedView(link, clips) if clips else None
+
+
+@dataclass
+class SharedRecording:
+    link: ShareLink
+    video: Video
+    title: str
+    level: str
+    content: str
+    filename: str
+    fps: float
+    problem: str | None  # set when the link is alive but the recording is gone: the page says so
+
+
+def open_video_link(db: Session, code: str, now: datetime | None = None) -> SharedRecording | None:
+    """None for anything that is not a live recording link (same indistinguishable answer as `open_link`)."""
+    link = _live_link(db, code, now)
+    if link is None or link.video is None:
+        return None
+    video = link.video
+    return SharedRecording(link, video, video.match.title, video.match.level.strip(),
+                           services.content_label(video.content), services.recording_filename(video, public=True),
+                           video.fps or 25.0, video_problem(video, now))
 
 
 def count_view(db: Session, link_id: int) -> None:

@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import permissions, services, watch
+from app import permissions, services, share, watch
 from app.auth import require, via_match
 from app.db import get_db
 from app.loaders import get_clip, get_mark, get_match, get_video
@@ -26,10 +26,11 @@ can_manage_video_clips = via_match(permissions.can_manage_clips)
 
 
 @router.get("/matches/{match_id}/videos-panel")
-def videos_panel(request: Request, match: Match = Depends(get_match),
+def videos_panel(request: Request, match: Match = Depends(get_match), db: Session = Depends(get_db),
                  user: User = require(permissions.can_view)):
     busy = any(v.status in ("uploading", "queued", "processing") for v in match.videos)
-    return render(request, "_videos_panel.html", match=match, busy=busy)
+    return render(request, "_videos_panel.html", match=match, busy=busy,
+                  video_shares=share.video_shares(db, user, match.videos))
 
 
 @router.get("/videos/{video_id}/stream")

@@ -158,6 +158,11 @@ ROWS = [
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),
             "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, True)}),
+    _row("udostępnianie nagrania", lambda u, v: p.can_share_video(u, v),
+         [Video(match=match(owner=ME)), Video(match=match(in_crew=True)), Video(match=match(owner=OTHER))],
+         **{"brak ról": (False, False, False), "admin": (True, True, True), "coach": (True, True, True),
+            "referee": (True, True, False), "admin+coach": (True, True, True),
+            "admin+referee": (True, True, True), "coach+referee": (True, True, True)}),
     _row("unieważnienie linku", lambda u, link: p.can_revoke_share(u, link),
          [ShareLink(created_by=ME), ShareLink(created_by=OTHER)],
          **{"brak ról": (True, False), "admin": (True, True), "coach": (True, False),
@@ -319,6 +324,7 @@ def test_inactive_user_and_anonymous_have_no_access():
     assert not p.can_download_recording(None, match(in_crew=True))
     assert not p.can_download_recording(inactive, match(in_crew=True))
     assert not p.can_share_clip(inactive, clip(author=ME)) and not p.can_share_clip(None, clip())
+    assert not p.can_share_video(inactive, Video(match=match(owner=ME))) and not p.can_share_video(None, Video(match=match()))
     assert not p.can_revoke_share(inactive, ShareLink(created_by=ME)) and not p.can_revoke_share(None, ShareLink())
     own = sheet(author=ME, published=True, in_crew=True)
     assert not any(f(inactive, own) for f in (p.can_view_sheet, p.can_edit_sheet, p.can_delete_sheet))

@@ -132,6 +132,7 @@ def render_match(request: Request, db: Session, match: Match, *, status_code: in
                   f=f, pager=pager, stats=clip_list.clip_stats(db, clips),
                   page_href=lambda page: f.page_query(page, scope=False),
                   shareable={c.id for c in clips if share.offerable(request.state.user, c)},
+                  video_shares=share.video_shares(db, user, match.videos),
                   pending=any(c.status in ("new", "queued") for c in clips),
                   nav=f.query(scope=False), list_query=f.query(scope=False, page=pager.page),
                   total_clips=total_clips,

@@ -1,3 +1,4 @@
+{% from "_share_macros.html" import share_days %}
 <div id="videos-panel" {% if busy %}hx-get="/matches/{{ match.id }}" hx-vals='js:{...Object.fromEntries(new URLSearchParams(location.search))}' hx-trigger="every 3s" hx-select="#videos-panel" hx-select-oob="#match-state,#clips-head,#clips-list" hx-swap="outerHTML"{% endif %}>
 {% set pending_marks = [] %}
 {% for v in match.videos %}{% set miss = missing_periods_of(v) %}{% if miss %}{% set _ = pending_marks.append((v, miss)) %}{% endif %}{% endfor %}
@@ -59,6 +60,35 @@
         <form method="post" action="/videos/{{ v.id }}/delete" onsubmit="return confirm('Usunąć nagranie wraz z klipami?')">{{ csrf_input() }}<button class="btn danger small">Usuń</button></form>
       {% endif %}
     </div>
+    {% if v.id in video_shares %}
+    {% set links = video_shares[v.id] %}
+    <div class="video-share" id="video-share-{{ v.id }}">
+      <form method="post" action="/share-links/videos/{{ v.id }}" class="row share-form">
+        {{ csrf_input() }}
+        {{ share_days() }}
+        <button class="btn">Udostępnij nagranie</button>
+      </form>
+      <p class="muted small-note">Link do całego nagrania (wersja robocza 720p): odbiorca obejrzy je i pobierze bez logowania; zobaczy tylko wideo, nazwę meczu i termin ważności.
+        {% if v.expires_at %}Link wygaśnie najpóźniej razem z nagraniem ({{ v.expires_at|local("%d.%m.%Y") }}).{% endif %}</p>
+      {% if links %}
+      <ul class="share-list">
+        {% for l in links %}
+        <li>
+          <span class="meta-list">
+            <span>do {{ l.expires_at|local("%d.%m.%Y %H:%M") }}</span>
+            <span>wejść: <strong>{{ l.view_count }}</strong></span>
+            <span>utworzył(a): {{ l.creator.name if l.creator else '—' }}</span>
+          </span>
+          {% if perm.can_revoke_share(user, l) %}
+          <form method="post" action="/share-links/{{ l.id }}/revoke" onsubmit="return confirm('Unieważnić link? Osoby, które go mają, stracą dostęp (pobrane pliki zostają).')">
+            {{ csrf_input() }}<button class="btn small danger">Unieważnij</button></form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    {% endif %}
   </div>
 {% endfor %}
 </div>
