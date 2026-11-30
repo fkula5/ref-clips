@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.22.0](https://github.com/fkula5/ref-clips/compare/v1.21.0...v1.22.0) (2026-11-30)
+
+
+### Features
+
+* **clips:** land clip tags and clips without a match on main ([#75](https://github.com/fkula5/ref-clips/issues/75)) ([2439843](https://github.com/fkula5/ref-clips/commit/2439843a3e6b92c74069cda0959ae33d0f6162a3))
+
 ## [1.21.0](https://github.com/fkula5/ref-clips/compare/v1.20.0...v1.21.0) (2026-11-30)
 
 
