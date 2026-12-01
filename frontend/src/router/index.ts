@@ -9,6 +9,7 @@ const formerPaths = [
   ['mecze/:id(\\d+)/edycja', 'match-edit'],
   ['mecze/:id(\\d+)/opisywanie', 'describe-queue'],
   ['klipy', 'clips'],
+  ['klipy/nowy', 'standalone-new'],
   ['klipy/:id(\\d+)', 'clip-detail'],
   ['nagrania/:id(\\d+)', 'recording'],
   ['nagrania/:id(\\d+)/edycja', 'recording-edit'],
@@ -58,6 +59,7 @@ const router = createRouter({
         { path: 'matches/:id(\\d+)/edit', name: 'match-edit', component: () => import('../views/MatchFormView.vue'), meta: { title: 'Edycja meczu' } },
         { path: 'matches/:id(\\d+)/describe', name: 'describe-queue', component: () => import('../views/DescribeQueueView.vue'), meta: { title: 'Opisywanie znaczników' } },
         { path: 'clips/:id(\\d+)', name: 'clip-detail', component: () => import('../views/ClipDetailView.vue'), meta: { title: 'Szczegóły klipu' } },
+        { path: 'clips/new', name: 'standalone-new', component: () => import('../views/StandaloneNewView.vue'), meta: { title: 'Dodaj klip bez meczu' } },
         { path: 'clips', name: 'clips', component: () => import('../views/ClipsView.vue'), meta: { title: 'Klipy' } },
         { path: 'recordings/:id(\\d+)', name: 'recording', component: () => import('../views/RecordingView.vue'), meta: { title: 'Analiza nagrania' } },
         { path: 'recordings/:id(\\d+)/edit', name: 'recording-edit', component: () => import('../views/RecordingEditView.vue'), meta: { title: 'Edycja nagrania' } },
@@ -83,7 +85,7 @@ const router = createRouter({
 })
 
 // Pages served only by the classic interface: a full page load instead of the Vue shell.
-const classicPages = /^\/(?:admin\/(?:activity|audit)|clips\/new|self-assessments\/new|share-links\/created)\/?$/
+const classicPages = /^\/(?:admin\/(?:activity|audit)|self-assessments\/new|share-links\/created)\/?$/
 
 router.beforeEach(async to => {
   if (classicPages.test(to.path)) {

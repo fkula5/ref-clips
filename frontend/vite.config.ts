@@ -17,7 +17,7 @@ const proxy: Record<string, ProxyOptions> = Object.fromEntries(
 proxy['/ws'] = { target, ws: true }
 const proxiedBrowserPages = [
   /^\/matches(?:\/new|\/\d+(?:\/(?:edit|describe))?)?$/,
-  /^\/clips(?:\/\d+)?$/,
+  /^\/clips(?:\/new|\/\d+)?$/,
   /^\/groups(?:\/\d+(?:\/review)?)?$/,
   /^\/notifications(?:\/settings)?$/,
   /^\/admin(?:\/[a-z-]+)?$/,

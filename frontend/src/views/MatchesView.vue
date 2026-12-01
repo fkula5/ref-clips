@@ -13,7 +13,10 @@ const { filters, result, loading, error, refresh, applyFilters, changePage } = u
   <q-page class="matches-page">
     <header class="page-heading">
       <h1 id="matches-title">Mecze</h1>
-      <q-btn v-if="user?.can_create_match" :to="{ name: 'match-create' }" color="primary" icon="add" label="Dodaj mecz" unelevated />
+      <div class="row q-gutter-sm">
+        <q-btn v-if="user?.can_add_standalone_clip" :to="{ name: 'standalone-new' }" outline color="primary" icon="add" label="Klip bez meczu" />
+        <q-btn v-if="user?.can_create_match" :to="{ name: 'match-create' }" color="primary" icon="add" label="Dodaj mecz" unelevated />
+      </div>
     </header>
     <section class="library-panel" aria-labelledby="matches-title">
       <div class="library-title">

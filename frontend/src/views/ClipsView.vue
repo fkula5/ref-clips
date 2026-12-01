@@ -23,6 +23,7 @@ const labels = {
 const route = useRoute()
 const router = useRouter()
 const session = useSession()
+const { user } = session
 const filters = reactive<Record<string, string | null>>({})
 const tagIds = ref<string[]>([])
 const library = ref<ClipLibrary | null>(null)
@@ -111,6 +112,7 @@ function changePage(page: number) {
   <q-page class="matches-page">
     <header class="page-heading">
       <h1>Klipy</h1>
+      <q-btn v-if="user?.can_add_standalone_clip" outline color="primary" icon="add" label="Dodaj klip bez meczu" :to="{ name: 'standalone-new' }" />
     </header>
     <ResponsiveFilters v-slot="{ close }" class="clip-filters q-mb-md">
       <q-form class="q-pa-sm" @submit="apply(); close()">

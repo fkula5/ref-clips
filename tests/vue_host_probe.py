@@ -50,7 +50,8 @@ def main():
         seen = {"anon": {p: snapshot(anon.get(p, headers=HTML, follow_redirects=False)) for p in paths_html},
                 "user": {p: snapshot(user.get(p, headers=HTML, follow_redirects=False))
                          for p in ("/matches", "/clips/12", "/admin/users", "/admin/tags", "/admin/activity",
-                                   "/admin/audit", "/clips/new", "/admin/retention", "/admin/retention?view=classic")}}
+                                   "/admin/audit", "/clips/new", "/self-assessments/new", "/admin/retention",
+                                   "/admin/retention?view=classic")}}
         seen["hx"] = snapshot(anon.get("/clips", headers={**HTML, "HX-Request": "true"}, follow_redirects=False))
         seen["json_session"] = snapshot(anon.get("/api/frontend/session", follow_redirects=False))
         seen["json_share"] = snapshot(anon.get("/s/abc", headers={"Accept": "application/json"}, follow_redirects=False))

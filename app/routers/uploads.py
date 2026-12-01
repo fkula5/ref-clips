@@ -167,12 +167,12 @@ def conversion_state(upload_id: str, db: Session = Depends(get_db),
         return {"state": "waiting"}
     job = clip.video.latest_job
     if clip.status == "error" or clip.video.status == "error":
-        return {"state": "error", "clip_url": f"/clips/{clip.id}",
+        return {"state": "error", "clip_id": clip.id, "clip_url": f"/clips/{clip.id}",
                 "message": clip.error or clip.video.error or "Konwersja się nie powiodła."}
     if clip.status == "cut":
-        return {"state": "ready", "clip_url": f"/clips/{clip.id}"}
+        return {"state": "ready", "clip_id": clip.id, "clip_url": f"/clips/{clip.id}"}
     percent = int(min(max(job.progress, 0), 1) * 100) if job and job.status == "running" else 0
-    return {"state": "converting", "percent": percent, "clip_url": f"/clips/{clip.id}"}
+    return {"state": "converting", "percent": percent, "clip_id": clip.id, "clip_url": f"/clips/{clip.id}"}
 
 
 class NotesIn(BaseModel):

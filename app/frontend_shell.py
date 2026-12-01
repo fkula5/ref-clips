@@ -13,14 +13,14 @@ from fastapi.responses import FileResponse, RedirectResponse
 ROUTES = re.compile(
     r"(?:/|/auth/(?:login|reset)|/connection-error"
     r"|/matches(?:/new|/\d+(?:/edit|/describe)?)?"
-    r"|/clips(?:/\d+)?|/recordings/\d+(?:/edit)?|/notifications(?:/settings)?"
+    r"|/clips(?:/new|/\d+)?|/recordings/\d+(?:/edit)?|/notifications(?:/settings)?"
     r"|/groups(?:/\d+(?:/review)?)?|/training-sets(?:/\d+(?:/clips/\d+)?)?"
     r"|/admin(?:/(?:users|categories|sheet-elements|leagues|tags|retention))?|/sheets/\d+(?:/edit)?"
     r"|/self-assessments(?:/\d+(?:/edit)?)?|/referees/\d+"
     r"|/(?:s|set-password|unsubscribe)/[A-Za-z0-9_-]+"
     # Vue Router redirects the former Polish paths, preserving their query and fragment.
     r"|/mecze(?:/nowy|/\d+(?:/edycja|/opisywanie)?)?"
-    r"|/klipy(?:/\d+)?|/nagrania/\d+(?:/edycja)?|/powiadomienia(?:/ustawienia)?"
+    r"|/klipy(?:/nowy|/\d+)?|/nagrania/\d+(?:/edycja)?|/powiadomienia(?:/ustawienia)?"
     r"|/grupy(?:/\d+(?:/do-oceny)?)?|/zestawy(?:/\d+(?:/klipy/\d+)?)?"
     r"|/administracja(?:/(?:users|categories|sheet-elements|leagues|tags|retention))?|/arkusze/\d+(?:/edycja)?"
     r"|/samooceny(?:/\d+(?:/edycja)?)?|/sedziowie/\d+)"
