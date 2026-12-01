@@ -6,9 +6,11 @@
 
 ## How it works
 
-1. **Work in PRs.** Changes reach `main` only through a pull request. On every PR `ci.yml` starts with two jobs:
-   `unit` (`pytest -q`) and `e2e` (Playwright + Chromium, `scripts/e2e.sh`). Both names are required in the `main`
-   protection. If `e2e` fails, screenshots and logs are in the run artifacts (`e2e-artefakty`, 7 days).
+1. **Work in PRs.** Changes reach `main` only through a pull request. On every PR `ci.yml` starts with three jobs:
+   `unit` (`pytest -q`), `e2e` (Playwright + Chromium, `scripts/e2e.sh`) and `frontend` (`npm ci --ignore-scripts` and
+   `npm run build` in `frontend/`: typecheck plus the production build of the Vue interface, the same steps as the
+   Docker image). `unit` and `e2e` are required in the `main` protection; add `frontend` too, because a release image
+   cannot be built when it fails. If `e2e` fails, screenshots and logs are in the run artifacts (`e2e-artefakty`, 7 days).
 2. **PR title = history entry.** When merging with squash, the PR title becomes the commit on `main`, and from the commits
    [release-please](https://github.com/googleapis/release-please-action) calculates the version number and the list of changes
    (Conventional Commits): `fix:` raises the last digit, `feat:` the middle one, `feat!:` or `BREAKING CHANGE:` the first;
@@ -51,9 +53,9 @@ also for `GITHUB_TOKEN`). The run concerns exactly the commit that is the end of
 ([Troubleshooting required status checks](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks))
 states explicitly that checks from workflow jobs run by `workflow_dispatch` on a PR branch **do not appear in the PR's
 checks section and do not satisfy a required check in the rules (ruleset)**, even when they pass; the limitation applies
-only to checks from workflow jobs, not to *commit statuses*. Therefore the last step of each of the `unit` and `e2e` jobs
+only to checks from workflow jobs, not to *commit statuses*. Therefore the last step of each of the `unit`, `e2e` and `frontend` jobs
 (only with `workflow_dispatch` on a `release-please--*` branch) **additionally writes a commit status with the same name**
-(`unit`, `e2e`; `POST /repos/…/statuses/{sha}`, permission `statuses: write`). The status goes to the same commit and
+(`unit`, `e2e`, `frontend`; `POST /repos/…/statuses/{sha}`, permission `statuses: write`). The status goes to the same commit and
 satisfies the required check of that name, as long as the rule does not force the source "GitHub Actions" (leave
 **Any source**, step 6). If the merge of the first release PR is still blocked ("Waiting for status to be reported"),
 there are two options: an administrator merges the release PR bypassing the rule (once), or we switch to a GitHub App
@@ -206,7 +208,7 @@ gh api --method PUT repos/fkula5/ref-clips/actions/permissions/workflow \
 
 ### 5. First PR and CI test
 
-Open a PR from `ci/release-pipeline` to `main` and check that `unit` and `e2e` run and pass. Only then are the names
+Open a PR from `ci/release-pipeline` to `main` and check that `unit`, `e2e` and `frontend` run and pass. Only then are the names
 available to choose in the `main` protection.
 
 ### 6. Protection of `main`
@@ -214,7 +216,7 @@ available to choose in the `main` protection.
 Settings → Rules → Rulesets → New branch ruleset (or the classic branch protection), target: `main`:
 
 - **Require a pull request before merging** (0 approvals — you are the only author; you merge the release PR yourself);
-- **Require status checks to pass**: add exactly `unit` and `e2e`, source **Any source** (do not pin it to "GitHub Actions" —
+- **Require status checks to pass**: add exactly `unit`, `e2e` and `frontend`, source **Any source** (do not pin it to "GitHub Actions" —
   the status of the release PR comes from outside the workflow checks, see above);
 - **Block force pushes** and **Restrict deletions**; do not add bypass exceptions unless necessary.
 

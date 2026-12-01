@@ -22,3 +22,4 @@ deploy/
 compose.prod.yaml
 frontend/node_modules/
 frontend/dist/
+app/frontend_dist/

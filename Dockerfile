@@ -1,9 +1,13 @@
-FROM node:24-bookworm-slim AS frontend-build
+# Build stage for the Vue interface (app/frontend_dist). The base image is pinned by version and digest, the
+# packages come from package-lock.json (`npm ci`) and no install script runs. `--build-arg WITH_FRONTEND=0`
+# skips the stage (an image without the Vue interface; REFCLIPS_VUE_HOSTS must then stay empty).
+FROM node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f AS frontend-build
+ARG WITH_FRONTEND=1
 WORKDIR /frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+RUN if [ "$WITH_FRONTEND" = 1 ]; then npm ci --ignore-scripts --no-audit --no-fund; fi
 COPY frontend/ ./
-RUN npm run build
+RUN if [ "$WITH_FRONTEND" = 1 ]; then npm run build; else mkdir dist; fi
 
 # One image for the web server (app) and the worker; they differ only in the command.
 FROM python:3.12-slim-bookworm
