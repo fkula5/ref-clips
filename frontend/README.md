@@ -4,6 +4,22 @@ Interfejs Vue obejmuje mecze, nagrania, wspólne oglądanie, kolejkę opisywania
 grupy i zestawy szkoleniowe, profile sędziów, arkusze ocen, samooceny, protokoły,
 powiadomienia, administrację oraz strony publiczne. Dane i walidacja pochodzą z FastAPI.
 
+## Co jest w Vue, a co zostaje klasyczne
+
+W Vue: logowanie, odzyskiwanie i ustawianie hasła, wypisanie z podsumowań, publiczne linki do klipów
+(`/s/<kod>`), mecze (lista, filtry, szczegóły, dodawanie, edycja, usuwanie, wgrywanie nagrań, protokoły,
+komentarze), analiza nagrania (znaczniki, kwarty, szybki klip, notatki, wspólne oglądanie), opisywanie
+znaczników, biblioteka klipów i szczegóły klipu (opis, oceny, komentarze, linki do klipów, zestawy,
+ponowne cięcie, usuwanie), grupy i zestawy szkoleniowe, arkusze ocen, samooceny, profile sędziów,
+powiadomienia i ich ustawienia, administracja (użytkownicy, kategorie, elementy arkusza, ligi, retencja i dysk).
+
+Zostają klasyczne (otwierane pełnym przejściem strony na tym samym adresie): tagi klipów (podgląd,
+filtr i edycja; „Pełny widok klipu”, „Pełna biblioteka klipów”), zakładki administracji Tagi, Aktywność na
+żywo i Dziennik, klipy bez meczu (dodawanie z menu, a podgląd i edycja przekierowują do klasycznego
+widoku), linki do całych nagrań (tworzenie i unieważnianie w „Pełny widok meczu”; publiczny link
+`/s/<kod>` do nagrania otwiera klasyczną stronę), czyszczenie listy odrzuconych uploadów, eksport ZIP
+i poprawianie granic klipów (tylko przy `REFCLIPS_V2_FEATURES=1`).
+
 ## Struktura frontendu
 
 ```text
@@ -82,7 +98,7 @@ W drugim terminalu:
 
 ```powershell
 cd frontend
-npm ci
+npm ci --ignore-scripts
 npm run dev
 ```
 
@@ -120,16 +136,26 @@ python -m pytest tests/test_frontend_api.py tests/test_auth.py tests/test_match_
 
 ## Wdrożenie
 
-Obraz aplikacji zawiera kompilację Vue w `app/frontend_dist`. Ustaw
-`REFCLIPS_VUE_FRONTEND=1` w konfiguracji kontenera, aby serwować Vue na głównym
-adresie aplikacji. Lokalnie można dodać tę zmienną do `.env` i uruchomić
-`docker compose up -d --build`.
+Obraz aplikacji zawiera kompilację Vue w `app/frontend_dist` (etap `frontend-build` w `Dockerfile`:
+przypięty obraz Node, `npm ci --ignore-scripts`, `npm run build`; `--build-arg WITH_FRONTEND=0` pomija
+etap). Produkcyjnie interfejs Vue działa tylko na wskazanych adresach: ustaw
+`REFCLIPS_VUE_HOSTS=v2.refclips.pl` (nazwy hostów oddzielone spacją lub przecinkiem, bez portu), a
+główny adres zostaje przy klasycznym interfejsie. Lokalnie `REFCLIPS_VUE_FRONTEND=1` włącza Vue na
+każdym adresie. Kroki wdrożenia drugiego adresu: `docs/wdrozenie.md`.
 
-FastAPI serwuje kompilację, trasy Vue oraz API pod tym samym adresem. Publiczne
-linki i ustawianie hasła zachowują dotychczasowe adresy. Włączenie trybu Vue
-jest opcjonalne, co pozwala w razie potrzeby wrócić do dotychczasowej strony
-głównej przez wyłączenie zmiennej. Pliki wideo, pobrania i klient WebSocket
-korzystają z tych samych adresów serwera.
+FastAPI serwuje kompilację, trasy Vue oraz API pod tym samym adresem. Powłoka Vue odpowiada tylko na
+trasy, które Vue zna; pozostałe strony (tagi, dziennik i aktywność na żywo w administracji, klipy
+bez meczu, linki do nagrań, eksport ZIP przy włączonej fladze) zostają klasyczne na tym samym
+adresie i są podlinkowane z menu lub z odpowiedniego ekranu. Parametr `?view=classic` otwiera dowolną
+stronę w klasycznym interfejsie. Adresy, do których prowadzą linki z serwera (`/sets/…`,
+`/videos/…`, `/settings/notifications`, `/login`), są przekierowywane na odpowiedniki Vue.
+Sesja i ciasteczko CSRF są przypisane do hosta, więc na drugim adresie loguje się osobno.
+Publiczne linki, e-maile i digest nadal używają `REFCLIPS_PUBLIC_URL`. Pliki wideo, pobrania i
+klient WebSocket korzystają z tych samych adresów serwera.
+
+Dane demonstracyjne (`scripts/seed_demo.py`) wymagają testowego adresu e-mail (np. `@example.test`),
+bazy bez prawdziwych meczów i konfiguracji bez `REFCLIPS_PUBLIC_URL`/`REFCLIPS_COOKIE_SECURE`;
+inaczej skrypt odmawia, chyba że dodasz `--allow-non-empty-database`.
 
 `npm run preview` służy do samodzielnego podglądu plików kompilacji.
 

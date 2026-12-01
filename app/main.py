@@ -1,5 +1,4 @@
 import asyncio
-import os
 from contextlib import asynccontextmanager
 from urllib.parse import quote
 
@@ -53,11 +52,12 @@ class CachedStaticFiles(StaticFiles):
 app = FastAPI(title="ref-clips", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionRefreshMiddleware)
 app.add_middleware(SharePrivacyHeadersMiddleware)
-frontend_dist = BASE / "frontend_dist"
-if os.getenv("REFCLIPS_VUE_FRONTEND") == "1":
+frontend_dist = config.FRONTEND_DIST
+if config.VUE_ALL_HOSTS or config.VUE_HOSTS:
     if not (frontend_dist / "index.html").is_file():
-        raise RuntimeError("REFCLIPS_VUE_FRONTEND wymaga zbudowanego frontendu w app/frontend_dist")
-    app.add_middleware(VueShell, directory=frontend_dist)
+        raise RuntimeError(f"REFCLIPS_VUE_HOSTS / REFCLIPS_VUE_FRONTEND needs the built frontend in {frontend_dist} "
+                           "(cd frontend && npm ci --ignore-scripts && npm run build, then copy dist/ there)")
+    app.add_middleware(VueShell, directory=frontend_dist, hosts=None if config.VUE_ALL_HOSTS else config.VUE_HOSTS)
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
 app.add_middleware(VaryAccept)  # outside the Vue shell: it answers the same URLs as the JSON routes
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request

@@ -1,9 +1,14 @@
-"""Serve the compiled Vue shell on browser routes and keep FastAPI as the same-origin API."""
+"""Serve the compiled Vue shell on browser routes and keep FastAPI as the same-origin API.
+
+The shell answers only on the hosts in `REFCLIPS_VUE_HOSTS` (every host with `REFCLIPS_VUE_FRONTEND=1`) and
+only for the pages the Vue app implements. Everything else (tags, the activity log, clips without a match,
+recording links, ...) stays with the server-rendered pages on the same host.
+"""
 import re
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 
 ROUTES = re.compile(
@@ -11,23 +16,41 @@ ROUTES = re.compile(
     r"|/matches(?:/new|/\d+(?:/edit|/describe)?)?"
     r"|/clips(?:/\d+)?|/recordings/\d+(?:/edit)?|/notifications(?:/settings)?"
     r"|/groups(?:/\d+(?:/review)?)?|/training-sets(?:/\d+(?:/clips/\d+)?)?"
-    r"|/admin(?:/[a-z-]+)?|/sheets/\d+(?:/edit)?"
+    r"|/admin(?:/(?:users|categories|sheet-elements|leagues|retention))?|/sheets/\d+(?:/edit)?"
     r"|/self-assessments(?:/\d+(?:/edit)?)?|/referees/\d+"
     r"|/(?:s|set-password|unsubscribe)/[A-Za-z0-9_-]+"
     # Vue Router redirects the former Polish paths, preserving their query and fragment.
     r"|/mecze(?:/nowy|/\d+(?:/edycja|/opisywanie)?)?"
     r"|/klipy(?:/\d+)?|/nagrania/\d+(?:/edycja)?|/powiadomienia(?:/ustawienia)?"
     r"|/grupy(?:/\d+(?:/do-oceny)?)?|/zestawy(?:/\d+(?:/klipy/\d+)?)?"
-    r"|/administracja(?:/[a-z-]+)?|/arkusze/\d+(?:/edycja)?"
+    r"|/administracja(?:/(?:users|categories|sheet-elements|leagues|retention))?|/arkusze/\d+(?:/edycja)?"
     r"|/samooceny(?:/\d+(?:/edycja)?)?|/sedziowie/\d+)"
+)
+# Addresses the server itself links to (notifications, redirects, e-mails) for pages that live under another
+# path in the Vue app.
+ALIASES = (
+    (re.compile(r"/sets((?:/\d+(?:/clips/\d+)?)?)"), r"/training-sets\1"),
+    (re.compile(r"/videos/(\d+)((?:/edit)?)"), r"/recordings/\1\2"),
+    (re.compile(r"/settings/notifications"), "/notifications/settings"),
+    (re.compile(r"/login"), "/auth/login"),
+    (re.compile(r"/forgot-password"), "/auth/reset"),
 )
 SHELL_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
 
 
+def request_host(headers: dict[bytes, bytes]) -> str:
+    """The Host header without port and trailing dot, lower case (IPv6 literals keep their brackets)."""
+    host = headers.get(b"host", b"").decode("latin-1").strip().lower()
+    host = host[:host.index("]") + 1] if host.startswith("[") else host.partition(":")[0]
+    return host.rstrip(".")
+
+
 class VueShell:
-    def __init__(self, app, *, directory: Path):
+    def __init__(self, app, *, directory: Path, hosts: frozenset[str] | None = None):
+        """`hosts` None means every host."""
         self.app = app
         self.index = directory / "index.html"
+        self.hosts = hosts
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
@@ -35,12 +58,23 @@ class VueShell:
             return
         path = scope["path"]
         headers = dict(scope["headers"])
-        if b"hx-request" not in headers and (path.startswith("/auth/") or b"text/html" in headers.get(b"accept", b"")):
-            query = parse_qs(scope["query_string"].decode("latin-1"), keep_blank_values=True)
-            if query.get("view", [None])[0] != "classic" and ROUTES.fullmatch(path.rstrip("/") or "/"):
-                response = FileResponse(self.index, media_type="text/html", headers=SHELL_HEADERS)
-                await response(scope, receive, send)
-                return
+        if (b"hx-request" not in headers and (path.startswith("/auth/") or b"text/html" in headers.get(b"accept", b""))
+                and (self.hosts is None or request_host(headers) in self.hosts)):
+            query_string = scope["query_string"].decode("latin-1")
+            query = parse_qs(query_string, keep_blank_values=True)
+            normalized = path.rstrip("/") or "/"
+            if query.get("view", [None])[0] != "classic":
+                if ROUTES.fullmatch(normalized):
+                    response = FileResponse(self.index, media_type="text/html", headers=SHELL_HEADERS)
+                    await response(scope, receive, send)
+                    return
+                for pattern, replacement in ALIASES:
+                    if pattern.fullmatch(normalized):
+                        target = pattern.sub(replacement, normalized)
+                        response = RedirectResponse(f"{target}?{query_string}" if query_string else target,
+                                                    status_code=302, headers={"Cache-Control": "no-store"})
+                        await response(scope, receive, send)
+                        return
         await self.app(scope, receive, send)
 
 

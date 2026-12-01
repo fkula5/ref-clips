@@ -3,7 +3,9 @@
 ## Nowy frontend (Vue + Quasar)
 
 Nowy interfejs jest rozwijany w katalogu `frontend/`. Uruchomienie lokalne i zakres
-pierwszego etapu opisuje [frontend/README.md](frontend/README.md).
+pierwszego etapu opisuje [frontend/README.md](frontend/README.md). Produkcyjnie działa na osobnym
+adresie (`REFCLIPS_VUE_HOSTS`, np. `v2.refclips.pl`) z tą samą aplikacją, bazą i plikami; główny adres
+zostaje przy klasycznym interfejsie (`docs/wdrozenie.md`).
 
 A web application for cutting out and analysing referee decisions from basketball games, for referees
 and coaches of one district. You upload a recording, mark moments or paste notes such as
@@ -98,6 +100,9 @@ Environment variables:
 | `REFCLIPS_FFMPEG_NICE` | priority (`nice`) of ffmpeg in the worker (default 10, `0` = no change) |
 | `REFCLIPS_FFMPEG_STALL_SECONDS` | after how many seconds without progress a stalled ffmpeg is killed and the job ends with an error (default 900, `0` = no watchdog) |
 | `REFCLIPS_TEST_UPLOAD_CHUNK_KB` | **UI tests only:** size of a tus chunk in KB (default 50 MB); do not set in production |
+| `REFCLIPS_VUE_HOSTS` | host names (space or comma separated, no port) that get the Vue interface; every other host keeps the classic one. Needs the built frontend (the Docker image has it). Production: `v2.refclips.pl`, see `docs/wdrozenie.md` |
+| `REFCLIPS_VUE_FRONTEND` | `1` serves the Vue interface on every host (local development) |
+| `REFCLIPS_FRONTEND_DIST` | folder with the built frontend (default `app/frontend_dist`) |
 | `REFCLIPS_V2_FEATURES` | `1` enables the hidden version 2 features (clip boundary correction, ZIP export) |
 
 ## Running in Docker (local tests)
