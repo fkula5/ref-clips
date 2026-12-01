@@ -47,13 +47,14 @@ def is_shell(snap):
 def test_vue_host_serves_the_shell_for_implemented_routes(hosts_run):
     for host in (V2, "V2.Example.Test:8443"):
         seen = hosts_run[host]["anon"]
-        for path in ("/matches", "/clips", "/clips/new", "/clips/12", "/admin", "/admin/users", "/admin/tags", "/s/abc", "/unsubscribe/abc"):
+        for path in ("/matches", "/clips", "/clips/new", "/clips/12", "/admin", "/admin/users", "/admin/tags", "/admin/activity", "/admin/audit", "/s/abc", "/unsubscribe/abc"):
             assert is_shell(seen[path]), (host, path)
         assert seen["/matches"]["referrer"] == "no-referrer"
         assert "Accept" in seen["/matches"]["vary"]
         assert hosts_run[host]["user"]["/matches"]["text"] == SHELL
         assert hosts_run[host]["user"]["/admin/retention"]["text"] == SHELL
-        assert hosts_run[host]["user"]["/admin/tags"]["text"] == SHELL
+        for path in ("/admin/tags", "/admin/activity", "/admin/audit", "/clips/new"):
+            assert hosts_run[host]["user"][path]["text"] == SHELL, (host, path)
 
 
 def test_classic_host_is_unchanged(hosts_run):
@@ -69,12 +70,11 @@ def test_classic_host_is_unchanged(hosts_run):
         assert seen["assets"]["status"] == 200  # hashed bundle files carry no data; they are served on any host
 
 
-def test_pages_the_vue_app_lacks_stay_classic_on_the_vue_host(hosts_run):
+def test_pages_without_a_vue_screen_and_the_classic_view_stay_classic_on_the_vue_host(hosts_run):
     seen = hosts_run[V2]
     assert seen["anon"]["/self-assessments/new"]["location"].startswith("/login?next=")
     assert seen["user"]["/self-assessments/new"]["text"] != SHELL
-    for path in ("/admin/activity", "/admin/audit"):
-        assert seen["anon"][path]["status"] == 303 and seen["anon"][path]["location"].startswith("/login?next="), path
+    for path in ("/admin/activity?view=classic", "/admin/audit?view=classic"):
         page = seen["user"][path]
         assert page["status"] == 200 and page["text"] != SHELL and "<html" in page["text"].lower(), path
     assert seen["anon"]["/clips?view=classic"]["location"] == "/login?next=/clips%3Fview%3Dclassic"

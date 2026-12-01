@@ -29,7 +29,8 @@ def host_client(tmp_path):
 @pytest.mark.parametrize("path", [
     "/matches", "/matches/new", "/matches/12/edit", "/matches/12/describe",
     "/clips", "/clips/new", "/clips/12", "/recordings/12/edit", "/groups/12/review",
-    "/training-sets/3/clips/12", "/notifications/settings", "/admin/sheet-elements", "/admin/tags", "/admin/retention",
+    "/training-sets/3/clips/12", "/notifications/settings", "/admin/sheet-elements", "/admin/tags", "/admin/retention", "/admin/activity", "/admin/audit",
+    "/administracja/audit",
     "/sheets/12/edit", "/self-assessments/12/edit", "/referees/12",
     "/klipy/12", "/klipy/nowy", "/nagrania/12", "/s/example-code",
 ])
@@ -46,8 +47,11 @@ def test_shell_serves_canonical_and_former_browser_paths(shell_client, path):
     ("GET", "/groups/12/review", {"Accept": "application/json"}),
     ("GET", "/matches/new", {"Accept": "application/json"}),
     ("GET", "/admin/tags", {"Accept": "application/json"}),
-    ("GET", "/admin/activity", {"Accept": "text/html"}),
-    ("GET", "/admin/audit", {"Accept": "text/html"}),
+    ("GET", "/admin/activity", {"Accept": "application/json"}),
+    ("GET", "/admin/audit", {"Accept": "application/json"}),
+    ("GET", "/admin/activity/panel", {"Accept": "text/html"}),
+    ("GET", "/admin/audit?view=classic", {"Accept": "text/html"}),
+    ("POST", "/admin/activity/uploads/cancel", {"Accept": "text/html"}),
     ("GET", "/clips/new", {"Accept": "application/json"}),
     ("GET", "/self-assessments/new", {"Accept": "text/html"}),
     ("GET", "/share-links/created", {"Accept": "text/html"}),

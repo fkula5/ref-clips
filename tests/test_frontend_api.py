@@ -241,21 +241,18 @@ def test_carrier_matches_and_their_videos_are_not_pages(db, make_client):
     assert client.get(f"/api/videos/{clip.video_id}/state").status_code == 404
 
 
-def test_session_and_admin_tell_the_vue_app_which_pages_are_classic_only(make_client):
+def test_session_and_admin_tell_the_vue_app_what_the_user_may_open(make_client):
     admin, _ = make_client("admin")
     referee, _ = make_client("referee")
     coach, _ = make_client("coach")
     json = {"Accept": "application/json"}
     assert admin.get(BASE + "/session").json()["user"]["can_add_standalone_clip"] is True
-
-    def classic(client):
-        return [(item["id"], item["url"]) for item in client.get("/admin", headers=json).json()["classic"]]
-
-    assert classic(admin) == [("activity", "/admin/activity"), ("audit", "/admin/audit")]
-    assert classic(coach) == []
+    assert referee.get(BASE + "/session").json()["user"]["can_add_standalone_clip"] is True
     assert referee.get("/admin", headers=json).status_code == 403
     sections = [item["id"] for item in admin.get("/admin", headers=json).json()["sections"]]
-    assert sections == ["users", "categories", "sheet-elements", "leagues", "tags", "retention"]
+    assert sections == ["users", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"]
+    assert [item["id"] for item in coach.get("/admin", headers=json).json()["sections"]] == [
+        "categories", "sheet-elements", "leagues", "tags"]
 
 
 def test_admin_rejection_actions_answer_json_for_the_vue_app(db, client):

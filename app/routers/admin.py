@@ -11,7 +11,8 @@ from app.auth import require
 from app.db import get_db
 from app.models import USER_ROLES, VIDEO_STATUSES, Category, League, SheetElement, Tag, User, Video
 from app.pagination import parse_page
-from app.timeutil import local
+from app.textutil import format_clock
+from app.timeutil import ago, local
 from app.web import render
 
 router = APIRouter(prefix="/admin")
@@ -38,6 +39,10 @@ def _notice(request: Request, url: str, notice: str = ""):
     return flash.redirect_with_notice(url, notice)
 
 
+def options(choices) -> list[dict[str, str]]:
+    return [{"value": str(value), "label": label} for value, label in choices]
+
+
 def _dictionary_row(item, used: dict) -> dict:
     return {"id": item.id, "name": item.name, "active": item.is_active, "used": used.get(item.id, 0)}
 
@@ -52,7 +57,7 @@ def render_admin(request: Request, db: Session, template: str, status_code: int 
 
 
 @router.get("")
-def admin_home(request: Request, user: User = require(permissions.can_access_admin)):
+def admin_home(request: Request, db: Session = Depends(get_db), user: User = require(permissions.can_access_admin)):
     if request.headers.get("accept") == "application/json":
         sections = [
             ("users", "Użytkownicy", permissions.can_manage_users),
@@ -61,14 +66,12 @@ def admin_home(request: Request, user: User = require(permissions.can_access_adm
             ("leagues", "Ligi", permissions.can_manage_leagues),
             ("tags", "Tagi", permissions.can_manage_tags),
             ("retention", "Retencja i dysk", permissions.can_manage_retention),
-        ]
-        classic = [  # tabs the Vue app does not have: opened as server-rendered pages
-            ("activity", "Aktywność na żywo", permissions.can_view_activity),
+            ("activity", "Trwające", permissions.can_view_activity),
             ("audit", "Dziennik", permissions.can_view_audit),
         ]
+        rejected = len(disk.recent_rejections(db)) if permissions.can_manage_retention(user) else 0
         return _json({"sections": [{"id": key, "label": label} for key, label, check in sections if check(user)],
-                      "classic": [{"id": key, "label": label, "url": f"/admin/{key}"}
-                                  for key, label, check in classic if check(user)]})
+                      "rejected": rejected, "warn_days": config.REJECTION_WARN_DAYS})
     return RedirectResponse(permissions.admin_home_url(user), status_code=303)
 
 
@@ -495,6 +498,7 @@ def _retention_page(request: Request, db: Session, *, status_code: int = 200, er
         usage = disk.usage(db)
         return _json({
             "days": services.retention_days(db), "min": config.RETENTION_DAYS_MIN, "max": config.RETENTION_DAYS_MAX,
+            "warn_days": config.REJECTION_WARN_DAYS,
             "page": pager.page, "pages": pager.pages, "total": pager.total,
             "last_run": local(last_run), "last_summary": last_summary,
             "usage": {
@@ -569,8 +573,38 @@ def delete_rejection(request: Request, rejection_id: int, db: Session = Depends(
     return _notice(request, "/admin/retention", "Usunięto wpis o odrzuconym uploadzie.")
 
 
+def _job_json(row: activity.JobRow, now) -> dict:
+    return {
+        "id": row.job.id, "kind": row.kind, "name": row.name, "match_id": row.match_id, "match": row.match_title,
+        "owner": row.owner, "state": row.job.status, "percent": row.percent, "since": local(row.since, "%H:%M"),
+        "seconds": format_clock(row.seconds),
+        "finished": local(row.job.finished_at, "%d.%m. %H:%M") if row.job.finished_at else "",
+        "error": (row.job.error or "—")[:200] + ("…" if len(row.job.error or "") > 200 else ""),
+    }
+
+
+def _activity_json(db: Session) -> dict:
+    snap = activity.snapshot(db)
+    now, room = snap["now"], snap["room"]
+    return {
+        "room": {"free": room.free, "reserved": room.reserved, "acceptable": room.acceptable},
+        "worker": {"state": snap["worker_state"], "label": snap["worker_label"]},
+        "idle_minutes": snap["idle_minutes"], "failure_days": snap["failure_days"],
+        "uploads": [{
+            "handle": u.handle, "user": u.user_name, "match_id": u.match_id, "match": u.match_title,
+            "filename": u.filename, "size": u.size, "offset": u.offset, "percent": u.percent, "speed": u.speed,
+            "updated": ago(u.updated_at, now), "idle": u.idle, "reserved": u.reserved,
+            "expires": local(u.expires_at, "%d.%m. %H:%M"),
+        } for u in snap["upload_rows"]],
+        "jobs": [_job_json(row, now) for row in (*snap["running_jobs"], *snap["waiting_jobs"])],
+        "failures": [_job_json(row, now) for row in snap["failed_jobs"]],
+    }
+
+
 @router.get("/activity")
 def activity_page(request: Request, db: Session = Depends(get_db), _admin: User = activity_admin):
+    if request.headers.get("accept") == "application/json":
+        return _json(_activity_json(db))
     return render_admin(request, db, "admin_activity.html", **activity.snapshot(db))
 
 
@@ -589,20 +623,37 @@ def cancel_upload(request: Request, db: Session = Depends(get_db), _admin: User 
     """
     up = activity.find_running_upload(db, upload_id)
     if up is None:
-        return flash.redirect_with_notice("/admin/activity", "To wgrywanie już się zakończyło albo zostało przerwane.")
+        return _notice(request, "/admin/activity", "To wgrywanie już się zakończyło albo zostało przerwane.")
     owner = db.get(User, up.user_id)
     audit.annotate(request, target=f"match {up.match_id}, user {up.user_id}" if up.match_id else f"user {up.user_id}")
     name = up.filename
     uploads.discard(db, up)
-    return flash.redirect_with_notice(
-        "/admin/activity", f"Przerwano wgrywanie pliku „{name}” ({owner.name if owner else 'konto usunięte'}). "
-                           "Zarezerwowane miejsce zostało zwolnione.")
+    return _notice(
+        request, "/admin/activity", f"Przerwano wgrywanie pliku „{name}” ({owner.name if owner else 'konto usunięte'}). "
+                                    "Zarezerwowane miejsce zostało zwolnione.")
 
 
 @router.get("/audit")
 def audit_page(request: Request, db: Session = Depends(get_db), _admin: User = audit_admin):
     filters = audit_log.parse_filters(request.query_params)
     rows, pager = audit_log.events(db, filters)
+    if request.headers.get("accept") == "application/json":
+        return _json({
+            "items": [{
+                "id": e.id, "time": local(e.created_at, "%d.%m.%Y %H:%M:%S"), "user": e.user_label,
+                "user_deleted": bool(e.user_label and not e.user_id), "label": e.label, "action": e.action,
+                "target": audit.describe_target(e.target) if e.target else "", "status": e.status_code,
+                "ip": e.ip,
+            } for e in rows],
+            "page": pager.page, "pages": pager.pages, "total": pager.total, "keep_days": config.AUDIT_KEEP_DAYS,
+            "notes": filters.notes,
+            "filters": {"user": str(filters.user_id or ""), "action": filters.action,
+                        "errors": filters.errors_only, "period": filters.period,
+                        "date_from": filters.date_from.isoformat() if filters.date_from else "",
+                        "date_to": filters.date_to.isoformat() if filters.date_to else ""},
+            "users": options(audit_log.user_choices(db)), "actions": options(audit_log.action_choices(db)),
+            "periods": options((key, label) for key, (label, _) in audit_log.PERIODS.items()),
+        })
     return render_admin(request, db, "admin_audit.html", rows=rows, pager=pager, f=filters,
                         users=audit_log.user_choices(db), actions=audit_log.action_choices(db),
                         periods={key: label for key, (label, _) in audit_log.PERIODS.items()},
