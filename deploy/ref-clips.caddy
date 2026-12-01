@@ -1,17 +1,20 @@
 # ref-clips site block for the shared edge proxy (github.com/fkula5/vps-edge). Not read by Caddy as is:
-# deploy/render-site.sh substitutes the two placeholders below from .env and install-site.sh puts the
+# deploy/render-site.sh substitutes the three placeholders below from .env and install-site.sh puts the
 # result in /opt/edge/conf/sites/ (docs/wdrozenie.md). Global options live in the edge Caddyfile.
 #
 # REFCLIPS_SITE: the host this block serves (e.g. refclips.pl); Caddy issues and renews its Let's Encrypt
 # certificate itself.
+# REFCLIPS_EXTRA_HOSTS (optional, space-separated, e.g. "v2.refclips.pl"): more names of the SAME app, served
+# by this block with the same headers, log filter and upload limits and NOT redirected. Which interface a
+# host shows is the app's decision (REFCLIPS_VUE_HOSTS), not the proxy's. Empty or unset renders to nothing.
 # REFCLIPS_REDIRECT_HOSTS (optional, space-separated, e.g. "www.refclips.pl 57-131-162-204.sslip.io"):
 # extra addresses of the main site block. Caddy gets certificates for them and they answer with a
 # permanent redirect to the main site (path and query kept, so old /s/<code> and invite links work).
 # Empty or unset renders to nothing: no second block, no dummy host, no bogus certificate attempt.
-{$REFCLIPS_SITE} {$REFCLIPS_REDIRECT_HOSTS} {
+{$REFCLIPS_SITE} {$REFCLIPS_EXTRA_HOSTS} {$REFCLIPS_REDIRECT_HOSTS} {
 	# Redirect hosts (see top). 308, not 301: keeps the method and body, so a stray POST/PATCH to an old
 	# address is not turned into a GET. The block's log filter below still hides tokens in these URLs.
-	@other_host not host {$REFCLIPS_SITE}
+	@other_host not host {$REFCLIPS_SITE} {$REFCLIPS_EXTRA_HOSTS}
 	redir @other_host https://{$REFCLIPS_SITE}{uri} 308
 
 	# Compression for text only (Caddy's default types); video (video/mp4) is already compressed and stays
