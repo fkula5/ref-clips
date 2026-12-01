@@ -29,6 +29,9 @@ defineProps<{
 .clip-context { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 0.83rem; }
 .clip-title { justify-self: start; font-size: 1.04rem; line-height: 1.35; }
 strong.clip-title { color: var(--text-strong); }
+@media (pointer: coarse) {
+  a.clip-title { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px; }
+}
 .clip-official { font-size: 0.86rem; }
 .clip-copy {
   display: -webkit-box;

@@ -69,4 +69,5 @@ watch(path, async (url, _, onCleanup) => {
 
 <style scoped>
 .shared-clips { max-width: 1000px; margin: 0 auto; padding: 32px 20px; }
+@media (pointer: coarse) { .shared-clips .q-btn { min-height: 44px; } }
 </style>

@@ -117,7 +117,7 @@ async function purge() {
       <q-list v-if="data.items.length" bordered separator class="surface-panel rounded-borders">
         <q-item v-for="video in data.items" :key="video.id">
           <q-item-section>
-            <RouterLink v-if="video.match_id" :to="{ name: 'match-detail', params: { id: video.match_id } }">{{ video.match }}</RouterLink>
+            <RouterLink v-if="video.match_id" class="row-link" :to="{ name: 'match-detail', params: { id: video.match_id } }">{{ video.match }}</RouterLink>
             <span v-else>{{ video.match }}</span>
             <q-item-label>{{ video.name }} · {{ video.status }} · {{ size(video.size) }}</q-item-label>
             <q-item-label caption>{{ video.clips }} klipów · {{ video.pending }} w kolejce · Wgrano {{ video.uploaded }} · Termin {{ video.expires || 'bez terminu' }}</q-item-label>
@@ -133,3 +133,7 @@ async function purge() {
     <ConfirmAction v-if="pending" v-model="confirmPurge" title="Usunąć pełne nagranie?" :message="pending.name" label="Usuń nagranie" :busy="saving" @confirm="purge" />
   </section>
 </template>
+
+<style scoped>
+@media (pointer: coarse) { .row-link { display: inline-flex; align-items: center; min-height: 44px; } }
+</style>

@@ -17,8 +17,9 @@ pytest.importorskip("playwright", reason="brak playwright — pip install -r req
 
 from playwright.sync_api import Browser, BrowserContext, Page, expect  # noqa: E402
 
-from tests.e2e.support import PASSWORD, USERS, Server, make_sample_video  # noqa: E402
+from tests.e2e.support import PASSWORD, USERS, Server, VueServer, make_sample_video  # noqa: E402
 
+VUE_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 ARTIFACTS_ROOT = Path(tempfile.gettempdir()) / "refclips-e2e-artifacts"
 RUN_ID = time.strftime("%Y%m%d-%H%M%S")
 DESKTOP = {"width": 1280, "height": 800}
@@ -52,6 +53,22 @@ def server(sample_video):
 def _keep_workdir() -> bool:
     import os
     return os.environ.get("E2E_KEEP") == "1"
+
+
+@pytest.fixture(scope="session")
+def vue_server(sample_video):
+    """A second server on which 127.0.0.1 answers with the Vue interface; skipped without a build of it."""
+    if not (VUE_DIST / "index.html").exists():
+        pytest.skip("brak kompilacji Vue — uruchom `npm ci --ignore-scripts && npm run build` w katalogu frontend/")
+    workdir = Path(tempfile.mkdtemp(prefix="refclips-e2e-vue-"))
+    srv = VueServer(workdir, sample_video, VUE_DIST)
+    try:
+        srv.start()
+        yield srv
+    finally:
+        srv.stop()
+        if not _keep_workdir():
+            shutil.rmtree(workdir, ignore_errors=True)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -130,6 +147,13 @@ class UI:
                 pass
 
 
+def vue_login(page: Page, email: str, password: str = PASSWORD) -> None:
+    page.goto("/auth/login")
+    page.get_by_label("Adres e-mail").fill(email)
+    page.get_by_label("Hasło", exact=True).fill(password)
+    page.get_by_role("button", name="Zaloguj się").click()
+
+
 def login(page: Page, email: str, password: str = PASSWORD, next_path: str = "") -> None:
     page.goto("/login" + (f"?next={next_path}" if next_path else ""))
     page.get_by_label("E-mail").fill(email)
@@ -160,6 +184,28 @@ def ui(browser, server, role_states):
     helper.close()
 
 
+@pytest.fixture(scope="session")
+def vue_role_states(browser: Browser, vue_server: Server, tmp_path_factory) -> dict[str, Path]:
+    states = {}
+    folder = tmp_path_factory.mktemp("e2e-vue-states")
+    for role, (email, _name, _roles) in USERS.items():
+        context = browser.new_context(base_url=vue_server.base_url, locale="pl-PL")
+        page = context.new_page()
+        vue_login(page, email)
+        page.wait_for_url("**/matches")
+        states[role] = folder / f"{role}.json"
+        context.storage_state(path=str(states[role]))
+        context.close()
+    return states
+
+
+@pytest.fixture()
+def vue_ui(browser, vue_server, vue_role_states):
+    helper = UI(browser, vue_server, vue_role_states)
+    yield helper
+    helper.close()
+
+
 def _safe(name: str) -> str:
     return re.sub(r"[^\w.-]+", "_", name)
 
@@ -180,7 +226,7 @@ def save_artifacts(item, helper: UI) -> Path:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item):
-    helper: UI | None = item.funcargs.get("ui")
+    helper: UI | None = item.funcargs.get("ui") or item.funcargs.get("vue_ui")
     try:
         result = yield
     except BaseException as exc:

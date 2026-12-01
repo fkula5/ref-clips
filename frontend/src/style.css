@@ -430,6 +430,8 @@ a.match-row:hover { background: var(--surface-hover); }
 @media (pointer: coarse) {
   .app-header .q-btn, .filter-actions .q-btn, .responsive-filters > .q-btn { min-height: 44px; }
   .app-header .q-btn { min-width: 44px; }
+  .matches-page .q-btn:not(.q-pagination *), .q-dialog .q-btn { min-height: 44px; }
+  .matches-page .q-btn--dense:not(.q-pagination *), .matches-page .q-btn--round:not(.q-pagination *) { min-width: 44px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

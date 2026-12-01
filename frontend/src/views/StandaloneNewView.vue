@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
     </q-banner>
     <q-card v-if="form" flat bordered>
       <q-form @submit="start">
-        <q-card-section class="q-gutter-md">
+        <q-card-section class="form-stack">
           <div>
             <q-file :model-value="file" outlined clearable label="Plik wideo" accept="video/*,.mkv,.mov,.mp4,.avi,.ts"
               :hint="`Najwyżej ${maxMinutes} min i ${maxMb} MB`" :disable="busy" :rules="[v => Boolean(v) || 'Wybierz plik wideo.']"
@@ -288,7 +288,7 @@ onBeforeUnmount(() => {
           <q-input v-model="fields.description" outlined type="textarea" label="Opis (opcjonalnie)" maxlength="2000" :disable="busy" />
         </q-card-section>
         <q-separator />
-        <q-card-section class="q-gutter-sm">
+        <q-card-section class="form-stack">
           <q-banner v-if="error" class="error-banner" role="alert">{{ error }}</q-banner>
           <q-btn v-if="unfinished && !uploading" outline color="negative" label="Przerwij poprzednie wgrywanie" @click="cancelPrevious" />
           <p v-if="status" role="status">{{ status }}</p>
@@ -318,6 +318,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.form-stack { display: grid; gap: 16px; }
 .plain-group { min-width: 0; margin: 0; padding: 0; border: 0; }
 .plain-group legend { padding: 0; margin-bottom: 4px; font-size: 0.9rem; color: var(--text-muted); }
 </style>
