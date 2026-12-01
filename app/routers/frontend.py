@@ -152,10 +152,12 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
     }
 
 @public_router.get("/csrf")
-def csrf():
-    token = security.new_token()
+def csrf(request: Request):
+    """Reuses the cookie, so a classic login form open in another tab keeps working."""
+    token = request.cookies.get(config.CSRF_COOKIE) or security.new_token()
     response = JSONResponse({"csrf_token": token}, headers={"Cache-Control": "no-store"})
-    auth.set_anon_csrf_cookie(response, token)
+    if token != request.cookies.get(config.CSRF_COOKIE):
+        auth.set_anon_csrf_cookie(response, token)
     return response
 
 

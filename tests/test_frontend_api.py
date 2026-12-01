@@ -115,7 +115,6 @@ def test_clip_detail_exposes_feedback_and_only_available_media(db, make_client):
     assert client.get(f"{BASE}/clips/99999").status_code == 404
 
 
-
 def test_vue_writes_use_existing_match_and_feedback_rules(db, make_client):
     coach, user = make_client("coach")
     referee, _ = make_client("referee")
@@ -195,6 +194,27 @@ def test_vue_admin_data_excludes_credentials_and_uses_role_gates(admin, make_cli
     assert all("password_hash" not in row for row in response.json()["items"])
     assert administrator.get("/admin/categories", headers=headers).json()["items"]
     assert "usage" in administrator.get("/admin/retention", headers=headers).json()
+
+
+def test_csrf_bootstrap_reuses_the_cookie_so_other_tabs_keep_working(anon_client, db):
+    first = anon_client.get(BASE + "/csrf")
+    assert first.cookies.get("rc_csrf") == first.json()["csrf_token"]
+    classic_form_token = anon_client.cookies.get("rc_csrf")
+    second = anon_client.get(BASE + "/csrf")
+    assert second.json() == first.json()
+    assert "set-cookie" not in second.headers
+    assert anon_client.cookies.get("rc_csrf") == classic_form_token
+    user = make_user(db)
+    login = anon_client.post("/login", data={"email": user.email, "password": PASSWORD, "csrf_token": classic_form_token},
+                             follow_redirects=False)
+    assert login.status_code == 303
+
+
+def test_routes_that_serve_html_and_json_vary_on_accept(anon_client, client):
+    for response in (anon_client.get("/login"), anon_client.get(BASE + "/session"), client.get("/health"),
+                     client.get("/matches/new", headers={"Accept": "application/json"})):
+        assert "accept" in response.headers.get("vary", "").lower()
+    assert "vary" not in anon_client.get("/static/app.css").headers
 
 
 def test_clips_without_a_match_are_flagged_and_have_no_editor_or_recording_link(db, make_client):

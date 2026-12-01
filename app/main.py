@@ -24,7 +24,7 @@ from app.routers import (admin, auth, clips, clips_v2, describe, feedback, group
                          watch as watch_routes)
 from app.web import BASE, back_url, render
 from app.routers import frontend
-from app.frontend_shell import VueShell
+from app.frontend_shell import VaryAccept, VueShell
 
 
 logfilter.install()
@@ -59,6 +59,7 @@ if os.getenv("REFCLIPS_VUE_FRONTEND") == "1":
         raise RuntimeError("REFCLIPS_VUE_FRONTEND wymaga zbudowanego frontendu w app/frontend_dist")
     app.add_middleware(VueShell, directory=frontend_dist)
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
+app.add_middleware(VaryAccept)  # outside the Vue shell: it answers the same URLs as the JSON routes
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
 app.mount("/static", CachedStaticFiles(directory=BASE / "static"), name="static")
 

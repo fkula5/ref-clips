@@ -42,3 +42,29 @@ class VueShell:
                 await response(scope, receive, send)
                 return
         await self.app(scope, receive, send)
+
+
+class VaryAccept:
+    """Routes answer HTML or JSON depending on `Accept`; shared caches must keep the two apart."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"].startswith(("/static/", "/assets/")):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_vary(message):
+            if message["type"] == "http.response.start":
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() != b"vary"]
+                current = [v.decode("latin-1") for k, v in message.get("headers", []) if k.lower() == b"vary"]
+                values = [part.strip() for value in current for part in value.split(",") if part.strip()]
+                if "*" not in values and not any(v.lower() == "accept" for v in values):
+                    values.append("Accept")
+                if values:
+                    headers.append((b"vary", ", ".join(values).encode("latin-1")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_vary)
