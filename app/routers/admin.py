@@ -354,9 +354,9 @@ def _get_league(db: Session, league_id: int) -> League:
 def _leagues_page(request: Request, db: Session, *, status_code: int = 200, error: str | None = None,
                   new_name: str = "", edit_values: dict[int, str] | None = None):
     if request.headers.get("accept") == "application/json":
-        used = leagues.usage_counts(db)
-        return _json({"items": [{**_dictionary_row(item, {}), "used": used.get(item.name, 0)}
-                                for item in leagues.ordered(db)]},
+        used, clips = leagues.usage_counts(db), leagues.usage_counts(db, standalone=True)
+        return _json({"items": [{**_dictionary_row(item, {}), "used": used.get(item.name, 0),
+                                 "clips": clips.get(item.name, 0)} for item in leagues.ordered(db)]},
                      status_code, error)
     return render_admin(request, db, "admin_leagues.html", status_code=status_code, error=error,
                         items=leagues.ordered(db), used=leagues.usage_counts(db),
@@ -510,7 +510,8 @@ def _retention_page(request: Request, db: Session, *, status_code: int = 200, er
                 "filename": row.filename, "size": row.size_bytes, "free": row.free_bytes,
             } for row in disk.recent_rejections(db)],
             "items": [{
-                "id": row.video.id, "name": row.video.display_name, "match_id": row.video.match_id,
+                "id": row.video.id, "name": row.video.display_name,
+                "match_id": None if row.video.match.standalone else row.video.match_id,
                 "match": row.video.match.title, "status": VIDEO_STATUSES.get(row.video.status, row.video.status),
                 "uploaded": local(row.video.created_at), "expires": local(row.video.expires_at),
                 "size": row.size, "clips": row.clips, "pending": row.pending, "blocker": row.blocker,

@@ -11,7 +11,7 @@ const labels = {
 }
 
 interface Video {
-  id: number; name: string; match_id: number; match: string; status: string; uploaded: string;
+  id: number; name: string; match_id: number | null; match: string; status: string; uploaded: string;
   expires: string; size: number; clips: number; pending: number; blocker: string | null
 }
 
@@ -117,7 +117,8 @@ async function purge() {
       <q-list v-if="data.items.length" bordered separator class="surface-panel rounded-borders">
         <q-item v-for="video in data.items" :key="video.id">
           <q-item-section>
-            <RouterLink :to="{ name: 'match-detail', params: { id: video.match_id } }">{{ video.match }}</RouterLink>
+            <RouterLink v-if="video.match_id" :to="{ name: 'match-detail', params: { id: video.match_id } }">{{ video.match }}</RouterLink>
+            <span v-else>{{ video.match }}</span>
             <q-item-label>{{ video.name }} · {{ video.status }} · {{ size(video.size) }}</q-item-label>
             <q-item-label caption>{{ video.clips }} klipów · {{ video.pending }} w kolejce · Wgrano {{ video.uploaded }} · Termin {{ video.expires || 'bez terminu' }}</q-item-label>
             <q-item-label v-if="video.blocker" caption>{{ video.blocker }}</q-item-label>

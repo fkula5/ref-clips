@@ -267,3 +267,42 @@ def test_admin_rejection_actions_answer_json_for_the_vue_app(db, client):
     both = client.post("/admin/retention/rejections/clear", headers=json, follow_redirects=False)
     assert both.status_code == 200 and "1" in both.json()["notice"]
     assert client.get("/admin/retention", headers=json).json()["rejections"] == []
+
+
+def test_admin_json_does_not_present_a_clip_without_a_match_as_a_match(db, make_client):
+    from sqlalchemy import select
+    from app.models import League
+    from app.timeutil import utcnow
+    admin, _ = make_client("admin")
+    referee, referee_user = make_client("referee")
+    json = {"Accept": "application/json"}
+    clip = make_standalone_clip(db, referee_user, cut=False)
+    clip.video.expires_at = utcnow()
+    db.commit()
+    retention = admin.get("/admin/retention", headers=json).json()
+    row = next(item for item in retention["items"] if item["id"] == clip.video_id)
+    assert row["match_id"] is None and row["match"] == "Klip bez meczu · II liga"
+    leagues = {item["name"]: item for item in admin.get("/admin/leagues", headers=json).json()["items"]}
+    assert leagues["II liga"]["clips"] == 1 and leagues["II liga"]["used"] == 0
+    league = db.scalar(select(League).where(League.name == "II liga"))
+    refused = admin.post(f"/admin/leagues/{league.id}/delete", headers=json)
+    assert refused.status_code == 409 and "klipach bez meczu (1)" in refused.json()["detail"]
+
+
+def test_notification_context_for_a_clip_without_a_match(db, make_client):
+    from sqlalchemy import select
+    from app import groups
+    from app.models import GroupMember, Notification
+    coach, coach_user = make_client("coach")
+    referee, referee_user = make_client("referee")
+    group = groups.create_group(db, coach_user, "Grupa", "")
+    group.members.append(GroupMember(user_id=referee_user.id, role="referee"))
+    db.commit()
+    clip = make_standalone_clip(db, referee_user)
+    clip.described_at = clip.created_at
+    db.commit()
+    assert coach.post(f"/clips/{clip.id}/rating", data={"verdict": "incorrect", "comment": "x"},
+                      headers={"Accept": "application/json"}).status_code in (200, 201, 204)
+    assert db.scalar(select(Notification).where(Notification.recipient_id == referee_user.id)).clip_id == clip.id
+    items = referee.get("/notifications", headers={"Accept": "application/json"}).json()["items"]
+    assert items[0]["context"] == "klip bez meczu"

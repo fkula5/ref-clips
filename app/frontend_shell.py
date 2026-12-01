@@ -1,7 +1,8 @@
 """Serve the compiled Vue shell on browser routes and keep FastAPI as the same-origin API.
 
 The shell answers only on the hosts in `REFCLIPS_VUE_HOSTS` (every host with `REFCLIPS_VUE_FRONTEND=1`) and
-only for the pages the Vue app implements. Everything else (the activity log, ...) stays with the server-rendered pages on the same host.
+only for the pages the Vue app implements. Everything else (new self-assessments outside the system, file
+downloads, the watch room's classic page, ...) stays with the server-rendered pages on the same host.
 """
 import re
 from pathlib import Path
