@@ -164,3 +164,13 @@ def test_bad_vue_hosts_stop_the_start(monkeypatch, value):
     monkeypatch.setenv("REFCLIPS_X_HOSTS", value)
     with pytest.raises(ValueError, match="REFCLIPS_X_HOSTS"):
         config._hosts("REFCLIPS_X_HOSTS")
+
+
+def test_watch_room_websocket_accepts_the_vue_host_and_rejects_foreign_origins(monkeypatch):
+    from app.routers.watch import origin_allowed
+    monkeypatch.setattr(config, "PUBLIC_URL", "https://example.test")
+    assert origin_allowed(V2, f"https://{V2}")
+    assert origin_allowed(CLASSIC, f"https://{CLASSIC}")
+    assert origin_allowed(V2, "https://example.test")  # the public URL is allowed as before
+    assert not origin_allowed(V2, "https://evil.test")
+    assert not origin_allowed(V2, None)
