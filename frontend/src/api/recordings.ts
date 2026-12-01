@@ -22,6 +22,7 @@ export interface RecordingState {
   playable: boolean
   can_mark: boolean
   can_clip: boolean
+  can_range: boolean
   quick_cut: { before: number; after: number }
   can_download: boolean
   single_period: boolean

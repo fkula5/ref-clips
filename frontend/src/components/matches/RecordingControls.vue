@@ -4,7 +4,7 @@ import MediaPlayer from '../common/MediaPlayer.vue'
 
 type Point = { id: string; time: number; label: string; period?: boolean }
 const props = defineProps<{
-  id: number; name: string; start: number; fps: number; canClip: boolean; canMark: boolean;
+  id: number; name: string; start: number; fps: number; canClip: boolean; canRange: boolean; canMark: boolean;
   busy: boolean; locked?: boolean; points: Point[]; rangeStart: number | null; rangeEnd: number | null
 }>()
 const emit = defineEmits<{
@@ -71,7 +71,7 @@ function keyboard(event: KeyboardEvent) {
     else if (key === '[' || key === ']') {
       const index = rates.indexOf(rate.value)
       setRate(rates[Math.max(0, Math.min(rates.length - 1, index + (key === '[' ? -1 : 1)))] ?? 1)
-    } else if (props.canClip && !props.busy && !event.repeat) {
+    } else if (props.canRange && !props.busy && !event.repeat) {
       if (key === 'i') emit('rangeStart')
       else if (key === 'o') emit('rangeEnd')
       else return

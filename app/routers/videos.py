@@ -19,6 +19,7 @@ from app.textutil import format_clock
 from app.web import clip_json, file_response, mark_json, render
 
 router = APIRouter()
+v2_router = APIRouter()  # arbitrary clip ranges: mounted only with REFCLIPS_V2_FEATURES (see app/main.py)
 
 can_upload_video = via_match(permissions.can_upload_to_match)
 can_download_recording = via_match(permissions.can_download_recording)
@@ -163,6 +164,7 @@ def _state(video: Video, user: User) -> dict:
         "playable": _playable(video),
         "can_mark": can_upload_video(user, video),
         "can_clip": can_manage_video_clips(user, video),
+        "can_range": config.ENABLE_V2_FEATURES and can_manage_video_clips(user, video),
         "quick_cut": {"before": config.DEFAULT_MARGIN_BEFORE, "after": config.DEFAULT_MARGIN_AFTER},
         "can_download": can_download_recording(user, video),
         "duration": video.duration,
@@ -259,19 +261,22 @@ def _range_margins(body: ClipRangeIn, video: Video, time_sec: float) -> tuple[fl
     return before, after
 
 
-@router.post("/api/videos/{video_id}/clips", status_code=201)
+@v2_router.post("/api/videos/{video_id}/clips", status_code=201)
 def cut_range(body: ClipRangeIn, db: Session = Depends(get_db), video: Video = Depends(get_video),
               user: User = require(can_manage_video_clips, get_video)):
     _require_playable(video)
     midpoint = (body.start + body.end) / 2
     before, after = _range_margins(body, video, midpoint)
-    clip = services.create_clip(db, video, user, time_sec=midpoint, margin_before=before, margin_after=after)
-    db.commit()
+    with services.MARKER_LOCK:  # same double-click guard as a marker
+        if services.recent_clip(db, video, user) is not None:
+            raise HTTPException(429, "Poczekaj chwilę przed dodaniem kolejnego klipu.")
+        clip = services.create_clip(db, video, user, time_sec=midpoint, margin_before=before, margin_after=after)
+        db.commit()
     watch.notify_markers_changed(video.id)
     return {"clip_id": clip.id, **_state(video, user)}
 
 
-@router.post("/api/clips/{clip_id}/range", status_code=204)
+@v2_router.post("/api/clips/{clip_id}/range", status_code=204)
 def adjust_range(body: ClipRangeIn, db: Session = Depends(get_db), clip: Clip = Depends(get_clip),
                  user: User = require(via_match(permissions.can_manage_clips), get_clip)):
     _require_playable(clip.video)

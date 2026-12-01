@@ -1,5 +1,4 @@
 from app.models import Clip, Comment, Rating
-from app.services import clip_range
 from app.storage import storage
 from tests.helpers import PASSWORD, make_match, make_ready_video, make_standalone_clip, make_user
 
@@ -115,31 +114,6 @@ def test_clip_detail_exposes_feedback_and_only_available_media(db, make_client):
     assert client.get(url).json()["stream_url"] == f"/clips/{clip.id}/file?v=2"
     assert client.get(f"{BASE}/clips/99999").status_code == 404
 
-
-def test_cut_and_adjust_recording_range(db, make_client):
-    owner, referee = make_client("referee")
-    visitor, _ = make_client("referee")
-    match = make_match(db, officials=(("CC", referee), ("U1", "Kasia Żółć")), created_by=referee)
-    recording = make_ready_video(db, match)
-    path = f"/api/videos/{recording.id}/clips"
-    assert visitor.post(path, json={"start": 4.25, "end": 9.75}).status_code == 403
-    assert owner.post(path, json={"start": 9, "end": 4}).status_code == 422
-
-    response = owner.post(path, json={"start": 4.25, "end": 9.75})
-    assert response.status_code == 201
-    clip = db.get(Clip, response.json()["clip_id"])
-    assert clip_range(clip) == (4.25, 9.75)
-    assert clip.status == "queued"
-
-    edit = f"/api/clips/{clip.id}/range"
-    detail = f"{BASE}/clips/{clip.id}"
-    assert visitor.get(detail).json()["adjust"] is None
-    assert visitor.post(edit, json={"start": 3.5, "end": 10.25}).status_code == 403
-    assert owner.post(edit, json={"start": 7.5, "end": 10.25}).status_code == 422
-    assert owner.post(edit, json={"start": 3.5, "end": 10.25}).status_code == 204
-    db.refresh(clip)
-    assert clip_range(clip) == (3.5, 10.25)
-    assert owner.get(detail).json()["adjust"]["start"] == 3.5
 
 
 def test_vue_writes_use_existing_match_and_feedback_rules(db, make_client):

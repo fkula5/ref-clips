@@ -129,7 +129,7 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
         "can_delete": permissions.can_delete_clip(user, clip),
         "pending": clip.status in ("new", "queued"),
         "adjust": {"start": start, "end": end, "time": clip.time_sec, "video_id": video.id, "fps": video.fps or 25}
-        if full_recording and permissions.can_manage_clips(user, clip.match) else None,
+        if config.ENABLE_V2_FEATURES and full_recording and permissions.can_manage_clips(user, clip.match) else None,
         "can_rate": permissions.can_rate(user),
         "verdicts": [{"value": key, "label": label} for key, label in RATING_VERDICTS.items()],
         "unavailable": clip.status == "cut" and not playable,

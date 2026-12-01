@@ -217,7 +217,7 @@ async function removeMarker() {
       <div class="recording-layout">
       <div v-if="recording.playable" class="recording-main">
         <RecordingControls ref="player" :key="recording.video_id" :id="recording.video_id" :name="recording.name"
-          :start="start" :fps="recording.fps" :can-clip="recording.can_clip" :can-mark="recording.can_mark"
+          :start="start" :fps="recording.fps" :can-clip="recording.can_clip" :can-range="recording.can_range" :can-mark="recording.can_mark"
           :busy="busy || loading" :locked="locked" :points="points" :range-start="rangeStart" :range-end="rangeEnd"
           @marker="marker" @undo="undo" @quick="openQuick" @quarter="setQuarter()" @range-start="pickRange('start')"
           @range-end="pickRange('end')" @failed="error = 'Nie udało się odtworzyć nagrania.'">
@@ -236,7 +236,7 @@ async function removeMarker() {
               <q-btn type="submit" color="primary" label="Zapisz" :disable="!quickText.trim() || busy || loading" />
               <q-btn flat label="Anuluj" @click="quickTime = null" />
             </q-form>
-            <div v-if="recording.can_clip" class="recording-tools range-tools">
+            <div v-if="recording.can_range" class="recording-tools range-tools">
               <q-btn outline icon="first_page" :label="rangeStart === null ? 'Początek (I)' : `Początek · ${rangeStart.toFixed(2)} s`" :disable="!ready || locked || busy" @click="pickRange('start')" />
               <q-btn outline icon="last_page" :label="rangeEnd === null ? 'Koniec (O)' : `Koniec · ${rangeEnd.toFixed(2)} s`" :disable="!ready || locked || busy" @click="pickRange('end')" />
               <q-btn flat icon="play_arrow" label="Podgląd zakresu" :disable="!hasRange || locked" @click="rangeStart !== null && rangeEnd !== null && player?.preview(rangeStart, rangeEnd)" />

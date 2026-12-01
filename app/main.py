@@ -76,6 +76,7 @@ app.include_router(uploads.router, dependencies=PROTECTED)
 app.include_router(standalone.router, dependencies=PROTECTED)  # before clips: /clips/new must not match /clips/{clip_id}
 if config.ENABLE_V2_FEATURES:  # before clips: /clips/export.zip must not match /clips/{clip_id}
     app.include_router(clips_v2.router, dependencies=PROTECTED)
+    app.include_router(videos.v2_router, dependencies=PROTECTED)
 app.include_router(clips.router, dependencies=PROTECTED)
 app.include_router(feedback.router, dependencies=PROTECTED)
 app.include_router(share_links.router, dependencies=PROTECTED)
