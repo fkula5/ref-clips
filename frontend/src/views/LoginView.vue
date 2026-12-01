@@ -27,6 +27,10 @@ async function login() {
     const target = typeof next === 'string' && next.startsWith('/') && !next.startsWith('//')
       ? router.resolve(next)
       : null
+    if (typeof next === 'string' && target?.name === 'not-found') {
+      location.assign(next)
+      return
+    }
     if (target?.name && target.meta.requiresAuth && target.name !== 'not-found') {
       const hash = target.name === 'recording' && route.hash.startsWith('#room=') ? route.hash : target.hash
       await router.replace({ name: target.name, params: target.params, query: target.query, hash })

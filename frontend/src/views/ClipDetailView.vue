@@ -76,7 +76,12 @@ watch([() => route.params.id, () => route.query, refresh], async ([id, query], _
       if (typeof value === 'string') filters.set(key, value)
     }
     const detail = await fetchClip(id, controller.signal, filters)
-    if (!controller.signal.aborted) clip.value = detail
+    if (controller.signal.aborted) return
+    if (detail.standalone) {
+      location.replace(`/clips/${detail.id}?view=classic`)
+      return
+    }
+    clip.value = detail
   } catch (err) {
     if (controller.signal.aborted) return
     if (err instanceof ApiError && err.status === 401) {

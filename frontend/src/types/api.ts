@@ -8,6 +8,7 @@ export interface User {
   can_create_match: boolean
   can_access_admin: boolean
   can_see_self_assessments: boolean
+  can_add_standalone_clip: boolean
 }
 
 export interface CsrfResponse { csrf_token: string }
@@ -69,6 +70,7 @@ export interface ClipDescription {
 
 export interface ClipDetail extends MatchClip {
   match: { id: number; title: string }
+  standalone: boolean
   previous: { id: number; time: string } | null
   next: { id: number; time: string } | null
   period: string
@@ -103,6 +105,7 @@ export interface ClipDetail extends MatchClip {
 export interface ClipLibrary {
   items: (MatchClip & {
     match: { id: number; title: string }
+    standalone: boolean
     official: string
     period: string
     comments: number

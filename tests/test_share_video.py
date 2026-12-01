@@ -351,3 +351,36 @@ def test_public_recording_filename_ignores_the_free_text_label(world):
     from app import services
     assert services.recording_filename(world.video).startswith("2026-10-28_Legia-Wisla_SEKRET")
     assert services.recording_filename(world.video, public=True) == "2026-10-28_Legia-Wisla_caly-mecz.mp4"
+
+
+def test_json_request_for_a_recording_link_hands_over_to_the_classic_page(world, anon_client):
+    link, code = make_code(world)
+    r = anon_client.get(f"/s/{code}", headers={"Accept": "application/json"})
+    assert r.status_code == 200 and r.json() == {"recording": True}
+    assert r.headers["cache-control"] == "no-store" and "set-cookie" not in r.headers
+    assert all(secret not in r.text for secret in SECRETS)
+    world.db.refresh(link)
+    assert link.view_count == 0  # the classic page the client opens next counts the visit
+    assert anon_client.get(f"/s/{code}?view=classic").status_code == 200
+    world.db.refresh(link)
+    assert link.view_count == 1
+
+
+@pytest.mark.parametrize("state", ["expired", "revoked"])
+def test_json_request_for_a_dead_recording_link_is_the_same_404_as_for_an_unknown_one(world, anon_client, state):
+    link, code = make_code(world)
+    setattr(link, "expires_at" if state == "expired" else "revoked_at", utcnow() - timedelta(seconds=1))
+    world.db.commit()
+    json = {"Accept": "application/json"}
+    got, unknown = anon_client.get(f"/s/{code}", headers=json), anon_client.get(f"/s/{'A' * 43}", headers=json)
+    assert got.status_code == 404 == unknown.status_code and got.text == unknown.text
+    assert "detail" in got.json() and "set-cookie" not in got.headers
+
+
+def test_revoking_a_recording_link_over_json_answers_204(world):
+    link, _ = make_code(world)
+    r = world.coach.post(f"/share-links/{link.id}/revoke", headers={"Accept": "application/json"},
+                         follow_redirects=False)
+    assert r.status_code == 204
+    world.db.refresh(link)
+    assert link.revoked_at is not None

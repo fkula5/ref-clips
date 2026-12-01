@@ -23,5 +23,11 @@ export function useNavigation() {
     { name: 'referee', label: 'Mój profil', icon: 'person', params: { id: user.value?.id }, visible: user.value?.roles.includes('referee') },
   ].filter(link => link.visible))
 
-  return { accountLinks, isActive }
+  // Pages the Vue app does not have yet: plain links, so the server renders them.
+  const classicLinks = computed(() => [
+    { href: '/clips/new', label: 'Klip bez meczu', icon: 'add_circle_outline', visible: user.value?.can_add_standalone_clip },
+    { href: '/?view=classic', label: 'Klasyczny widok', icon: 'open_in_new', visible: true },
+  ].filter(link => link.visible))
+
+  return { accountLinks, classicLinks, isActive }
 }

@@ -9,7 +9,7 @@ import { useResource } from '../composables/useResource'
 
 const route = useRoute()
 const router = useRouter()
-const { data, error, loading } = useResource<{ sections: { id: string; label: string }[] }>(() => '/admin')
+const { data, error, loading } = useResource<{ sections: { id: string; label: string }[]; classic: { id: string; label: string; url: string }[] }>(() => '/admin')
 const section = computed(() => data.value?.sections.find(item => item.id === route.params.section))
 
 watch([data, () => route.params.section], ([info, current]) => {
@@ -27,7 +27,9 @@ watch([data, () => route.params.section], ([info, current]) => {
     <template v-if="data">
       <q-tabs align="left" active-color="primary" class="q-mb-lg">
         <q-route-tab v-for="item in data.sections" :key="item.id" :label="item.label" :to="{ name: 'administration', params: { section: item.id } }" />
+        <q-route-tab v-for="item in data.classic" :key="item.id" :label="`${item.label} ↗`" :href="item.url" />
       </q-tabs>
+      <q-btn v-if="section" flat color="primary" class="q-mb-md" label="Klasyczny widok tej sekcji" :href="`/admin/${section.id}?view=classic`" />
       <AdminUsers v-if="section?.id === 'users'" />
       <AdminRetention v-else-if="section?.id === 'retention'" />
       <AdminDictionaries v-else-if="section" :key="section.id" :kind="section.id" :title="section.label" />

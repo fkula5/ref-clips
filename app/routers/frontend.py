@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import (
-    accounts, auth, clip_list, config, feedback, groups, leagues, match_list, permissions, retention,
+    accounts, audit, auth, clip_list, config, feedback, groups, leagues, match_list, permissions, retention,
     scoresheets, security, self_assessments, services, share, sheets, training_sets,
 )
 from app.db import get_db
@@ -27,7 +27,8 @@ def user_data(user: User) -> dict:
     return {"id": user.id, "name": user.name, "email": user.email,
             "roles": sorted(user.roles), "can_create_match": permissions.can_create_match(user),
             "can_access_admin": permissions.can_access_admin(user),
-            "can_see_self_assessments": permissions.can_see_self_assessments(user)}
+            "can_see_self_assessments": permissions.can_see_self_assessments(user),
+            "can_add_standalone_clip": permissions.can_add_standalone_clip(user)}
 
 
 def match_data(match: Match, state: services.MatchState) -> dict:
@@ -62,7 +63,8 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
     return {
         "items": [{
             **clip_summary(clip), "match": {"id": clip.match_id, "title": clip.match.title},
-            "official": clip.official_label, "period": services.period_label(clip.video.marks, clip.time_sec),
+            "standalone": clip.match.standalone, "official": clip.official_label,
+            "period": services.period_label(clip.video.marks, clip.time_sec),
             "comments": stats[clip.id].comments,
             "ratings": sum(count for _, count in stats[clip.id].ratings),
             "shareable": share.offerable(user, clip), "exportable": share.has_file(clip),
@@ -93,7 +95,7 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
     previous, following = services.neighbours(clip_list.select_clips(db, navigation, match_id=clip.match_id), clip)
     video = clip.video
     playable = clip.status == "cut" and clip.clip_path and storage.exists(clip.clip_path)
-    full_recording = (not video.purged_at and video.status == "ready" and video.proxy_path
+    full_recording = (not clip.match.standalone and not video.purged_at and video.status == "ready" and video.proxy_path
                       and storage.exists(video.proxy_path))
     problem = cut_problem(clip)
     sharing = None
@@ -106,11 +108,13 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
                 "can_revoke": permissions.can_revoke_share(user, link),
             } for link in share.active_links(db, clip.id)],
         }
-    editor = editor_data(db, clip) if permissions.can_describe_clip(user, clip) else None
+    standalone = clip.match.standalone  # edited in the classic view: league, referee and tags are not in the Vue form
+    editor = editor_data(db, clip) if not standalone and permissions.can_describe_clip(user, clip) else None
     start, end = services.clip_range(clip)
     return {
         **clip_summary(clip),
         "match": {"id": clip.match_id, "title": clip.match.title},
+        "standalone": standalone,
         "previous": {"id": previous.id, "time": format_clock(previous.time_sec)} if previous else None,
         "next": {"id": following.id, "time": format_clock(following.time_sec)} if following else None,
         "period": services.period_label(video.marks, clip.time_sec),
@@ -158,12 +162,16 @@ def csrf():
 @public_router.post("/login")
 def login(request: Request, db: Session = Depends(get_db),
           email: str = Form(""), password: str = Form("")):
+    typed = accounts.normalize_email(email)
+    audit.annotate(request, action="auth.login_failed", label="Nieudane logowanie",
+                   target=f"email {typed}" if accounts.valid_email(typed) else "email (niepoprawny)")
     try:
         user = accounts.authenticate(db, email, password, auth.client_ip(request))
     except accounts.LoginThrottled:
         raise HTTPException(429, THROTTLE_MESSAGE)
     except accounts.InvalidCredentials:
         raise HTTPException(401, "Nieprawidłowy e-mail lub hasło.")
+    audit.annotate(request, user_id=user.id, action="auth.login", label="Logowanie", target="")
     accounts.end_session(db, request.cookies.get(config.SESSION_COOKIE))
     token = accounts.create_session(db, user)
     session = accounts.get_session(db, token)

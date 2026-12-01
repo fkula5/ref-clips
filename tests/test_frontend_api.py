@@ -1,7 +1,7 @@
 from app.models import Clip, Comment, Rating
 from app.services import clip_range
 from app.storage import storage
-from tests.helpers import PASSWORD, make_match, make_ready_video, make_user
+from tests.helpers import PASSWORD, make_match, make_ready_video, make_standalone_clip, make_user
 
 
 BASE = "/api/frontend"
@@ -221,3 +221,57 @@ def test_vue_admin_data_excludes_credentials_and_uses_role_gates(admin, make_cli
     assert all("password_hash" not in row for row in response.json()["items"])
     assert administrator.get("/admin/categories", headers=headers).json()["items"]
     assert "usage" in administrator.get("/admin/retention", headers=headers).json()
+
+
+def test_clips_without_a_match_are_flagged_and_have_no_editor_or_recording_link(db, make_client):
+    client, user = make_client("referee")
+    clip = make_standalone_clip(db, user, description="Trening")
+    match = make_match(db, created_by=user)
+    regular = Clip(match_id=match.id, video_id=make_ready_video(db, match).id, time_sec=5)
+    db.add(regular)
+    db.commit()
+    detail = client.get(f"{BASE}/clips/{clip.id}").json()
+    assert detail["standalone"] is True and detail["editor"] is None and detail["adjust"] is None
+    assert detail["recording_url"] is None
+    library = {item["id"]: item for item in client.get(f"{BASE}/clips").json()["items"]}
+    assert library[clip.id]["standalone"] is True
+    assert client.get(f"{BASE}/clips/{regular.id}").json()["standalone"] is False
+
+
+def test_carrier_matches_and_their_videos_are_not_pages(db, make_client):
+    client, user = make_client("admin")
+    clip = make_standalone_clip(db, user)
+    assert client.get(f"{BASE}/matches/{clip.match_id}").status_code == 404
+    assert client.get(f"{BASE}/matches").json()["total"] == 0
+    assert client.get(f"/api/videos/{clip.video_id}/state").status_code == 404
+
+
+def test_session_and_admin_tell_the_vue_app_which_pages_are_classic_only(make_client):
+    admin, _ = make_client("admin")
+    referee, _ = make_client("referee")
+    coach, _ = make_client("coach")
+    json = {"Accept": "application/json"}
+    assert admin.get(BASE + "/session").json()["user"]["can_add_standalone_clip"] is True
+
+    def classic(client):
+        return [(item["id"], item["url"]) for item in client.get("/admin", headers=json).json()["classic"]]
+
+    assert classic(admin) == [("tags", "/admin/tags"), ("activity", "/admin/activity"), ("audit", "/admin/audit")]
+    assert classic(coach) == [("tags", "/admin/tags")]
+    assert referee.get("/admin", headers=json).status_code == 403
+    sections = [item["id"] for item in admin.get("/admin", headers=json).json()["sections"]]
+    assert sections == ["users", "categories", "sheet-elements", "leagues", "retention"]
+
+
+def test_admin_rejection_actions_answer_json_for_the_vue_app(db, client):
+    from app.models import UploadRejection
+    from app.timeutil import utcnow
+    json = {"Accept": "application/json"}
+    rows = [UploadRejection(created_at=utcnow(), filename=f"plik{i}.mp4", size_bytes=10, free_bytes=1) for i in range(2)]
+    db.add_all(rows)
+    db.commit()
+    one = client.post(f"/admin/retention/rejections/{rows[0].id}/delete", headers=json, follow_redirects=False)
+    assert one.status_code == 200 and one.json()["target"] == "/admin/retention"
+    both = client.post("/admin/retention/rejections/clear", headers=json, follow_redirects=False)
+    assert both.status_code == 200 and "1" in both.json()["notice"]
+    assert client.get("/admin/retention", headers=json).json()["rejections"] == []

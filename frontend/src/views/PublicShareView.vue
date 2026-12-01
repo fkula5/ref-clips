@@ -5,7 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { errorMessage, request } from '../api/client'
 
-interface PublicClips { single: boolean; clips: { position: number; level: string; category: string; filename: string }[] }
+interface PublicClips { recording?: boolean; single: boolean; clips: { position: number; level: string; category: string; filename: string }[] }
 const route = useRoute()
 const path = computed(() => `/s/${encodeURIComponent(String(route.params.code))}`)
 const data = ref<PublicClips>()
@@ -20,7 +20,12 @@ watch(path, async (url, _, onCleanup) => {
   loading.value = true
   try {
     const result = await request<PublicClips>(url, { credentials: 'omit', signal: controller.signal })
-    if (!controller.signal.aborted) data.value = result
+    if (controller.signal.aborted) return
+    if (result.recording) {
+      location.replace(`${url}?view=classic`)
+      return
+    }
+    data.value = result
   } catch (err) {
     if (!controller.signal.aborted) error.value = errorMessage(err)
   } finally {

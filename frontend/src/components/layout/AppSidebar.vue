@@ -7,7 +7,7 @@ import { primaryLinks, useNavigation } from './navigation'
 defineProps<{ loggingOut: boolean }>()
 defineEmits<{ logout: [] }>()
 const { user } = useSession()
-const { accountLinks, isActive } = useNavigation()
+const { accountLinks, classicLinks, isActive } = useNavigation()
 const roles: Record<UserRole, string> = { admin: 'Administrator', coach: 'Szkoleniowiec', referee: 'Sędzia' }
 </script>
 
@@ -30,6 +30,10 @@ const roles: Record<UserRole, string> = { admin: 'Administrator', coach: 'Szkole
           clickable exact :to="{ name: link.name, params: link.params }"
           :active="isActive(link.name, link.children)" active-class="nav-active"
         >
+          <q-item-section avatar><q-icon :name="link.icon" /></q-item-section>
+          <q-item-section>{{ link.label }}</q-item-section>
+        </q-item>
+        <q-item v-for="link in classicLinks" :key="link.href" clickable tag="a" :href="link.href">
           <q-item-section avatar><q-icon :name="link.icon" /></q-item-section>
           <q-item-section>{{ link.label }}</q-item-section>
         </q-item>

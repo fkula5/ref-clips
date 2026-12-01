@@ -61,7 +61,14 @@ def admin_home(request: Request, user: User = require(permissions.can_access_adm
             ("leagues", "Ligi", permissions.can_manage_leagues),
             ("retention", "Retencja i dysk", permissions.can_manage_retention),
         ]
-        return _json({"sections": [{"id": key, "label": label} for key, label, check in sections if check(user)]})
+        classic = [  # tabs the Vue app does not have: opened as server-rendered pages
+            ("tags", "Tagi", permissions.can_manage_tags),
+            ("activity", "Aktywność na żywo", permissions.can_view_activity),
+            ("audit", "Dziennik", permissions.can_view_audit),
+        ]
+        return _json({"sections": [{"id": key, "label": label} for key, label, check in sections if check(user)],
+                      "classic": [{"id": key, "label": label, "url": f"/admin/{key}"}
+                                  for key, label, check in classic if check(user)]})
     return RedirectResponse(permissions.admin_home_url(user), status_code=303)
 
 
@@ -542,16 +549,17 @@ def purge_video(request: Request, video_id: int, db: Session = Depends(get_db), 
 
 
 @router.post("/retention/rejections/clear")
-def clear_rejections(db: Session = Depends(get_db), _admin: User = retention_admin):
+def clear_rejections(request: Request, db: Session = Depends(get_db), _admin: User = retention_admin):
     removed = uploads.clear_rejections(db)
-    return flash.redirect_with_notice("/admin/retention", f"Wyczyszczono listę odrzuconych uploadów ({removed}).")
+    return _notice(request, "/admin/retention", f"Wyczyszczono listę odrzuconych uploadów ({removed}).")
 
 
 @router.post("/retention/rejections/{rejection_id}/delete")
-def delete_rejection(rejection_id: int, db: Session = Depends(get_db), _admin: User = retention_admin):
+def delete_rejection(request: Request, rejection_id: int, db: Session = Depends(get_db),
+                     _admin: User = retention_admin):
     if not uploads.delete_rejection(db, rejection_id):
         raise HTTPException(404, "Nie ma takiego wpisu")
-    return flash.redirect_with_notice("/admin/retention", "Usunięto wpis o odrzuconym uploadzie.")
+    return _notice(request, "/admin/retention", "Usunięto wpis o odrzuconym uploadzie.")
 
 
 @router.get("/activity")
