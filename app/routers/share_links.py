@@ -33,13 +33,16 @@ def create_link(request: Request, db: Session = Depends(get_db), user: User = re
 
 
 @router.post("/videos/{video_id}")
-def create_video_link(db: Session = Depends(get_db), video: Video = Depends(get_video),
+def create_video_link(request: Request, db: Session = Depends(get_db), video: Video = Depends(get_video),
                       user: User = require(permissions.can_share_video, get_video), days: str = Form("")):
     try:
         link, code = share.create_video_link(db, user, video, days)
     except share.ShareError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from None
+    if request.headers.get("accept") == "application/json":
+        return JSONResponse({"url": share.public_url(request, code)}, status_code=201,
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
     return flash.redirect_with_share("/share-links/created", link.id, code)
 
 

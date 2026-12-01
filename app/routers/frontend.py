@@ -229,6 +229,7 @@ def match_detail(request: Request, response: Response, page: str = "", tag: list
     filters = clip_list.ClipFilters(page=parse_page(page), tag_ids=tuple(tags.parse_ids(tag)[:clip_list.TAG_FILTER_MAX]))
     clips, pager = clip_list.select_clip_page(db, filters, match_id=match.id)
     state = services.match_state(match.videos, services.transcode_queue(db))
+    shares = share.video_shares(db, user, match.videos)
     return {
         **match_data(match, state),
         "expiry": retention.expiry_note(match.videos),
@@ -270,6 +271,15 @@ def match_detail(request: Request, response: Response, page: str = "", tag: list
                          and permissions.can_upload_to_match(user, match),
             "can_delete": permissions.can_delete_video(user, video),
             "problem": video.error,
+            "sharing": {
+                "days": config.SHARE_DAYS, "default_days": config.SHARE_DEFAULT_DAYS,
+                "expires": local(video.expires_at) if video.expires_at else None,
+                "links": [{
+                    "id": link.id, "expiry": local(link.expires_at), "views": link.view_count,
+                    "creator": link.creator.name if link.creator else None,
+                    "can_revoke": permissions.can_revoke_share(user, link),
+                } for link in shares[video.id]],
+            } if video.id in shares else None,
         } for video in match.videos],
         "clips": {
             "items": [clip_summary(clip) for clip in clips],

@@ -39,6 +39,14 @@ export interface MatchRecording {
   can_retry: boolean
   can_delete: boolean
   problem: string | null
+  sharing: RecordingSharing | null
+}
+
+export interface RecordingSharing {
+  days: number[]
+  default_days: number
+  expires: string | null
+  links: { id: number; expiry: string; views: number; creator: string | null; can_revoke: boolean }[]
 }
 
 export interface ClipTag { id: number; code: string; name: string }

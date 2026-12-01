@@ -85,7 +85,7 @@ const router = createRouter({
 })
 
 // Pages served only by the classic interface: a full page load instead of the Vue shell.
-const classicPages = /^\/(?:admin\/(?:activity|audit)|self-assessments\/new|share-links\/created)\/?$/
+const classicPages = /^\/(?:admin\/(?:activity|audit)|self-assessments\/new)\/?$/
 
 router.beforeEach(async to => {
   if (classicPages.test(to.path)) {
