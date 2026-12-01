@@ -69,12 +69,12 @@ def render_clip(request: Request, db: Session, clip: Clip, f: clip_list.ClipFilt
         blocker=services.describe_block(clip), error=error,
         set_choices=training_sets.choices_for(db, clip) if permissions.can_edit_set(user) and not partial else None,
         values=values if values is not None else describe.form_values(clip),
-        header=header, convert_percent=_convert_percent(clip) if own else None,
+        header=header, convert_percent=convert_percent(clip) if own else None,
         ratings=None if partial else feedback.ratings_of(db, clip),
         **comment_context(request, db, clip_id=clip.id), **extra)
 
 
-def _convert_percent(clip: Clip) -> int | None:
+def convert_percent(clip: Clip) -> int | None:
     """How far the conversion of a clip without a match is; None once it is not running."""
     job = clip.video.latest_job
     if clip.status == "cut" or job is None or job.status != "running":
@@ -172,6 +172,8 @@ def clip_delete(request: Request, db: Session = Depends(get_db), clip: Clip = De
                 context: str = "", video_id: int | None = None):
     if clip.match.standalone:
         standalone.delete_clip(db, clip)
+        if request.headers.get("accept") == "application/json":
+            return Response(status_code=204)
         return RedirectResponse("/clips", status_code=303)
     match_id = clip.match_id
     following = None

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TagBadges from '../components/clips/TagBadges.vue'
 import MediaPlayer from '../components/common/MediaPlayer.vue'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref, watch } from 'vue'
@@ -37,9 +38,10 @@ async function saveNote() {
       <q-card flat bordered>
         <q-card-section>
           <h2 class="text-h6">Opis klipu</h2>
-          <div v-if="data.official || data.category" class="set-clip-info">
+          <div v-if="data.official || data.category || data.tags.length" class="set-clip-info">
             <span v-if="data.category" class="info-category">{{ data.category }}</span>
             <span v-if="data.official" class="info-person">{{ data.official }}</span>
+            <TagBadges :tags="data.tags" />
           </div>
           <p class="preserve-lines info-copy">{{ data.description }}</p>
         </q-card-section>

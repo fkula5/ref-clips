@@ -2,6 +2,7 @@
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import ResponsiveFilters from '../components/common/ResponsiveFilters.vue'
 import ClipListSummary from '../components/clips/ClipListSummary.vue'
+import TagPicker from '../components/clips/TagPicker.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchLibrary } from '../api/clips'
@@ -11,6 +12,7 @@ import type { ClipLibrary } from '../types/api'
 
 const labels = {
   match_id: 'Mecz',
+  source: 'Źródło',
   person: 'Sędzia',
   category_id: 'Kategoria',
   period: 'Kwarta',
@@ -22,6 +24,7 @@ const route = useRoute()
 const router = useRouter()
 const session = useSession()
 const filters = reactive<Record<string, string | null>>({})
+const tagIds = ref<string[]>([])
 const library = ref<ClipLibrary | null>(null)
 const error = ref('')
 const loading = ref(false)
@@ -68,6 +71,8 @@ watch([() => route.query, refresh], async ([query], _, onCleanup) => {
     if (name !== 'page') filters[name] = typeof value === 'string' ? value : null
     if (typeof value === 'string' && value) params.set(name, value)
   }
+  tagIds.value = [query.tag ?? []].flat().filter((value): value is string => typeof value === 'string' && Boolean(value))
+  tagIds.value.forEach(id => params.append('tag', id))
   loading.value = true
   error.value = ''
   selected.value = []
@@ -91,7 +96,7 @@ watch([() => route.query, refresh], async ([query], _, onCleanup) => {
 }, { immediate: true })
 
 function apply() {
-  const query = Object.fromEntries(Object.entries(filters).filter(([, value]) => value))
+  const query = { ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value)), tag: tagIds.value }
   const target = { name: 'clips', query }
   if (router.resolve(target).fullPath === route.fullPath) refresh.value++
   else void router.push(target)
@@ -106,7 +111,6 @@ function changePage(page: number) {
   <q-page class="matches-page">
     <header class="page-heading">
       <h1>Klipy</h1>
-      <q-btn flat color="primary" label="Pełna biblioteka klipów" href="/clips?view=classic" />
     </header>
     <ResponsiveFilters v-slot="{ close }" class="clip-filters q-mb-md">
       <q-form class="q-pa-sm" @submit="apply(); close()">
@@ -114,6 +118,7 @@ function changePage(page: number) {
           <q-select v-for="(label, name) in labels" :key="name" v-model="filters[name]" :options="library?.options[name] ?? []" :label="label" clearable outlined dense emit-value map-options />
           <q-input v-model="filters.since" type="date" label="Data meczu od" stack-label outlined dense />
         </div>
+        <TagPicker v-if="library?.tags.length" v-model="tagIds" :choices="library.tags" legend="Tagi" hint="Klip ma wszystkie zaznaczone tagi." class="q-mt-md" />
         <div class="filter-actions">
           <q-btn type="submit" color="primary" label="Filtruj" :loading="loading" />
           <q-btn flat label="Wyczyść" :to="{ name: 'clips' }" @click="close()" />
@@ -150,7 +155,8 @@ function changePage(page: number) {
             </q-item-section>
             <q-item-section>
               <ClipListSummary
-                :time="clip.time" :match="clip.match.title" :official="clip.official" :description="clip.description"
+                :time="clip.time" :match="clip.standalone ? (clip.league ?? '') : clip.match.title" :standalone="clip.standalone"
+                :official="clip.official" :description="clip.description" :tags="clip.tags"
                 :title="clip.category || (clip.described ? 'Klip' : 'Znacznik do opisania')"
                 :to="{ name: 'clip-detail', params: { id: clip.id }, query: route.query }" />
             </q-item-section>

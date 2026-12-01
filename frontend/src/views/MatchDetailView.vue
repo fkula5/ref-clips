@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '../api/client'
 import { fetchMatchDetail } from '../api/matches'
@@ -40,7 +40,9 @@ async function deleteMatch() {
   }
 }
 
-watch([() => route.params.id, () => route.query.page, refresh], async ([id, page], _, onCleanup) => {
+const tagQuery = computed(() => [route.query.tag ?? []].flat().filter((tag): tag is string => typeof tag === 'string' && Boolean(tag)))
+
+watch([() => route.params.id, () => route.query.page, tagQuery, refresh], async ([id, page, tags], _, onCleanup) => {
   if (typeof id !== 'string') return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -48,7 +50,7 @@ watch([() => route.params.id, () => route.query.page, refresh], async ([id, page
   loading.value = true
   error.value = ''
   try {
-    const detail = await fetchMatchDetail(id, typeof page === 'string' ? page : '1', controller.signal)
+    const detail = await fetchMatchDetail(id, typeof page === 'string' ? page : '1', controller.signal, tags)
     if (!controller.signal.aborted) match.value = detail
   } catch (err) {
     if (controller.signal.aborted) return
@@ -74,6 +76,10 @@ watch(() => match.value?.pending, (pending, _, onCleanup) => {
 function changePage(page: number) {
   return router.push({ query: { ...route.query, page: page > 1 ? String(page) : undefined } })
 }
+
+function changeTags(tags: string[]) {
+  return router.replace({ query: { ...route.query, tag: tags, page: undefined } })
+}
 </script>
 
 <template>
@@ -96,7 +102,6 @@ function changePage(page: number) {
         <div class="row q-gutter-sm">
           <q-btn v-if="match.can_edit" outline color="primary" label="Edytuj" :to="{ name: 'match-edit', params: { id: match.id } }" />
           <q-btn v-if="match.can_delete" flat color="negative" label="Usuń mecz" :disable="deleting" @click="confirmDelete = true" />
-          <q-btn flat color="primary" label="Pełny widok meczu" :href="`/matches/${match.id}?view=classic`" />
         </div>
       </header>
       <q-card flat bordered class="q-mb-lg">
@@ -121,7 +126,7 @@ function changePage(page: number) {
         <q-card-section>
           <q-btn v-if="match.can_describe && match.clips.total" outline color="primary" label="Opisz znaczniki" :to="{ name: 'describe-queue', params: { id: match.id } }" />
           <q-btn v-if="match.clips.total" flat color="primary" label="Filtruj klipy meczu" :to="{ name: 'clips', query: { match_id: String(match.id) } }" />
-          <MatchClips :clips="match.clips" :loading="loading" @change-page="changePage" />
+          <MatchClips :clips="match.clips" :loading="loading" @change-page="changePage" @change-tags="changeTags" />
         </q-card-section>
       </q-card>
       <ConfirmAction v-model="confirmDelete" title="Usunąć mecz?" message="Usunięcie meczu oraz jego nagrań, klipów i opinii jest trwałe." label="Usuń mecz" :busy="deleting" @confirm="deleteMatch" />

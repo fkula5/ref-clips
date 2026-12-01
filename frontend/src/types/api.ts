@@ -41,6 +41,9 @@ export interface MatchRecording {
   problem: string | null
 }
 
+export interface ClipTag { id: number; code: string; name: string }
+export interface TagChoice extends ClipTag { description: string }
+
 export interface MatchClip {
   id: number
   time: string
@@ -49,6 +52,7 @@ export interface MatchClip {
   described: boolean
   status: string
   status_key?: string
+  tags: ClipTag[]
 }
 
 export interface ClipFeedback {
@@ -66,6 +70,21 @@ export interface ClipDescription {
   category_id: string
   custom_category: string
   description: string
+  tag_ids: string[]
+  league: string
+  function: string
+  referee_user: string
+  referee_name: string
+}
+
+export interface ClipEditor {
+  values: ClipDescription
+  blocker: { message: string; url: string | null } | null
+  officials: SelectOption[]
+  categories: (SelectOption & { custom: boolean })[]
+  standalone: boolean
+  header: { levels: SelectOption[]; functions: SelectOption[]; referees: SelectOption[] } | null
+  tags: TagChoice[] | null
 }
 
 export interface ClipDetail extends MatchClip {
@@ -89,12 +108,9 @@ export interface ClipDetail extends MatchClip {
   set_choices: { id: number; name: string; has_clip: boolean }[] | null
   stream_url: string | null
   recording_url: string | null
-  editor: {
-    values: ClipDescription
-    blocker: { message: string; url: string | null } | null
-    officials: SelectOption[]
-    categories: (SelectOption & { custom: boolean })[]
-  } | null
+  league: string | null
+  convert_percent: number | null
+  editor: ClipEditor | null
   can_rate: boolean
   verdicts: SelectOption[]
   ratings: (ClipFeedback & { verdict: string; verdict_key: string; mine: boolean })[]
@@ -106,6 +122,7 @@ export interface ClipLibrary {
   items: (MatchClip & {
     match: { id: number; title: string }
     standalone: boolean
+    league: string | null
     official: string
     period: string
     comments: number
@@ -116,6 +133,7 @@ export interface ClipLibrary {
   total: number
   page: number
   pages: number
+  tags: TagChoice[]
   options: Record<string, SelectOption[]>
   share_days: number[]
   share_limit: number
@@ -150,7 +168,7 @@ export interface MatchDetail extends MatchSummary {
     notes_max_chars: number
   } | null
   videos: MatchRecording[]
-  clips: { items: MatchClip[]; total: number; page: number; pages: number }
+  clips: { items: MatchClip[]; total: number; page: number; pages: number; tag_choices: TagChoice[]; tag_ids: string[] }
 }
 
 export interface MatchDocument { id: number; author: string; published: boolean; can_edit: boolean }

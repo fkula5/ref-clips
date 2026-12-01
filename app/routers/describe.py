@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import permissions, services, standalone, tags
+from app import leagues, permissions, services, standalone, tags
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match
@@ -33,14 +33,35 @@ def form_values(clip: Clip) -> dict:
             "description": clip.description or ""}
 
 
-def editor_data(db: Session, clip: Clip) -> dict:
+def tag_data(tag) -> dict:
+    return {"id": tag.id, "code": tag.code, "name": tag.name}
+
+
+def editor_data(db: Session, clip: Clip, user: User) -> dict:
+    """`tags` is None where the form would not show the tag chips (no right to tag or an empty dictionary): the
+    client then leaves out `tags_form` and the clip keeps its tags. `header` is the league / function / referee
+    block of a clip without a match, shown to those who may edit it.
+    """
     blocker = services.describe_block(clip)
+    choices = tags.ordered(db) if permissions.can_tag_clip(user, clip) else []
+    header = None
+    if clip.match.standalone and permissions.can_edit_standalone_clip(user, clip):
+        levels, extra = leagues.match_form_choices(db, clip.match.level)
+        header = {
+            "levels": [{"value": level, "label": level} for level in levels]
+                      + ([{"value": extra, "label": f"{extra} (nieaktywna)"}] if extra else []),
+            "functions": [{"value": key, "label": label} for key, label in standalone.FUNCTIONS.items()],
+            "referees": [{"value": str(u.id), "label": u.name} for u in services.referee_candidates(db)],
+        }
     return {
         "values": form_values(clip),
         "blocker": {"message": blocker.message, "url": blocker.url} if blocker else None,
         "officials": [{"value": str(o.id), "label": o.label} for o in clip.match.officials],
         "categories": [{"value": str(c.id), "label": c.name, "custom": c.is_custom}
                        for c in services.categories_for(db, clip)],
+        "standalone": clip.match.standalone,
+        "header": header,
+        "tags": [{**tag_data(t), "description": t.description} for t in choices] or None,
     }
 
 
@@ -91,7 +112,7 @@ def render_screen(request: Request, db: Session, match: Match, *, clip_id: int |
             "next_id": next_clip.id if next_clip else None,
             "recordings": [{"value": str(v.id), "label": v.display_name} for v in match.videos],
             "current": {
-                "id": current.id, "time": format_clock(current.time_sec), "editor": editor_data(db, current),
+                "id": current.id, "time": format_clock(current.time_sec), "editor": editor_data(db, current, request.state.user),
                 "preview": preview_of(current), "problem": cut_problem(current),
                 "proposal": PROPOSAL_NOTE if services.is_proposal(current) else "",
             } if current else None,

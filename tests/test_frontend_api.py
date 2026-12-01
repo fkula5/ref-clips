@@ -217,7 +217,7 @@ def test_routes_that_serve_html_and_json_vary_on_accept(anon_client, client):
     assert "vary" not in anon_client.get("/static/app.css").headers
 
 
-def test_clips_without_a_match_are_flagged_and_have_no_editor_or_recording_link(db, make_client):
+def test_clips_without_a_match_are_flagged_and_have_their_own_editor_and_no_match_links(db, make_client):
     client, user = make_client("referee")
     clip = make_standalone_clip(db, user, description="Trening")
     match = make_match(db, created_by=user)
@@ -225,8 +225,9 @@ def test_clips_without_a_match_are_flagged_and_have_no_editor_or_recording_link(
     db.add(regular)
     db.commit()
     detail = client.get(f"{BASE}/clips/{clip.id}").json()
-    assert detail["standalone"] is True and detail["editor"] is None and detail["adjust"] is None
-    assert detail["recording_url"] is None
+    assert detail["standalone"] is True and detail["adjust"] is None and detail["league"] == "II liga"
+    assert detail["editor"]["standalone"] is True and detail["editor"]["header"]["levels"] == [{"value": "II liga", "label": "II liga"}]
+    assert detail["previous"] is None and detail["next"] is None and detail["recording_url"] is None
     library = {item["id"]: item for item in client.get(f"{BASE}/clips").json()["items"]}
     assert library[clip.id]["standalone"] is True
     assert client.get(f"{BASE}/clips/{regular.id}").json()["standalone"] is False
@@ -250,11 +251,11 @@ def test_session_and_admin_tell_the_vue_app_which_pages_are_classic_only(make_cl
     def classic(client):
         return [(item["id"], item["url"]) for item in client.get("/admin", headers=json).json()["classic"]]
 
-    assert classic(admin) == [("tags", "/admin/tags"), ("activity", "/admin/activity"), ("audit", "/admin/audit")]
-    assert classic(coach) == [("tags", "/admin/tags")]
+    assert classic(admin) == [("activity", "/admin/activity"), ("audit", "/admin/audit")]
+    assert classic(coach) == []
     assert referee.get("/admin", headers=json).status_code == 403
     sections = [item["id"] for item in admin.get("/admin", headers=json).json()["sections"]]
-    assert sections == ["users", "categories", "sheet-elements", "leagues", "retention"]
+    assert sections == ["users", "categories", "sheet-elements", "leagues", "tags", "retention"]
 
 
 def test_admin_rejection_actions_answer_json_for_the_vue_app(db, client):

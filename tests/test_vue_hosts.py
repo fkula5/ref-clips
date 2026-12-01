@@ -47,12 +47,13 @@ def is_shell(snap):
 def test_vue_host_serves_the_shell_for_implemented_routes(hosts_run):
     for host in (V2, "V2.Example.Test:8443"):
         seen = hosts_run[host]["anon"]
-        for path in ("/matches", "/clips", "/clips/12", "/admin", "/admin/users", "/s/abc", "/unsubscribe/abc"):
+        for path in ("/matches", "/clips", "/clips/12", "/admin", "/admin/users", "/admin/tags", "/s/abc", "/unsubscribe/abc"):
             assert is_shell(seen[path]), (host, path)
         assert seen["/matches"]["referrer"] == "no-referrer"
         assert "Accept" in seen["/matches"]["vary"]
         assert hosts_run[host]["user"]["/matches"]["text"] == SHELL
         assert hosts_run[host]["user"]["/admin/retention"]["text"] == SHELL
+        assert hosts_run[host]["user"]["/admin/tags"]["text"] == SHELL
 
 
 def test_classic_host_is_unchanged(hosts_run):
@@ -70,7 +71,7 @@ def test_classic_host_is_unchanged(hosts_run):
 
 def test_pages_the_vue_app_lacks_stay_classic_on_the_vue_host(hosts_run):
     seen = hosts_run[V2]
-    for path in ("/admin/tags", "/admin/activity", "/admin/audit", "/clips/new"):
+    for path in ("/admin/activity", "/admin/audit", "/clips/new"):
         assert seen["anon"][path]["status"] == 303 and seen["anon"][path]["location"].startswith("/login?next="), path
         page = seen["user"][path]
         assert page["status"] == 200 and page["text"] != SHELL and "<html" in page["text"].lower(), path
@@ -127,7 +128,7 @@ def test_vue_frontend_flag_turns_the_shell_on_for_every_host(tmp_path):
     assert result.returncode == 0, result.stderr
     seen = json.loads(result.stdout)["hosts"]
     for host in (CLASSIC, V2):
-        assert is_shell(seen[host]["anon"]["/matches"]) and seen[host]["anon"]["/admin/tags"]["status"] == 303
+        assert is_shell(seen[host]["anon"]["/matches"]) and seen[host]["anon"]["/self-assessments/new"]["status"] == 303
 
 
 def test_nothing_changes_without_configuration(tmp_path):

@@ -20,7 +20,7 @@ const formerPaths = [
   ['zestawy', 'sets'],
   ['zestawy/:id(\\d+)', 'set-detail'],
   ['zestawy/:id(\\d+)/klipy/:clipId(\\d+)', 'set-clip'],
-  ['administracja/:section(users|categories|sheet-elements|leagues|retention)?', 'administration'],
+  ['administracja/:section(users|categories|sheet-elements|leagues|tags|retention)?', 'administration'],
   ['arkusze/:id(\\d+)', 'sheet'],
   ['samooceny', 'self-assessments'],
   ['samooceny/:id(\\d+)', 'self-assessment'],
@@ -69,7 +69,7 @@ const router = createRouter({
         { path: 'training-sets', name: 'sets', component: () => import('../views/SetsView.vue'), meta: { title: 'Zestawy szkoleniowe' } },
         { path: 'training-sets/:id(\\d+)', name: 'set-detail', component: () => import('../views/SetDetailView.vue'), meta: { title: 'Zestaw szkoleniowy' } },
         { path: 'training-sets/:id(\\d+)/clips/:clipId(\\d+)', name: 'set-clip', component: () => import('../views/SetClipView.vue'), meta: { title: 'Klip szkoleniowy' } },
-        { path: 'admin/:section(users|categories|sheet-elements|leagues|retention)?', name: 'administration', component: () => import('../views/AdminView.vue'), meta: { title: 'Administracja' } },
+        { path: 'admin/:section(users|categories|sheet-elements|leagues|tags|retention)?', name: 'administration', component: () => import('../views/AdminView.vue'), meta: { title: 'Administracja' } },
         { path: 'sheets/:id(\\d+)/:mode(edit)?', name: 'sheet', component: () => import('../views/SheetView.vue'), meta: { title: 'Arkusz oceny' } },
         { path: 'self-assessments', name: 'self-assessments', component: () => import('../views/SelfAssessmentsView.vue'), meta: { title: 'Samooceny' } },
         { path: 'self-assessments/:id(\\d+)/:mode(edit)?', name: 'self-assessment', component: () => import('../views/SelfAssessmentView.vue'), meta: { title: 'Samoocena' } },
@@ -83,7 +83,7 @@ const router = createRouter({
 })
 
 // Pages served only by the classic interface: a full page load instead of the Vue shell.
-const classicPages = /^\/(?:admin\/(?:tags|activity|audit)|clips\/new|self-assessments\/new|share-links\/created)\/?$/
+const classicPages = /^\/(?:admin\/(?:activity|audit)|clips\/new|self-assessments\/new|share-links\/created)\/?$/
 
 router.beforeEach(async to => {
   if (classicPages.test(to.path)) {

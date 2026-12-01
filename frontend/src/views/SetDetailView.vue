@@ -3,6 +3,7 @@ import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ConfirmAction from '../components/common/ConfirmAction.vue'
+import TagBadges from '../components/clips/TagBadges.vue'
 import CatalogForm from '../components/training/CatalogForm.vue'
 import { useResource } from '../composables/useResource'
 import type { SetDetail } from '../types/training'
@@ -83,6 +84,7 @@ async function edit(values: Record<string, string>) {
               <q-item-section>
                 <q-item-label>{{ index + 1 }}. {{ clip.match }}</q-item-label>
                 <q-item-label caption>{{ [clip.level, clip.official, clip.category].filter(Boolean).join(' · ') }}</q-item-label>
+                <TagBadges v-if="clip.tags.length" :tags="clip.tags" class="q-mt-xs" />
                 <q-item-label v-if="clip.note" caption lines="2">{{ clip.note }}</q-item-label>
                 <div class="row q-gutter-xs q-mt-sm">
                   <q-btn flat dense color="primary" label="Oglądaj" :to="{ name: 'set-clip', params: { id: data.id, clipId: clip.id } }" />

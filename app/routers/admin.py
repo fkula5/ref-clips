@@ -59,10 +59,10 @@ def admin_home(request: Request, user: User = require(permissions.can_access_adm
             ("categories", "Kategorie klipów", permissions.can_manage_categories),
             ("sheet-elements", "Elementy arkusza", permissions.can_manage_sheet_elements),
             ("leagues", "Ligi", permissions.can_manage_leagues),
+            ("tags", "Tagi", permissions.can_manage_tags),
             ("retention", "Retencja i dysk", permissions.can_manage_retention),
         ]
         classic = [  # tabs the Vue app does not have: opened as server-rendered pages
-            ("tags", "Tagi", permissions.can_manage_tags),
             ("activity", "Aktywność na żywo", permissions.can_view_activity),
             ("audit", "Dziennik", permissions.can_view_audit),
         ]
@@ -427,6 +427,13 @@ def _get_tag(db: Session, tag_id: int) -> Tag:
 
 def _tags_page(request: Request, db: Session, *, status_code: int = 200, error: str | None = None,
                new_values: dict | None = None, edit_values: dict[int, dict] | None = None):
+    if request.headers.get("accept") == "application/json":
+        used = tags.usage_counts(db)
+        return _json({
+            "items": [{"id": tag.id, "code": tag.code, "name": tag.name, "description": tag.description,
+                       "used": used.get(tag.id, 0)} for tag in tags.ordered(db)],
+            "limits": {"code": tags.CODE_MAX, "name": tags.NAME_MAX, "description": tags.DESCRIPTION_MAX},
+        }, status_code, error)
     return render_admin(request, db, "admin_tags.html", status_code=status_code, error=error,
                         items=tags.ordered(db), used=tags.usage_counts(db), code_max=tags.CODE_MAX,
                         name_max=tags.NAME_MAX, description_max=tags.DESCRIPTION_MAX,
@@ -440,7 +447,7 @@ def _tag_action(request: Request, db: Session, action, notice: str | None = None
     except tags.TagError as exc:
         db.rollback()
         return _tags_page(request, db, status_code=exc.status_code, error=str(exc), **failed)
-    return flash.redirect_with_notice("/admin/tags", notice(result) if callable(notice) else notice or "")
+    return _notice(request, "/admin/tags", notice(result) if callable(notice) else notice or "")
 
 
 @router.get("/tags")

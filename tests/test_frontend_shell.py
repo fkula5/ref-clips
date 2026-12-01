@@ -29,7 +29,7 @@ def host_client(tmp_path):
 @pytest.mark.parametrize("path", [
     "/matches", "/matches/new", "/matches/12/edit", "/matches/12/describe",
     "/clips", "/clips/12", "/recordings/12/edit", "/groups/12/review",
-    "/training-sets/3/clips/12", "/notifications/settings", "/admin/sheet-elements", "/admin/retention",
+    "/training-sets/3/clips/12", "/notifications/settings", "/admin/sheet-elements", "/admin/tags", "/admin/retention",
     "/sheets/12/edit", "/self-assessments/12/edit", "/referees/12",
     "/klipy/12", "/nagrania/12", "/s/example-code",
 ])
@@ -45,7 +45,7 @@ def test_shell_serves_canonical_and_former_browser_paths(shell_client, path):
 @pytest.mark.parametrize(("method", "path", "headers"), [
     ("GET", "/groups/12/review", {"Accept": "application/json"}),
     ("GET", "/matches/new", {"Accept": "application/json"}),
-    ("GET", "/admin/tags", {"Accept": "text/html"}),
+    ("GET", "/admin/tags", {"Accept": "application/json"}),
     ("GET", "/admin/activity", {"Accept": "text/html"}),
     ("GET", "/admin/audit", {"Accept": "text/html"}),
     ("GET", "/clips/new", {"Accept": "text/html"}),

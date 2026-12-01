@@ -1,19 +1,20 @@
 """JSON endpoints for the Vue frontend; reuse existing sessions and match services."""
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import (
     accounts, audit, auth, clip_list, config, feedback, groups, leagues, match_list, permissions, retention,
-    scoresheets, security, self_assessments, services, share, sheets, training_sets,
+    scoresheets, security, self_assessments, services, share, sheets, standalone, tags, training_sets,
 )
 from app.db import get_db
 from app.loaders import get_clip, get_match
 from app.models import CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, Clip, Match, User
 from app.pagination import parse_page
 from app.routers.auth import THROTTLE_MESSAGE
-from app.routers.describe import cut_problem, editor_data
+from app.routers.clips import convert_percent
+from app.routers.describe import cut_problem, editor_data, tag_data
 from app.storage import storage
 from app.textutil import format_clock
 from app.timeutil import local
@@ -45,7 +46,7 @@ def clip_summary(clip: Clip) -> dict:
         "id": clip.id, "time": format_clock(clip.time_sec),
         "category": clip.category_label, "description": clip.description,
         "described": clip.is_described, "status": CLIP_STATUSES.get(clip.status, clip.status),
-        "status_key": clip.status,
+        "status_key": clip.status, "tags": [tag_data(tag) for tag in clip.tags],
     }
 
 
@@ -63,7 +64,8 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
     return {
         "items": [{
             **clip_summary(clip), "match": {"id": clip.match_id, "title": clip.match.title},
-            "standalone": clip.match.standalone, "official": clip.official_label,
+            "standalone": clip.match.standalone, "league": clip.match.level if clip.match.standalone else None,
+            "official": clip.official_label,
             "period": services.period_label(clip.video.marks, clip.time_sec),
             "comments": stats[clip.id].comments,
             "ratings": sum(count for _, count in stats[clip.id].ratings),
@@ -72,13 +74,16 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
         "page": pager.page, "pages": pager.pages, "total": pager.total,
         "share_days": config.SHARE_DAYS, "share_limit": config.SHARE_MAX_CLIPS,
         "can_export": config.ENABLE_V2_FEATURES,
+        "tags": [{**tag_data(tag), "description": tag.description} for tag in tags.ordered(db)],
         "options": {
             "match_id": options((match.id, match.title) for match in
-                                db.scalars(select(Match).order_by(Match.date.desc(), Match.id.desc()))),
+                                db.scalars(select(Match).where(standalone.real_matches())
+                                           .order_by(Match.date.desc(), Match.id.desc()))),
             "person": options([*services.people(db), (clip_list.TEAM, "Cały zespół")]),
             "category_id": options((c.id, c.name) for c in services.all_categories(db)),
             "period": options([*((period, period) for period in PERIODS), (clip_list.NO_PERIOD, "Nieustalona")]),
             "described": options([(clip_list.DESCRIBED_YES, "Opisane"), (clip_list.DESCRIBED_NO, "Nieopisane")]),
+            "source": options(clip_list.SOURCE_CHOICES[1:]),
             "rating": options(clip_list.RATING_CHOICES),
             "group": options((group.id, group.name) for group in groups.all_groups(db)),
         },
@@ -108,15 +113,16 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
                 "can_revoke": permissions.can_revoke_share(user, link),
             } for link in share.active_links(db, clip.id)],
         }
-    standalone = clip.match.standalone  # edited in the classic view: league, referee and tags are not in the Vue form
-    editor = editor_data(db, clip) if not standalone and permissions.can_describe_clip(user, clip) else None
+    own = clip.match.standalone
+    editor = editor_data(db, clip, user) if permissions.can_describe_clip(user, clip) else None
     start, end = services.clip_range(clip)
     return {
         **clip_summary(clip),
         "match": {"id": clip.match_id, "title": clip.match.title},
-        "standalone": standalone,
-        "previous": {"id": previous.id, "time": format_clock(previous.time_sec)} if previous else None,
-        "next": {"id": following.id, "time": format_clock(following.time_sec)} if following else None,
+        "standalone": own, "league": clip.match.level if own else None,
+        "convert_percent": convert_percent(clip) if own else None,
+        "previous": {"id": previous.id, "time": format_clock(previous.time_sec)} if previous and not own else None,
+        "next": {"id": following.id, "time": format_clock(following.time_sec)} if following and not own else None,
         "period": services.period_label(video.marks, clip.time_sec),
         "official": clip.official_label,
         "editor": editor,
@@ -215,12 +221,13 @@ def matches(request: Request, response: Response, db: Session = Depends(get_db),
 
 
 @router.get("/matches/{match_id}")
-def match_detail(request: Request, response: Response, page: str = "",
+def match_detail(request: Request, response: Response, page: str = "", tag: list[str] = Query(default=[]),
                  db: Session = Depends(get_db), match: Match = Depends(get_match),
                  user: User = auth.require(permissions.can_view)):
     response.headers["Cache-Control"] = "no-store"
     mark_seen(request, db, match_id=match.id)
-    clips, pager = clip_list.select_clip_page(db, clip_list.ClipFilters(page=parse_page(page)), match_id=match.id)
+    filters = clip_list.ClipFilters(page=parse_page(page), tag_ids=tuple(tags.parse_ids(tag)[:clip_list.TAG_FILTER_MAX]))
+    clips, pager = clip_list.select_clip_page(db, filters, match_id=match.id)
     state = services.match_state(match.videos, services.transcode_queue(db))
     return {
         **match_data(match, state),
@@ -267,5 +274,7 @@ def match_detail(request: Request, response: Response, page: str = "",
         "clips": {
             "items": [clip_summary(clip) for clip in clips],
             "page": pager.page, "pages": pager.pages, "total": pager.total,
+            "tag_choices": [{**tag_data(item), "description": item.description} for item in tags.ordered(db)],
+            "tag_ids": [str(tag_id) for tag_id in filters.tag_ids],
         },
     }
