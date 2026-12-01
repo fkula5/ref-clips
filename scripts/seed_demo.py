@@ -1,4 +1,8 @@
-"""Load fictional basketball data into a local Ref Clips database on demand."""
+"""Load fictional basketball data into a local Ref Clips database on demand.
+
+Refuses a database that has real matches, a production-looking configuration or a non-test e-mail address
+unless --allow-non-empty-database is given.
+"""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +14,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PIL import Image, ImageDraw, ImageFont
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from weasyprint import HTML
 
@@ -197,7 +201,29 @@ def demo_paths(match: Match) -> list[str]:
     ]
 
 
-def seed_demo(email: str) -> tuple[bool, list[str]]:
+# Reserved by RFC 2606 / 6761: no real person can have such an address.
+TEST_DOMAINS = ("example.com", "example.org", "example.net", ".test", ".example", ".invalid", ".localhost")
+
+
+def is_test_address(email: str) -> bool:
+    domain = email.strip().lower().rpartition("@")[2]
+    return any(domain == d or domain.endswith(d if d.startswith(".") else f".{d}") for d in TEST_DOMAINS)
+
+
+def guard_problems(db: Session, email: str) -> list[str]:
+    """Why running against this database looks like a mistake (empty when it looks like a throwaway one)."""
+    problems = []
+    if not is_test_address(email):
+        problems.append(f"adres „{email}” nie jest adresem testowym (np. sedzia@example.test)")
+    if config.COOKIE_SECURE or config.PUBLIC_URL:
+        problems.append("konfiguracja wygląda na produkcyjną (REFCLIPS_COOKIE_SECURE lub REFCLIPS_PUBLIC_URL)")
+    real = db.scalar(select(func.count()).select_from(Match).where(Match.level != LEAGUE))
+    if real:
+        problems.append(f"baza zawiera już {real} meczów, które nie są danymi demo")
+    return problems
+
+
+def seed_demo(email: str, *, allow_non_empty: bool = False) -> tuple[bool, list[str]]:
     with SessionLocal() as db:
         referee = db.scalar(select(User).where(User.email == email.strip().lower(), User.is_active))
         if referee is None or "referee" not in referee.roles:
@@ -207,6 +233,10 @@ def seed_demo(email: str) -> tuple[bool, list[str]]:
         ))
         if existing is not None:
             return False, demo_paths(existing)
+        if not allow_non_empty and (problems := guard_problems(db, email)):
+            raise SystemExit("Odmowa: dane demo są tylko dla lokalnej, jednorazowej bazy.\n- "
+                             + "\n- ".join(problems)
+                             + "\nJeśli to na pewno baza do testów, dodaj --allow-non-empty-database.")
 
         created: list[str] = []
         try:
@@ -254,7 +284,9 @@ def seed_demo(email: str) -> tuple[bool, list[str]]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--referee", required=True, help="E-mail istniejącego konta testowego")
+    parser.add_argument("--allow-non-empty-database", action="store_true",
+                        help="pomiń kontrolę bazy (produkcja, prawdziwe mecze, nietestowy adres)")
     args = parser.parse_args()
-    created, paths = seed_demo(args.referee)
+    created, paths = seed_demo(args.referee, allow_non_empty=args.allow_non_empty_database)
     print("Utworzono dane demo." if created else "Dane demo już istnieją.")
     print(*paths, sep="\n")
