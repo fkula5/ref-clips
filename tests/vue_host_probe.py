@@ -44,13 +44,15 @@ def main():
         user.cookies.set(config.SESSION_COOKIE, token)
         user.headers["X-CSRF-Token"] = csrf
         paths_html = ["/matches", "/clips", "/clips/12", "/admin", "/admin/users", "/admin/tags", "/admin/activity",
-                      "/admin/audit", "/clips/new", "/clips?view=classic", "/login", "/forgot-password",
+                      "/admin/audit", "/clips/new", "/self-assessments/new", "/clips/12/file", "/clips?view=classic", "/login", "/forgot-password",
                       "/sets/3", "/sets/3/clips/4", "/videos/5?t=3", "/videos/5/edit", "/settings/notifications",
                       "/s/abc", "/s/abc/zip", "/s/abc/clips/1/file", "/unsubscribe/abc"]
         seen = {"anon": {p: snapshot(anon.get(p, headers=HTML, follow_redirects=False)) for p in paths_html},
                 "user": {p: snapshot(user.get(p, headers=HTML, follow_redirects=False))
                          for p in ("/matches", "/clips/12", "/admin/users", "/admin/tags", "/admin/activity",
-                                   "/admin/audit", "/clips/new", "/admin/retention", "/admin/retention?view=classic")}}
+                                   "/admin/audit", "/clips/new", "/self-assessments/new", "/self-assessments/new?view=classic", "/admin/retention",
+                                   "/admin/retention?view=classic", "/admin/activity?view=classic",
+                                   "/admin/audit?view=classic")}}
         seen["hx"] = snapshot(anon.get("/clips", headers={**HTML, "HX-Request": "true"}, follow_redirects=False))
         seen["json_session"] = snapshot(anon.get("/api/frontend/session", follow_redirects=False))
         seen["json_share"] = snapshot(anon.get("/s/abc", headers={"Accept": "application/json"}, follow_redirects=False))

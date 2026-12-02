@@ -13,6 +13,7 @@ from starlette.background import BackgroundTask
 from app import share
 from app.db import get_db
 from app.storage import storage
+from app.timeutil import local
 from app.web import templates
 
 router = APIRouter()
@@ -53,8 +54,16 @@ def share_page(request: Request, code: str, db: Session = Depends(get_db)):
                 return JSONResponse({"detail": "Link nie istnieje, wygasł albo został unieważniony."},
                                     status_code=404, headers=NO_STORE)
             return gone_response(request)
-        if json_requested:  # recording links have no Vue view: the client opens the classic page
-            return JSONResponse({"recording": True}, headers=NO_STORE)
+        if json_requested:
+            if recording.problem:
+                return JSONResponse({"detail": share.VIDEO_PROBLEMS[recording.problem]
+                                     + " Poproś osobę, która przesłała link, o nowy."}, status_code=410, headers=NO_STORE)
+            if request.method == "GET":
+                share.count_view(db, recording.link.id)
+            return JSONResponse({
+                "recording": True, "title": recording.title, "level": recording.level, "content": recording.content,
+                "filename": recording.filename, "expires": local(recording.link.expires_at), "fps": recording.fps,
+            }, headers=NO_STORE)
         if recording.problem:
             return recording_gone_response(request, recording.problem)
         if request.method == "GET":

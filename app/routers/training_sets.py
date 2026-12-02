@@ -39,6 +39,8 @@ def _item_data(item, training_set: TrainingSet) -> dict:
         "id": clip.id, "match": clip.match.title, "level": clip.match.level,
         "official": training_sets.official_text(clip, training_set.show_names),
         "category": clip.category_label, "note": item.note,
+        "tags": [{"id": tag.id, "code": tag.code, "name": tag.name} for tag in clip.tags],
+        "standalone": clip.match.standalone,
     }
 
 

@@ -4,6 +4,7 @@ import { errorMessage } from '../../api/client'
 import { useSession } from '../../composables/useSession'
 import type { MatchRecording } from '../../types/api'
 import ConfirmAction from '../common/ConfirmAction.vue'
+import RecordingShare from './RecordingShare.vue'
 
 const props = defineProps<{ recordings: MatchRecording[] }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -53,6 +54,7 @@ async function change(id: number, action: 'retry' | 'delete') {
             <q-btn v-if="recording.can_retry" flat dense color="primary" label="Ponów konwersję" :disable="busy" @click="change(recording.id, 'retry')" />
             <q-btn v-if="recording.can_delete" flat dense color="negative" label="Usuń nagranie" :disable="busy" @click="pending = recording; confirmation = true" />
           </div>
+          <RecordingShare v-if="recording.sharing" :id="recording.id" :sharing="recording.sharing" @saved="emit('saved')" />
         </q-item-section>
         <q-item-section v-if="recording.can_play" side class="recording-actions">
           <q-btn dense unelevated color="primary" label="Otwórz analizę" :to="{ name: 'recording', params: { id: recording.id } }" />

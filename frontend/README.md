@@ -6,19 +6,21 @@ powiadomienia, administrację oraz strony publiczne. Dane i walidacja pochodzą 
 
 ## Co jest w Vue, a co zostaje klasyczne
 
-W Vue: logowanie, odzyskiwanie i ustawianie hasła, wypisanie z podsumowań, publiczne linki do klipów
-(`/s/<kod>`), mecze (lista, filtry, szczegóły, dodawanie, edycja, usuwanie, wgrywanie nagrań, protokoły,
-komentarze), analiza nagrania (znaczniki, kwarty, szybki klip, notatki, wspólne oglądanie), opisywanie
-znaczników, biblioteka klipów i szczegóły klipu (opis, oceny, komentarze, linki do klipów, zestawy,
-ponowne cięcie, usuwanie), grupy i zestawy szkoleniowe, arkusze ocen, samooceny, profile sędziów,
-powiadomienia i ich ustawienia, administracja (użytkownicy, kategorie, elementy arkusza, ligi, retencja i dysk).
+W Vue: logowanie, odzyskiwanie i ustawianie hasła, wypisanie z podsumowań, publiczne linki do klipów i do
+całych nagrań (`/s/<kod>`), mecze (lista, filtry, szczegóły, dodawanie, edycja, usuwanie, wgrywanie nagrań,
+protokoły, komentarze), analiza nagrania (znaczniki, kwarty, szybki klip, notatki, wspólne oglądanie),
+udostępnianie całego nagrania (wybór ważności, link pokazywany raz, lista aktywnych linków z unieważnianiem),
+opisywanie znaczników, biblioteka klipów i szczegóły klipu (opis, tagi, oceny, komentarze, linki do klipów,
+zestawy, ponowne cięcie, usuwanie), filtr tagów w bibliotece i na karcie meczu, klipy bez meczu (dodawanie z
+kontrolą pliku i postępem konwersji, znacznik „bez meczu”, filtr „Źródło”, edycja ligi, funkcji i sędziego), grupy
+i zestawy szkoleniowe, arkusze ocen, samooceny, profile sędziów, powiadomienia i ich ustawienia, administracja
+(użytkownicy, kategorie, elementy arkusza, ligi, tagi, retencja i dysk z listą odrzuconych uploadów, „Trwające”
+i „Dziennik”).
 
-Zostają klasyczne (otwierane pełnym przejściem strony na tym samym adresie): tagi klipów (podgląd,
-filtr i edycja; „Pełny widok klipu”, „Pełna biblioteka klipów”), zakładki administracji Tagi, Aktywność na
-żywo i Dziennik, klipy bez meczu (dodawanie z menu, a podgląd i edycja przekierowują do klasycznego
-widoku), linki do całych nagrań (tworzenie i unieważnianie w „Pełny widok meczu”; publiczny link
-`/s/<kod>` do nagrania otwiera klasyczną stronę), czyszczenie listy odrzuconych uploadów, eksport ZIP
-i poprawianie granic klipów (tylko przy `REFCLIPS_V2_FEATURES=1`).
+Samoocena meczu spoza systemu (`/self-assessments/new`, wpisywany nagłówek i klipy ręczne, podgląd, wysyłka, PDF
+i ZIP po wysłaniu) też jest w Vue. Nic ważnego nie zostaje klasyczne: pobrania plików (MP4, ZIP, PDF) są zwykłymi
+odnośnikami do serwera, a eksport ZIP i poprawianie granic klipów działają tylko przy `REFCLIPS_V2_FEATURES=1`.
+Parametr `?view=classic` otwiera dowolną stronę w klasycznym interfejsie.
 
 ## Struktura frontendu
 
@@ -144,10 +146,8 @@ główny adres zostaje przy klasycznym interfejsie. Lokalnie `REFCLIPS_VUE_FRONT
 każdym adresie. Kroki wdrożenia drugiego adresu: `docs/wdrozenie.md`.
 
 FastAPI serwuje kompilację, trasy Vue oraz API pod tym samym adresem. Powłoka Vue odpowiada tylko na
-trasy, które Vue zna; pozostałe strony (tagi, dziennik i aktywność na żywo w administracji, klipy
-bez meczu, linki do nagrań, eksport ZIP przy włączonej fladze) zostają klasyczne na tym samym
-adresie i są podlinkowane z menu lub z odpowiedniego ekranu. Parametr `?view=classic` otwiera dowolną
-stronę w klasycznym interfejsie. Adresy, do których prowadzą linki z serwera (`/sets/…`,
+trasy, które Vue zna; pozostałe adresy (pobrania plików, strony poza aplikacją) zostają klasyczne
+na tym samym adresie. Parametr `?view=classic` otwiera dowolną stronę w klasycznym interfejsie. Adresy, do których prowadzą linki z serwera (`/sets/…`,
 `/videos/…`, `/settings/notifications`, `/login`), są przekierowywane na odpowiedniki Vue.
 Sesja i ciasteczko CSRF są przypisane do hosta, więc na drugim adresie loguje się osobno.
 Publiczne linki, e-maile i digest nadal używają `REFCLIPS_PUBLIC_URL`. Pliki wideo, pobrania i

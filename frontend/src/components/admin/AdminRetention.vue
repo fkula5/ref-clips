@@ -11,12 +11,12 @@ const labels = {
 }
 
 interface Video {
-  id: number; name: string; match_id: number; match: string; status: string; uploaded: string;
+  id: number; name: string; match_id: number | null; match: string; status: string; uploaded: string;
   expires: string; size: number; clips: number; pending: number; blocker: string | null
 }
 
 interface RetentionData {
-  days: number; min: number; max: number; page: number; pages: number; total: number;
+  days: number; min: number; max: number; warn_days: number; page: number; pages: number; total: number;
   last_run: string; last_summary: string; usage: Record<keyof typeof labels, number>;
   rejections: { id: number; date: string; name: string; filename: string; size: number; free: number }[];
   items: Video[]
@@ -32,10 +32,16 @@ const days = ref<number>()
 const recalculate = ref(false)
 const confirmRecalculate = ref(false)
 const confirmPurge = ref(false)
+const confirmClear = ref(false)
 const pending = ref<Video>()
 const notice = ref('')
 const formatter = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 2 })
 const size = (bytes: number) => `${formatter.format(bytes / 1024 ** 3)} GB`
+function fileSize(bytes: number) {
+  if (bytes >= 1024 ** 3) return size(bytes)
+  if (bytes >= 1024 ** 2) return `${formatter.format(bytes / 1024 ** 2)} MB`
+  return `${formatter.format(bytes / 1024)} KB`
+}
 
 watch(data, value => { if (value) days.value = value.days })
 
@@ -48,6 +54,11 @@ async function saveDays() {
   if (days.value === undefined) return
   await change('/admin/retention', { days: String(days.value), recalculate: recalculate.value ? '1' : '0' })
   confirmRecalculate.value = false
+}
+
+async function clearRejections() {
+  await change('/admin/retention/rejections/clear')
+  confirmClear.value = false
 }
 
 async function purge() {
@@ -83,21 +94,31 @@ async function purge() {
             </q-item>
           </q-list>
         </q-card-section>
-        <q-separator v-if="data.rejections.length" />
-        <q-card-section v-if="data.rejections.length">
-          <h3 class="text-h6">Przesyłanie odrzucone z braku miejsca</h3>
-          <q-list separator>
-            <q-item v-for="row in data.rejections" :key="row.id">
-              <q-item-section><q-item-label>{{ row.filename || 'Plik' }} · {{ row.name }}</q-item-label><q-item-label caption>{{ row.date }} · Rozmiar {{ size(row.size) }} · Wolne {{ size(row.free) }}</q-item-label></q-item-section>
-            </q-item>
-          </q-list>
-        </q-card-section>
       </q-card>
+      <q-banner v-if="data.rejections.length" id="odrzucone" class="notice-warning q-mb-lg" role="alert">
+        <strong>Brak miejsca na dysku.</strong> W ostatnich {{ data.warn_days }} dniach odrzucono uploady z tego powodu: {{ data.rejections.length }}.
+        Zwolnij miejsce (usuń pełne nagrania poniżej) albo skróć retencję.
+        <template #action>
+          <q-btn flat color="negative" label="Wyczyść wszystkie" :disable="saving" @click="confirmClear = true" />
+        </template>
+        <q-list separator class="q-mt-sm" aria-label="Odrzucone uploady">
+          <q-item v-for="row in data.rejections" :key="row.id" class="rejection-row">
+            <q-item-section>
+              <q-item-label>{{ row.filename || 'Plik' }} · {{ row.name || '—' }}</q-item-label>
+              <q-item-label caption>{{ row.date }} · Rozmiar {{ fileSize(row.size) }} · Wolne wtedy {{ fileSize(row.free) }}</q-item-label>
+            </q-item-section>
+            <q-item-section side>
+              <q-btn flat dense color="negative" label="Usuń" :aria-label="`Usuń wpis o odrzuconym pliku ${row.filename || ''}`" :disable="saving" @click="change(`/admin/retention/rejections/${row.id}/delete`)" />
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </q-banner>
       <h3 class="text-h6">Nagrania ({{ data.total }})</h3>
       <q-list v-if="data.items.length" bordered separator class="surface-panel rounded-borders">
         <q-item v-for="video in data.items" :key="video.id">
           <q-item-section>
-            <RouterLink :to="{ name: 'match-detail', params: { id: video.match_id } }">{{ video.match }}</RouterLink>
+            <RouterLink v-if="video.match_id" class="row-link" :to="{ name: 'match-detail', params: { id: video.match_id } }">{{ video.match }}</RouterLink>
+            <span v-else>{{ video.match }}</span>
             <q-item-label>{{ video.name }} · {{ video.status }} · {{ size(video.size) }}</q-item-label>
             <q-item-label caption>{{ video.clips }} klipów · {{ video.pending }} w kolejce · Wgrano {{ video.uploaded }} · Termin {{ video.expires || 'bez terminu' }}</q-item-label>
             <q-item-label v-if="video.blocker" caption>{{ video.blocker }}</q-item-label>
@@ -107,7 +128,12 @@ async function purge() {
       </q-list>
       <q-pagination v-if="data.pages > 1" class="q-mt-md" :model-value="data.page" :max="data.pages" boundary-numbers @update:model-value="page => router.replace({ query: { page: String(page) } })" />
     </template>
+    <ConfirmAction v-model="confirmClear" title="Wyczyścić listę odrzuconych uploadów?" message="Usuniemy wszystkie wpisy o odrzuconych uploadach. Ostrzeżenie zniknie." label="Wyczyść wszystkie" :busy="saving" @confirm="clearRejections" />
     <ConfirmAction v-model="confirmRecalculate" title="Przeliczyć istniejące terminy?" message="Nagrania po nowym terminie zostaną usunięte przy najbliższym sprzątaniu." label="Przelicz" :busy="saving" @confirm="saveDays" />
     <ConfirmAction v-if="pending" v-model="confirmPurge" title="Usunąć pełne nagranie?" :message="pending.name" label="Usuń nagranie" :busy="saving" @confirm="purge" />
   </section>
 </template>
+
+<style scoped>
+@media (pointer: coarse) { .row-link { display: inline-flex; align-items: center; min-height: 44px; } }
+</style>

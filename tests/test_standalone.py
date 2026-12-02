@@ -252,7 +252,7 @@ def test_upload_conversion_and_clip_page(world, db, tmp_path):
     assert video.original_path is None and not (config.DATA_DIR / "proxies" / f"{video.id}.mp4").exists()
     assert 3.5 < vid_duration(storage.local_path(clip.clip_path)) < 4.5
     state = referee.get(url + "/clip").json()
-    assert state == {"state": "ready", "clip_url": f"/clips/{clip.id}"}
+    assert state == {"state": "ready", "clip_id": clip.id, "clip_url": f"/clips/{clip.id}"}
     page = referee.get(f"/clips/{clip.id}").text
     assert "II liga" in page and 'id="clip-video"' in page and "Pobierz MP4" in page
     assert "II-liga_Sędzia_kroki_DW.mp4".replace("ę", "e") in page
@@ -288,7 +288,8 @@ def test_state_endpoint_reports_waiting_error_and_removal(world, db):
     assert client.get(url + "/clip").json()["state"] == "converting"
     clip.video.status, clip.video.error = "error", "boom"
     db.commit()
-    assert client.get(url + "/clip").json() == {"state": "error", "clip_url": f"/clips/{clip.id}", "message": "boom"}
+    assert client.get(url + "/clip").json() == {"state": "error", "clip_id": clip.id, "clip_url": f"/clips/{clip.id}",
+                                                "message": "boom"}
     uploads_clip = clip.id
     world["admin"][0].post(f"/clips/{uploads_clip}/delete")
     assert client.get(url + "/clip").status_code == 404

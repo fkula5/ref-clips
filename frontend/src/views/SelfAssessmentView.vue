@@ -56,7 +56,19 @@ function print() { window.print() }
   <q-page class="matches-page document-page">
     <q-btn flat label="Wróć" :to="back" />
     <header class="page-heading">
-      <div><h1>Samoocena</h1><p v-if="data" class="muted">{{ data.title }} · {{ data.author }} · {{ data.published ? 'Wysłana' : 'Szkic' }}</p></div>
+      <div>
+        <h1>Arkusz samooceny RC 2026/27</h1>
+        <p v-if="data" class="muted" id="sa-status">
+          {{ data.title }}<q-badge v-if="data.standalone" class="state-badge q-ml-xs" label="spoza systemu" /><br>
+          Autor: <strong>{{ data.author }}</strong><template v-if="data.mine"> (to Ty)</template>.
+          <template v-if="data.published">Wysłana {{ data.submitted_at }}.</template>
+          <template v-else>
+            <q-badge class="state-badge" data-status="queued" label="szkic" />
+            {{ editing ? 'Widoczny tylko dla Ciebie, dopóki go nie wyślesz. Szkic może być niepełny.' : 'Podgląd; widzisz go tylko Ty, dopóki go nie wyślesz.' }}
+            <template v-if="data.submitted_at">Wcześniej wysłana {{ data.submitted_at }}, przywrócona do edycji przez administratora.</template>
+          </template>
+        </p>
+      </div>
     </header>
     <LoadingSkeleton v-if="loading && !data" variant="detail" label="Ładowanie samooceny" />
     <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
@@ -66,17 +78,17 @@ function print() { window.print() }
         <q-btn v-if="editing" flat label="Podgląd" :to="{ name: 'self-assessment', params: { id: data.id, mode: '' } }" />
         <q-btn v-else-if="data.can_edit" color="primary" label="Edytuj szkic" :to="{ name: 'self-assessment', params: { id: data.id, mode: 'edit' } }" />
         <q-btn v-if="!editing" flat label="Pobierz PDF" :href="`${base}/pdf`" />
-        <q-btn v-if="!editing && data.published" flat label="Pobierz ZIP z klipami" :href="`${base}/zip`" />
+        <q-btn v-if="!editing && data.published" flat label="Pobierz ZIP (PDF + klipy)" :href="`${base}/zip`" />
         <q-btn v-if="!editing" flat label="Drukuj" @click="print" />
         <q-btn v-if="data.can_delete" flat color="negative" label="Usuń szkic" @click="confirmation = true" />
         <q-btn v-if="data.can_reopen" flat color="primary" label="Przywróć do edycji" :loading="saving" @click="reopen" />
       </div>
-      <q-form class="q-gutter-md" @submit="persist('save')">
+      <q-form class="form-stack" @submit="persist('save')">
         <q-card flat bordered>
           <q-card-section v-if="editing && !data.match_id" class="q-gutter-sm">
             <h2 class="text-h6">Mecz spoza systemu</h2>
             <q-input v-model="values.match_date" outlined type="date" stack-label label="Data meczu" />
-            <q-input v-for="field in data.header_fields" :key="field.key" v-model="values[field.key]" outlined :label="field.label" maxlength="200" :list="field.key === 'league' ? 'assessment-leagues' : undefined" />
+            <q-input v-for="field in data.header_fields" :key="field.key" v-model="values[field.key]" outlined :label="field.label" maxlength="200" :list="field.key === 'league' ? 'assessment-leagues' : undefined" :hint="field.key === 'assistant_referees' ? 'Opcjonalnie, dwa nazwiska po przecinku.' : undefined" />
             <datalist id="assessment-leagues"><option v-for="league in data.league_names" :key="league" :value="league" /></datalist>
           </q-card-section>
           <q-card-section v-else>
@@ -88,11 +100,14 @@ function print() { window.print() }
         <q-card flat bordered>
           <q-card-section>
             <h2 class="text-h6">Klipy</h2>
-            <p v-if="editing" class="muted">Do wysłania potrzeba co najmniej {{ data.min_clips }} opisanych klipów i odpowiedzi na wszystkie pytania.</p>
+            <p v-if="editing" class="muted">Do wysłania potrzeba {{ data.match_id ? '' : 'uzupełnionego nagłówka (asystenci są opcjonalni), ' }}co najmniej {{ data.min_clips }} klipów z opisami i odpowiedzi na wszystkie trzy pytania.
+              {{ data.match_id ? 'Wybierz klipy z tego meczu. Opis jest wstępnie skopiowany z klipu — zmiana dotyczy tylko tej samooceny, nie samego klipu. Klip, którego nie wycięto w aplikacji, dodasz ręcznie.' : 'Ten mecz nie jest w systemie, więc nazwę i opis każdego klipu wpisujesz sam(a).' }}</p>
             <p v-if="!data.rows.length" class="muted">Brak klipów w samoocenie.</p>
             <q-card v-for="(row, index) in data.rows" :key="row.id" flat bordered class="q-mb-sm">
               <q-card-section class="q-gutter-sm">
                 <strong>Klip {{ index + 1 }} · {{ row.manual ? 'Wpisany ręcznie' : row.name }}</strong>
+                <span v-if="!row.manual && row.time" class="muted"> {{ row.time }}</span>
+                <q-badge v-if="row.deleted" class="state-badge q-ml-xs" data-status="queued" label="klip został usunięty" />
                 <q-btn v-if="row.clip_id" flat dense color="primary" :label="`Otwórz klip ${row.time}`" :to="{ name: 'clip-detail', params: { id: row.clip_id } }" target="_blank" />
                 <q-input v-if="row.manual && editing" v-model="values[row.name_key]" outlined label="Nazwa klipu" maxlength="200" />
                 <p v-else-if="row.manual" class="q-mb-none">{{ values[row.name_key] }}</p>
@@ -106,6 +121,7 @@ function print() { window.print() }
                 </div>
               </q-card-section>
             </q-card>
+            <p v-if="editing && data.match_id && !data.available.length" class="muted">{{ data.rows.length ? 'Wszystkie klipy meczu są już w arkuszu.' : 'Ten mecz nie ma jeszcze klipów. Klipy powstają ze znaczników zaznaczonych w odtwarzaczu.' }}</p>
             <div v-if="editing" class="row items-center q-gutter-sm">
               <q-btn flat color="primary" label="Dodaj wiersz ręcznie" :disable="saving" @click="persist('manual')" />
               <q-select v-if="data.available.length" v-model="clipId" class="col" :options="data.available" option-value="id" emit-value map-options outlined dense label="Klip z meczu" />
@@ -134,5 +150,6 @@ function print() { window.print() }
 </template>
 
 <style scoped>
+.form-stack { display: grid; gap: 16px; }
 .preserve-lines { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75ch; }
 </style>

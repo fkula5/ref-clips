@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '../api/client'
 import { fetchClip } from '../api/clips'
@@ -10,6 +10,7 @@ import ClipDescriptionForm from '../components/clips/ClipDescriptionForm.vue'
 import ClipSharing from '../components/clips/ClipSharing.vue'
 import ClipSetPicker from '../components/clips/ClipSetPicker.vue'
 import ClipAdjust from '../components/clips/ClipAdjust.vue'
+import TagBadges from '../components/clips/TagBadges.vue'
 import ConfirmAction from '../components/common/ConfirmAction.vue'
 import { useSession } from '../composables/useSession'
 import type { ClipDetail } from '../types/api'
@@ -25,6 +26,11 @@ const editing = ref(false)
 const confirmDelete = ref(false)
 const savingAction = ref(false)
 const actionError = ref('')
+
+const backLabel = computed(() => !clip.value ? 'Mecze' : clip.value.standalone ? 'Wróć do klipów' : 'Wróć do meczu')
+const backTarget = computed(() => !clip.value ? { name: 'matches' }
+  : clip.value.standalone ? { name: 'clips', query: route.query }
+  : { name: 'match-detail', params: { id: clip.value.match.id } })
 
 watch(() => route.params.id, () => {
   editing.value = false
@@ -49,7 +55,7 @@ async function clipAction(action: 'recut' | 'delete') {
     if (String(current.id) !== route.params.id) return
     if (action === 'delete') {
       confirmDelete.value = false
-      await router.replace({ name: 'match-detail', params: { id: current.match.id } })
+      await router.replace(current.standalone ? { name: 'clips' } : { name: 'match-detail', params: { id: current.match.id } })
     } else {
       refresh.value++
     }
@@ -71,16 +77,13 @@ watch([() => route.params.id, () => route.query, refresh], async ([id, query], _
 
   try {
     const filters = new URLSearchParams()
-    for (const key of ['person', 'category_id', 'period', 'described', 'rating', 'group', 'since', 'video_id']) {
+    for (const key of ['person', 'category_id', 'period', 'described', 'rating', 'group', 'since', 'video_id', 'source']) {
       const value = query[key]
       if (typeof value === 'string') filters.set(key, value)
     }
+    for (const value of [query.tag ?? []].flat()) if (typeof value === 'string') filters.append('tag', value)
     const detail = await fetchClip(id, controller.signal, filters)
     if (controller.signal.aborted) return
-    if (detail.standalone) {
-      location.replace(`/clips/${detail.id}?view=classic`)
-      return
-    }
     clip.value = detail
   } catch (err) {
     if (controller.signal.aborted) return
@@ -109,8 +112,7 @@ watch(() => clip.value?.pending, (pending, _, onCleanup) => {
 <template>
   <q-page class="matches-page">
     <q-btn
-      flat dense color="primary" icon="arrow_back" :label="clip ? 'Wróć do meczu' : 'Mecze'" class="q-mb-lg"
-      :to="clip ? { name: 'match-detail', params: { id: clip.match.id } } : { name: 'matches' }"
+      flat dense color="primary" icon="arrow_back" :label="backLabel" class="q-mb-lg" :to="backTarget"
     />
     <LoadingSkeleton v-if="loading && !clip" variant="media" label="Ładowanie klipu" />
     <q-banner v-if="error" class="error-banner q-mb-md" role="alert">
@@ -120,17 +122,22 @@ watch(() => clip.value?.pending, (pending, _, onCleanup) => {
     <template v-if="clip">
       <header class="page-heading q-mt-md">
         <div>
-          <p class="muted">{{ clip.match.title }}</p>
-          <h1>Klip <span class="clip-heading-time">{{ clip.time }}</span></h1>
+          <template v-if="clip.standalone">
+            <p class="muted">Klip dodany bez meczu</p>
+            <h1>{{ clip.league || 'Klip bez meczu' }}</h1>
+          </template>
+          <template v-else>
+            <p class="muted">{{ clip.match.title }}</p>
+            <h1>Klip <span class="clip-heading-time">{{ clip.time }}</span></h1>
+          </template>
           <q-badge class="state-badge" :data-status="clip.status_key" :label="clip.status" />
         </div>
         <div class="row items-center q-gutter-sm">
           <q-btn flat round icon="refresh" aria-label="Odśwież klip" :disable="loading" @click="refresh++" />
-          <q-btn outline color="primary" label="Pełny widok klipu" :href="`/clips/${clip.id}?view=classic`" />
           <q-btn v-if="clip.can_delete" flat color="negative" label="Usuń klip" :disable="savingAction" @click="confirmDelete = true" />
         </div>
       </header>
-      <nav class="row q-gutter-sm q-mb-md" aria-label="Klipy w meczu">
+      <nav v-if="clip.previous || clip.next" class="row q-gutter-sm q-mb-md" aria-label="Klipy w meczu">
         <q-btn v-if="clip.previous" outline color="primary" :label="`Poprzedni klip · ${clip.previous.time}`" :to="{ name: 'clip-detail', params: { id: clip.previous.id }, query: route.query }" />
         <q-btn v-if="clip.next" outline color="primary" :label="`Następny klip · ${clip.next.time}`" :to="{ name: 'clip-detail', params: { id: clip.next.id }, query: route.query }" />
       </nav>
@@ -140,15 +147,20 @@ watch(() => clip.value?.pending, (pending, _, onCleanup) => {
           <q-btn flat label="Wytnij ponownie" :loading="savingAction" @click="clipAction('recut')" />
         </template>
       </q-banner>
+      <q-banner v-if="clip.standalone && clip.pending" class="notice-warning q-mb-md" role="status">
+        Trwa konwersja klipu{{ clip.convert_percent === null ? '' : `: ${clip.convert_percent}%` }}. Strona odświeży się sama.
+      </q-banner>
       <ClipPlayer :key="clip.stream_url ?? clip.id" :clip="clip" />
       <ClipAdjust v-if="clip.adjust" :key="`adjust-${clip.id}`" :id="clip.id" :range="clip.adjust" @saved="refresh++" />
       <q-card flat bordered class="q-my-lg">
         <q-card-section>
           <h2 class="text-h6 q-mb-sm">Opis akcji</h2>
           <dl class="clip-facts">
-            <div><dt>Kwarta</dt><dd><span class="info-time">{{ clip.period }}</span></dd></div>
+            <div v-if="clip.standalone"><dt>Liga</dt><dd>{{ clip.league || '—' }}</dd></div>
+            <div v-else><dt>Kwarta</dt><dd><span class="info-time">{{ clip.period }}</span></dd></div>
             <div v-if="clip.official"><dt>Sędzia</dt><dd class="info-person">{{ clip.official }}</dd></div>
             <div v-if="clip.category"><dt>Kategoria</dt><dd><span class="info-category">{{ clip.category }}</span></dd></div>
+            <div v-if="clip.tags.length"><dt>Tagi</dt><dd><TagBadges :tags="clip.tags" /></dd></div>
           </dl>
           <p v-if="clip.description" class="clip-description info-copy q-mb-none">{{ clip.description }}</p>
           <p v-else class="muted q-mb-none">{{ clip.described ? 'Brak opisu.' : 'Znacznik do opisania.' }}</p>

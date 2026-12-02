@@ -44,6 +44,8 @@ export interface SetItem {
   official: string
   category: string
   note: string
+  tags: { id: number; code: string; name: string }[]
+  standalone: boolean
 }
 
 export interface SetDetail extends SetInfo {

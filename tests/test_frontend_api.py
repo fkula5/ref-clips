@@ -217,7 +217,7 @@ def test_routes_that_serve_html_and_json_vary_on_accept(anon_client, client):
     assert "vary" not in anon_client.get("/static/app.css").headers
 
 
-def test_clips_without_a_match_are_flagged_and_have_no_editor_or_recording_link(db, make_client):
+def test_clips_without_a_match_are_flagged_and_have_their_own_editor_and_no_match_links(db, make_client):
     client, user = make_client("referee")
     clip = make_standalone_clip(db, user, description="Trening")
     match = make_match(db, created_by=user)
@@ -225,8 +225,9 @@ def test_clips_without_a_match_are_flagged_and_have_no_editor_or_recording_link(
     db.add(regular)
     db.commit()
     detail = client.get(f"{BASE}/clips/{clip.id}").json()
-    assert detail["standalone"] is True and detail["editor"] is None and detail["adjust"] is None
-    assert detail["recording_url"] is None
+    assert detail["standalone"] is True and detail["adjust"] is None and detail["league"] == "II liga"
+    assert detail["editor"]["standalone"] is True and detail["editor"]["header"]["levels"] == [{"value": "II liga", "label": "II liga"}]
+    assert detail["previous"] is None and detail["next"] is None and detail["recording_url"] is None
     library = {item["id"]: item for item in client.get(f"{BASE}/clips").json()["items"]}
     assert library[clip.id]["standalone"] is True
     assert client.get(f"{BASE}/clips/{regular.id}").json()["standalone"] is False
@@ -240,21 +241,18 @@ def test_carrier_matches_and_their_videos_are_not_pages(db, make_client):
     assert client.get(f"/api/videos/{clip.video_id}/state").status_code == 404
 
 
-def test_session_and_admin_tell_the_vue_app_which_pages_are_classic_only(make_client):
+def test_session_and_admin_tell_the_vue_app_what_the_user_may_open(make_client):
     admin, _ = make_client("admin")
     referee, _ = make_client("referee")
     coach, _ = make_client("coach")
     json = {"Accept": "application/json"}
     assert admin.get(BASE + "/session").json()["user"]["can_add_standalone_clip"] is True
-
-    def classic(client):
-        return [(item["id"], item["url"]) for item in client.get("/admin", headers=json).json()["classic"]]
-
-    assert classic(admin) == [("tags", "/admin/tags"), ("activity", "/admin/activity"), ("audit", "/admin/audit")]
-    assert classic(coach) == [("tags", "/admin/tags")]
+    assert referee.get(BASE + "/session").json()["user"]["can_add_standalone_clip"] is True
     assert referee.get("/admin", headers=json).status_code == 403
     sections = [item["id"] for item in admin.get("/admin", headers=json).json()["sections"]]
-    assert sections == ["users", "categories", "sheet-elements", "leagues", "retention"]
+    assert sections == ["users", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"]
+    assert [item["id"] for item in coach.get("/admin", headers=json).json()["sections"]] == [
+        "categories", "sheet-elements", "leagues", "tags"]
 
 
 def test_admin_rejection_actions_answer_json_for_the_vue_app(db, client):
@@ -269,3 +267,42 @@ def test_admin_rejection_actions_answer_json_for_the_vue_app(db, client):
     both = client.post("/admin/retention/rejections/clear", headers=json, follow_redirects=False)
     assert both.status_code == 200 and "1" in both.json()["notice"]
     assert client.get("/admin/retention", headers=json).json()["rejections"] == []
+
+
+def test_admin_json_does_not_present_a_clip_without_a_match_as_a_match(db, make_client):
+    from sqlalchemy import select
+    from app.models import League
+    from app.timeutil import utcnow
+    admin, _ = make_client("admin")
+    referee, referee_user = make_client("referee")
+    json = {"Accept": "application/json"}
+    clip = make_standalone_clip(db, referee_user, cut=False)
+    clip.video.expires_at = utcnow()
+    db.commit()
+    retention = admin.get("/admin/retention", headers=json).json()
+    row = next(item for item in retention["items"] if item["id"] == clip.video_id)
+    assert row["match_id"] is None and row["match"] == "Klip bez meczu · II liga"
+    leagues = {item["name"]: item for item in admin.get("/admin/leagues", headers=json).json()["items"]}
+    assert leagues["II liga"]["clips"] == 1 and leagues["II liga"]["used"] == 0
+    league = db.scalar(select(League).where(League.name == "II liga"))
+    refused = admin.post(f"/admin/leagues/{league.id}/delete", headers=json)
+    assert refused.status_code == 409 and "klipach bez meczu (1)" in refused.json()["detail"]
+
+
+def test_notification_context_for_a_clip_without_a_match(db, make_client):
+    from sqlalchemy import select
+    from app import groups
+    from app.models import GroupMember, Notification
+    coach, coach_user = make_client("coach")
+    referee, referee_user = make_client("referee")
+    group = groups.create_group(db, coach_user, "Grupa", "")
+    group.members.append(GroupMember(user_id=referee_user.id, role="referee"))
+    db.commit()
+    clip = make_standalone_clip(db, referee_user)
+    clip.described_at = clip.created_at
+    db.commit()
+    assert coach.post(f"/clips/{clip.id}/rating", data={"verdict": "incorrect", "comment": "x"},
+                      headers={"Accept": "application/json"}).status_code in (200, 201, 204)
+    assert db.scalar(select(Notification).where(Notification.recipient_id == referee_user.id)).clip_id == clip.id
+    items = referee.get("/notifications", headers={"Accept": "application/json"}).json()["items"]
+    assert items[0]["context"] == "klip bez meczu"

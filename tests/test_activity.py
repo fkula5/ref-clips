@@ -8,7 +8,7 @@ from app.db import SessionLocal
 from app.models import AuditEvent, Clip, Job, UploadSession
 from app.routers import uploads as uploads_router
 from app.storage import storage
-from app.timeutil import utcnow
+from app.timeutil import to_local, utcnow
 from tests.helpers import make_match, make_ready_video, make_upload, tus_create, tus_patch
 
 NOW = datetime(2026, 11, 20, 12, 0, 0)
@@ -75,7 +75,7 @@ def test_lists_uploads_with_progress_speed_and_state(client, admin, db, disk_roo
     assert "25%" in page and "10%" in page and "2 min temu" in page and "bezczynny" in page and "aktywny" in page
     assert f'/matches/{match.id}' in page and admin[1].name in page and "Anuluj" in page
     expires = uploads.expires_at(other)
-    assert expires.strftime("%d.%m.") in page
+    assert to_local(expires).strftime("%d.%m.") in page
     for secret in (active.id, other.id, done.id):
         assert secret not in page
 

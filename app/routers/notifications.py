@@ -35,7 +35,8 @@ def notification_list(request: Request, db: Session = Depends(get_db), user: Use
                 "id": item.id, "unread": item.is_unread, "date": local(item.created_at),
                 "actor": item.actor.name if item.actor else "Ktoś",
                 "kind": NOTIFICATION_KINDS[item.kind],
-                "context": (item.group.name if item.group else item.match.teams if item.match else
+                "context": (item.group.name if item.group else "klip bez meczu" if item.clip and item.clip.match.standalone
+                            else item.match.teams if item.match else
                             item.self_assessment.teams if item.self_assessment else ""),
                 "verdict": RATING_VERDICTS.get(item.verdict, ""),
             } for item in items],

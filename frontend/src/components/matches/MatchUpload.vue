@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Upload, DetailedError } from 'tus-js-client'
 import { ApiError, errorMessage, request } from '../../api/client'
+import { fetchUploadSpace } from '../../api/standalone'
+import type { UploadSpace } from '../../api/standalone'
 import { useSession } from '../../composables/useSession'
 import type { MatchDetail } from '../../types/api'
 import ConfirmAction from '../common/ConfirmAction.vue'
@@ -21,8 +23,29 @@ const status = ref('')
 const unfinished = ref('')
 const cancelling = ref(false)
 const confirmation = ref(false)
+const spaceNote = ref('')
 let active: Upload | undefined
 let attempt = 0
+
+const gb = (bytes: number) => `${(Math.floor(bytes / 1073741824 * 10) / 10).toString().replace('.', ',')} GB`
+
+// The server checks again when the upload is created; this only warns before a long transfer starts.
+function sizeProblem(selected: File, space: UploadSpace | null): string {
+  if (!space) return ''
+  if (selected.size > space.max_bytes) return `Plik ma ${gb(selected.size)}, a limit to ${gb(space.max_bytes)}. Podziel nagranie albo zmniejsz plik.`
+  const resumes = space.active && space.active.filename === selected.name && space.active.size === selected.size
+  if (!resumes && selected.size > space.acceptable_bytes) {
+    return `Plik ma ${gb(selected.size)}, a na serwerze zmieści się teraz plik do ${space.acceptable_label}. Spróbuj później albo zmniejsz plik.`
+  }
+  return ''
+}
+
+watch(file, async selected => {
+  spaceNote.value = ''
+  if (!selected) return
+  const space = await fetchUploadSpace().catch(() => null)
+  if (file.value === selected) spaceNote.value = space ? sizeProblem(selected, space) || space.note : ''
+})
 
 async function start() {
   const selected = file.value
@@ -34,8 +57,15 @@ async function start() {
     error.value = 'Rozmiar pliku przekracza limit albo plik jest pusty.'
     return
   }
-  const current = ++attempt
   uploading.value = true
+  const space = await fetchUploadSpace().catch(() => null)
+  const problem = sizeProblem(selected, space)
+  if (problem) {
+    error.value = problem
+    uploading.value = false
+    return
+  }
+  const current = ++attempt
   progress.value = 0
   const content = props.settings.periods.filter(period => periods.value.includes(period)).join(',') || 'full'
   const text = notes.value.trimEnd()
@@ -157,6 +187,7 @@ onBeforeUnmount(() => {
   <q-form class="q-gutter-sm q-mt-md" @submit="start">
     <h3 class="text-h6">Dodaj nagranie</h3>
     <q-file v-model="files" outlined multiple use-chips label="Pliki wideo" accept="video/*,.mkv,.mov,.mp4,.avi,.ts" :disable="uploading" />
+    <p v-if="spaceNote" class="text-warning q-mb-none" role="status">{{ spaceNote }}</p>
     <p v-if="file && files && files.length > 1" class="muted">Teraz przesyłasz {{ file.name }}. Wybierz ustawienia dla każdego pliku osobno.</p>
     <q-input v-model="label" outlined label="Etykieta (opcjonalnie)" maxlength="100" :disable="uploading" />
     <q-select v-model="periods" :options="settings.periods" outlined multiple use-chips label="Kwarty w pliku" hint="Jeśli nie wybierzesz kwart, nagranie zostanie zapisane jako cały mecz." :disable="uploading" />

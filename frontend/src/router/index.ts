@@ -9,6 +9,7 @@ const formerPaths = [
   ['mecze/:id(\\d+)/edycja', 'match-edit'],
   ['mecze/:id(\\d+)/opisywanie', 'describe-queue'],
   ['klipy', 'clips'],
+  ['klipy/nowy', 'standalone-new'],
   ['klipy/:id(\\d+)', 'clip-detail'],
   ['nagrania/:id(\\d+)', 'recording'],
   ['nagrania/:id(\\d+)/edycja', 'recording-edit'],
@@ -20,9 +21,10 @@ const formerPaths = [
   ['zestawy', 'sets'],
   ['zestawy/:id(\\d+)', 'set-detail'],
   ['zestawy/:id(\\d+)/klipy/:clipId(\\d+)', 'set-clip'],
-  ['administracja/:section(users|categories|sheet-elements|leagues|retention)?', 'administration'],
+  ['administracja/:section(users|categories|sheet-elements|leagues|tags|retention|activity|audit)?', 'administration'],
   ['arkusze/:id(\\d+)', 'sheet'],
   ['samooceny', 'self-assessments'],
+  ['samooceny/nowa', 'self-assessment-new'],
   ['samooceny/:id(\\d+)', 'self-assessment'],
   ['sedziowie/:id(\\d+)', 'referee'],
 ] as const
@@ -58,6 +60,7 @@ const router = createRouter({
         { path: 'matches/:id(\\d+)/edit', name: 'match-edit', component: () => import('../views/MatchFormView.vue'), meta: { title: 'Edycja meczu' } },
         { path: 'matches/:id(\\d+)/describe', name: 'describe-queue', component: () => import('../views/DescribeQueueView.vue'), meta: { title: 'Opisywanie znaczników' } },
         { path: 'clips/:id(\\d+)', name: 'clip-detail', component: () => import('../views/ClipDetailView.vue'), meta: { title: 'Szczegóły klipu' } },
+        { path: 'clips/new', name: 'standalone-new', component: () => import('../views/StandaloneNewView.vue'), meta: { title: 'Dodaj klip bez meczu' } },
         { path: 'clips', name: 'clips', component: () => import('../views/ClipsView.vue'), meta: { title: 'Klipy' } },
         { path: 'recordings/:id(\\d+)', name: 'recording', component: () => import('../views/RecordingView.vue'), meta: { title: 'Analiza nagrania' } },
         { path: 'recordings/:id(\\d+)/edit', name: 'recording-edit', component: () => import('../views/RecordingEditView.vue'), meta: { title: 'Edycja nagrania' } },
@@ -69,8 +72,9 @@ const router = createRouter({
         { path: 'training-sets', name: 'sets', component: () => import('../views/SetsView.vue'), meta: { title: 'Zestawy szkoleniowe' } },
         { path: 'training-sets/:id(\\d+)', name: 'set-detail', component: () => import('../views/SetDetailView.vue'), meta: { title: 'Zestaw szkoleniowy' } },
         { path: 'training-sets/:id(\\d+)/clips/:clipId(\\d+)', name: 'set-clip', component: () => import('../views/SetClipView.vue'), meta: { title: 'Klip szkoleniowy' } },
-        { path: 'admin/:section(users|categories|sheet-elements|leagues|retention)?', name: 'administration', component: () => import('../views/AdminView.vue'), meta: { title: 'Administracja' } },
+        { path: 'admin/:section(users|categories|sheet-elements|leagues|tags|retention|activity|audit)?', name: 'administration', component: () => import('../views/AdminView.vue'), meta: { title: 'Administracja' } },
         { path: 'sheets/:id(\\d+)/:mode(edit)?', name: 'sheet', component: () => import('../views/SheetView.vue'), meta: { title: 'Arkusz oceny' } },
+        { path: 'self-assessments/new', name: 'self-assessment-new', component: () => import('../views/SelfAssessmentNewView.vue'), meta: { title: 'Nowa samoocena' } },
         { path: 'self-assessments', name: 'self-assessments', component: () => import('../views/SelfAssessmentsView.vue'), meta: { title: 'Samooceny' } },
         { path: 'self-assessments/:id(\\d+)/:mode(edit)?', name: 'self-assessment', component: () => import('../views/SelfAssessmentView.vue'), meta: { title: 'Samoocena' } },
         { path: 'referees/:id(\\d+)', name: 'referee', component: () => import('../views/RefereeView.vue'), meta: { title: 'Profil sędziego' } },
@@ -82,14 +86,7 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 })
 
-// Pages served only by the classic interface: a full page load instead of the Vue shell.
-const classicPages = /^\/(?:admin\/(?:tags|activity|audit)|clips\/new|self-assessments\/new|share-links\/created)\/?$/
-
 router.beforeEach(async to => {
-  if (classicPages.test(to.path)) {
-    location.assign(to.fullPath)
-    return false
-  }
   if (to.name === 'connection-error' || to.meta.standalone) return
   const session = useSession()
   try {

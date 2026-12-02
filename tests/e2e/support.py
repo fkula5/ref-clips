@@ -398,6 +398,73 @@ class Server:
             return db.scalar(select(User).where(User.email == email))
 
 
+class VueServer(Server):
+    """The same app, database and worker, but 127.0.0.1 gets the Vue interface (REFCLIPS_VUE_HOSTS), built into
+    `dist` beforehand with `npm run build` in frontend/.
+    """
+
+    def __init__(self, workdir: Path, sample: Path, dist: Path):
+        super().__init__(workdir, sample)
+        self.dist = dist
+
+    def env(self) -> dict[str, str]:
+        return {**super().env(), "REFCLIPS_VUE_HOSTS": "127.0.0.1", "REFCLIPS_FRONTEND_DIST": str(self.dist)}
+
+    def add_upload(self, user: str, *, match_id: int | None = None, filename: str = "mecz.mp4", size: int = 10_000,
+                   offset: int = 2500, silent_minutes: float = 0.0, upload_id: str | None = None) -> str:
+        """An unfinished upload as the activity tab lists it (the part file is an empty placeholder)."""
+        from datetime import timedelta
+        from app import uploads
+        from app.models import UploadSession
+        from app.timeutil import utcnow
+        key = upload_id or f"e2e{time.monotonic_ns()}-{'a' * 20}"
+        with self.db() as db:
+            now = utcnow()
+            db.add(UploadSession(
+                id=key, user_id=self.users[user], match_id=match_id, filename=filename, size_bytes=size,
+                offset_bytes=offset, reserved_bytes=size, created_at=now - timedelta(minutes=silent_minutes + 5),
+                updated_at=now - timedelta(minutes=silent_minutes)))
+            db.commit()
+        part = self.data_dir / uploads.part_key(key)
+        part.parent.mkdir(parents=True, exist_ok=True)
+        part.touch()
+        return key
+
+    def upload_exists(self, upload_id: str) -> bool:
+        from app.models import UploadSession
+        with self.db() as db:
+            return db.get(UploadSession, upload_id) is not None
+
+    def add_rejections(self, count: int = 3) -> None:
+        from app.models import UploadRejection
+        from app.timeutil import utcnow
+        with self.db() as db:
+            db.add_all(UploadRejection(created_at=utcnow(), filename=f"odrzucony{i}.mp4", size_bytes=3_000_000_000,
+                                       free_bytes=1_000_000) for i in range(count))
+            db.commit()
+
+    def rejection_count(self) -> int:
+        from app.models import UploadRejection
+        with self.db() as db:
+            return db.query(UploadRejection).count()
+
+    def add_audit_events(self, label: str, count: int = 1, *, status: int = 200, action: str = "e2e.test") -> None:
+        from datetime import timedelta
+        from app.models import AuditEvent
+        from app.timeutil import utcnow
+        with self.db() as db:
+            now = utcnow()
+            db.add_all(AuditEvent(created_at=now - timedelta(seconds=i), user_label="", action=action, label=label,
+                                  target="", status_code=status, ip="127.0.0.1") for i in range(count))
+            db.commit()
+
+    def share_views(self, video_id: int) -> list[int]:
+        from app.models import ShareLink
+        with self.db() as db:
+            return [link.view_count for link in db.scalars(select(ShareLink).where(ShareLink.video_id == video_id)
+                                                           .order_by(ShareLink.id))]
+
+
 def press_together(page, key: str, times: int = 2) -> None:
     """Several key presses in one browser task (microseconds apart). Two separate `keyboard.press` calls
     are two round trips to the browser; on a loaded machine they can be over a second apart, more

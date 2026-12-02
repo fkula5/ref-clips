@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app import audit, config, logfilter, permissions, share
 from app.models import Clip, Comment, ShareLink, Video
 from app.storage import storage
-from app.timeutil import utcnow
+from app.timeutil import local, utcnow
 from tests.helpers import make_match, make_ready_video
 from tests.test_audit import events
 
@@ -353,17 +353,44 @@ def test_public_recording_filename_ignores_the_free_text_label(world):
     assert services.recording_filename(world.video, public=True) == "2026-10-28_Legia-Wisla_caly-mecz.mp4"
 
 
-def test_json_request_for_a_recording_link_hands_over_to_the_classic_page(world, anon_client):
+def test_json_request_for_a_recording_link_carries_what_the_page_shows_and_counts_the_visit_once(world, anon_client):
     link, code = make_code(world)
     r = anon_client.get(f"/s/{code}", headers={"Accept": "application/json"})
-    assert r.status_code == 200 and r.json() == {"recording": True}
+    assert r.status_code == 200
+    assert r.json() == {"recording": True, "title": world.match.title, "level": "II liga", "content": "cały mecz",
+                        "filename": "2026-10-28_Legia-Wisla_caly-mecz.mp4",
+                        "expires": local(link.expires_at), "fps": 25.0}
     assert r.headers["cache-control"] == "no-store" and "set-cookie" not in r.headers
     assert all(secret not in r.text for secret in SECRETS)
     world.db.refresh(link)
-    assert link.view_count == 0  # the classic page the client opens next counts the visit
-    assert anon_client.get(f"/s/{code}?view=classic").status_code == 200
+    assert link.view_count == 1  # the shell page does not count, the one JSON request does
+    anon_client.head(f"/s/{code}", headers={"Accept": "application/json"})
+    anon_client.get(f"/s/{code}/video/file")
     world.db.refresh(link)
     assert link.view_count == 1
+    anon_client.get(f"/s/{code}", headers={"Accept": "text/html"})  # the classic page counts its own visit
+    world.db.refresh(link)
+    assert link.view_count == 2
+
+
+@pytest.mark.parametrize("how", ["purged", "not_ready", "file_removed", "due"])
+def test_json_request_for_a_recording_that_is_gone_is_410_without_counting(world, anon_client, how):
+    link, code = make_code(world)
+    video = world.video
+    if how == "purged":
+        video.purged_at, video.proxy_path = utcnow(), None
+    elif how == "not_ready":
+        video.status = "error"
+    elif how == "file_removed":
+        storage.delete(video.proxy_path)
+    else:
+        video.expires_at = utcnow() - timedelta(minutes=1)
+    world.db.commit()
+    r = anon_client.get(f"/s/{code}", headers={"Accept": "application/json"})
+    assert r.status_code == 410 and share.VIDEO_PROBLEMS[share.video_problem(video)] in r.json()["detail"]
+    assert r.headers["cache-control"] == "no-store" and "set-cookie" not in r.headers
+    world.db.refresh(link)
+    assert link.view_count == 0
 
 
 @pytest.mark.parametrize("state", ["expired", "revoked"])
@@ -384,3 +411,89 @@ def test_revoking_a_recording_link_over_json_answers_204(world):
     assert r.status_code == 204
     world.db.refresh(link)
     assert link.revoked_at is not None
+
+
+# ---------- JSON for the Vue app ----------
+
+JSON = {"Accept": "application/json"}
+
+
+@pytest.mark.parametrize("who,status", [("admin", 201), ("coach", 201), ("other_coach", 201), ("author", 201),
+                                        ("crew", 201), ("other", 403), ("plain", 403)])
+def test_json_creation_returns_the_url_once_with_the_permission_matrix(world, who, status):
+    r = getattr(world, who).post(f"/share-links/videos/{world.video.id}", data={"days": "7"}, headers=JSON)
+    assert r.status_code == status
+    if status == 201:
+        code = r.json()["url"].rsplit("/", 1)[1]
+        assert r.json()["url"] == f"http://testserver/s/{code}" and len(code) == 43
+        assert r.headers["cache-control"] == "no-store" and r.headers["referrer-policy"] == "no-referrer"
+        assert "set-cookie" not in r.headers  # no cookie round trip: the page shows the url straight away
+        link = world.db.scalar(select(ShareLink))
+        assert link.video_id == world.video.id and link.expires_at > utcnow() + timedelta(days=6)
+    else:
+        assert world.db.scalar(select(ShareLink)) is None
+
+
+def test_json_creation_errors_are_json_and_need_session_and_csrf(world, anon_client):
+    assert anon_client.post(f"/share-links/videos/{world.video.id}", data={"days": "7"}, headers=JSON).status_code == 401
+    bad = world.coach.post(f"/share-links/videos/{world.video.id}", data={"days": "999"}, headers=JSON)
+    assert bad.status_code == 422 and "Wybierz ważność linku" in bad.json()["detail"]
+    world.video.status = "processing"
+    world.db.commit()
+    busy = world.coach.post(f"/share-links/videos/{world.video.id}", data={"days": "7"}, headers=JSON)
+    assert busy.status_code == 409 and "Nie można udostępnić nagrania" in busy.json()["detail"]
+    token = world.coach.headers.pop("X-CSRF-Token")
+    assert world.coach.post(f"/share-links/videos/{world.video.id}", data={"days": "7"}, headers=JSON).status_code == 403
+    world.coach.headers["X-CSRF-Token"] = token
+    assert world.db.scalar(select(ShareLink)) is None
+
+
+def test_match_json_offers_sharing_only_to_those_allowed_and_lists_active_links(world):
+    mine, code = make_code(world, user=world.coach_user)
+    other, _ = make_code(world, user=world.author_user)
+    expired, _ = make_code(world, user=world.coach_user)
+    expired.expires_at = utcnow() - timedelta(days=1)
+    revoked, _ = make_code(world, user=world.coach_user)
+    revoked.revoked_at = utcnow()
+    world.db.commit()
+    url = f"/api/frontend/matches/{world.match.id}"
+    for who in ("coach", "other_coach", "admin", "author", "crew"):
+        sharing = getattr(world, who).get(url).json()["videos"][0]["sharing"]
+        assert sharing["days"] == list(config.SHARE_DAYS) and sharing["default_days"] == config.SHARE_DEFAULT_DAYS, who
+        assert sharing["expires"] == (local(world.video.expires_at) if world.video.expires_at else None)
+        assert {link["id"] for link in sharing["links"]} == {mine.id, other.id}, who
+    for who in ("other", "plain"):
+        assert getattr(world, who).get(url).json()["videos"][0]["sharing"] is None, who
+    by_id = {link["id"]: link for link in world.coach.get(url).json()["videos"][0]["sharing"]["links"]}
+    assert by_id[mine.id]["can_revoke"] is True and by_id[other.id]["can_revoke"] is False
+    assert by_id[other.id]["creator"] == world.author_user.name and by_id[mine.id]["views"] == 0
+    assert world.admin.get(url).json()["videos"][0]["sharing"]["links"][0]["can_revoke"] is True
+    assert code not in world.coach.get(url).text  # the code exists only in the answer to the creation
+
+
+@pytest.mark.parametrize("case", ["purged", "processing"])
+def test_match_json_has_no_sharing_for_a_recording_that_is_not_ready(world, case):
+    if case == "purged":
+        world.video.purged_at, world.video.proxy_path = utcnow(), None
+    else:
+        world.video.status = "processing"
+    world.db.commit()
+    assert world.coach.get(f"/api/frontend/matches/{world.match.id}").json()["videos"][0]["sharing"] is None
+
+
+def test_revoke_json_follows_the_rules_for_recording_links(world, anon_client):
+    mine, code = make_code(world, user=world.coach_user)
+    assert world.other_coach.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 403
+    assert anon_client.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 401
+    assert anon_client.get(f"/s/{code}", headers=JSON).status_code == 200
+    assert world.coach.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 204
+    assert anon_client.get(f"/s/{code}", headers=JSON).status_code == 404
+    assert world.coach.get(f"/api/frontend/matches/{world.match.id}").json()["videos"][0]["sharing"]["links"] == []
+
+
+def test_creating_from_json_is_audited_without_the_code(world, db):
+    r = world.coach.post(f"/share-links/videos/{world.video.id}", data={"days": "7"}, headers=JSON)
+    code = r.json()["url"].rsplit("/", 1)[1]
+    rows = events(db)
+    assert [(e.action, e.target) for e in rows] == [("share.create_video", f"video {world.video.id}")]
+    assert code not in str([(e.label, e.target) for e in rows])
