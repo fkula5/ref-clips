@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -61,6 +62,22 @@ PUBLIC_URL = os.environ.get("REFCLIPS_PUBLIC_URL", "").rstrip("/")
 TRUST_PROXY = _flag("REFCLIPS_TRUST_PROXY")
 # Hidden in the MVP: clip boundary editing and ZIP export.
 ENABLE_V2_FEATURES = _flag("REFCLIPS_V2_FEATURES")
+
+
+def _hosts(name: str) -> frozenset[str]:
+    """Space or comma separated host names (no scheme, no port), compared case-insensitively."""
+    names = frozenset(part.lower().rstrip(".") for part in os.environ.get(name, "").replace(",", " ").split())
+    bad = sorted(n for n in names if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", n))
+    if bad:
+        raise ValueError(f"{name}: not a host name: {', '.join(bad)} (use bare names such as v2.example.com)")
+    return names
+
+
+# The Vue interface (app/frontend_dist) replaces the classic pages on these hosts only. The classic host
+# keeps the server-rendered UI. REFCLIPS_VUE_FRONTEND=1 turns Vue on for every host (local development).
+VUE_HOSTS = _hosts("REFCLIPS_VUE_HOSTS")
+FRONTEND_DIST = Path(os.environ.get("REFCLIPS_FRONTEND_DIST") or BASE_DIR / "app" / "frontend_dist")
+VUE_ALL_HOSTS = _flag("REFCLIPS_VUE_FRONTEND")
 
 GB = 1024 ** 3
 

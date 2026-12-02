@@ -180,7 +180,7 @@ for key in REFCLIPS_SITE REFCLIPS_COOKIE_SECURE REFCLIPS_TRUST_PROXY REFCLIPS_PU
 done
 
 # The edge proxy is a separate stack: without it nothing would serve the site, so stop before any change.
-# Also checks that REFCLIPS_SITE and REFCLIPS_REDIRECT_HOSTS render into a valid site file.
+# Also checks that REFCLIPS_SITE, REFCLIPS_EXTRA_HOSTS and REFCLIPS_REDIRECT_HOSTS render into a valid site file.
 export REFCLIPS_EDGE_DIR="$3"
 bash deploy/install-site.sh --check deploy/ref-clips.caddy .env
 

@@ -37,7 +37,7 @@ A note on `ufw`: ports published by Docker bypass the `ufw` rules. Here only the
 
 Caddy's `{$VAR}` placeholders would read the environment of the `edge-caddy` container, which does not have ref-clips' variables, so the site file is **rendered on the server** at every deploy (`deploy/deploy.sh` and `deploy/ci-entry.sh` both call `deploy/install-site.sh`):
 
-1. `deploy/render-site.sh` replaces `{$REFCLIPS_SITE}` and `{$REFCLIPS_REDIRECT_HOSTS}` in `deploy/ref-clips.caddy` with the values from `/opt/ref-clips/.env` (the second may be empty). `.env` is parsed, never sourced. `REFCLIPS_SITE` and every redirect host must be a plain host name (letters, digits, hyphens and dots, labels up to 63 characters); anything else (`a{b`, spaces, newlines, `*`) stops the deploy, so a wrong `.env` value cannot inject Caddy configuration;
+1. `deploy/render-site.sh` replaces `{$REFCLIPS_SITE}`, `{$REFCLIPS_EXTRA_HOSTS}` and `{$REFCLIPS_REDIRECT_HOSTS}` in `deploy/ref-clips.caddy` with the values from `/opt/ref-clips/.env` (the last two may be empty). `.env` is parsed, never sourced. `REFCLIPS_SITE` and every extra or redirect host must be a plain host name (letters, digits, hyphens and dots, labels up to 63 characters) and may appear only once; anything else (`a{b`, spaces, newlines, `*`, a repeated host) stops the deploy, so a wrong `.env` value cannot inject Caddy configuration;
 2. the result is written to a temporary dotfile in `/opt/edge/conf/sites/` and renamed to `ref-clips.caddy`; the previous file is kept as a backup until the reload succeeds;
 3. `/opt/edge/reload.sh` validates the whole edge configuration and reloads it gracefully. When validation or reload fails, the previous `ref-clips.caddy` is put back, the edge is reloaded again and the deploy fails. An unchanged file skips the reload;
 4. before any change the deploy checks that `/opt/edge/conf/sites` and the running `edge-caddy` container exist; otherwise it stops with a pointer to this document. `REFCLIPS_EDGE_DIR` overrides `/opt/edge` (on the server for `ci-entry.sh`, in the local environment for `deploy.sh`).
@@ -258,6 +258,27 @@ Production runs on `https://refclips.pl`; the apex is the canonical address and 
    - **Deploy:** `deploy.sh` reads `REFCLIPS_PUBLIC_URL` from the server's `.env`; `REFCLIPS_DEPLOY_HOST`, `DEPLOY_HOST` in CI and `deploy/known_hosts` keep using the server IP.
    - The permanent redirect is cached by browsers: to undo it, users would need to clear the cache, so keep the old hosts in `REFCLIPS_REDIRECT_HOSTS` only as long as you want them redirected.
 
+## A second host for the Vue interface (v2.refclips.pl)
+
+The same app, database and files can answer on a second host name with the Vue interface (`frontend/`) while `refclips.pl` keeps the classic one. Nothing else is deployed: the image already contains the compiled interface (`app/frontend_dist`, built in the `frontend-build` stage of the `Dockerfile`; `--build-arg WITH_FRONTEND=0` leaves it out, and then `REFCLIPS_VUE_HOSTS` must stay empty or the app refuses to start).
+
+1. **DNS:** an `A` record (and `AAAA` if the server has an IPv6 address) for `v2.refclips.pl` pointing to the server IP; check `dig +short v2.refclips.pl`.
+2. **`/opt/ref-clips/.env`:**
+
+   ```
+   REFCLIPS_EXTRA_HOSTS=v2.refclips.pl
+   REFCLIPS_VUE_HOSTS=v2.refclips.pl
+   ```
+
+   `REFCLIPS_EXTRA_HOSTS` makes the edge Caddy serve the host from the same block as `REFCLIPS_SITE` (same headers, log redaction and upload limits, no redirect). `REFCLIPS_VUE_HOSTS` (space or comma separated, no port, case-insensitive) is the app's list of hosts that get the Vue interface. `REFCLIPS_PUBLIC_URL` stays `https://refclips.pl`: share links, invitations, password-reset mails and the digest keep pointing at the classic site.
+3. **Apply** as under "Own domain", step 3: `bash deploy/install-site.sh deploy/ref-clips.caddy .env`, then `docker compose up -d` (the app reads `.env` only when created). The next deploy renders the site file by itself.
+4. **Check:** `curl -sI https://v2.refclips.pl/health` gives `200`; `curl -s -H 'Accept: text/html' https://v2.refclips.pl/matches` returns the Vue page (`<div id="app">`), while the same request to `https://refclips.pl/matches` returns the login redirect or the classic page; `curl -sI -H 'Accept: text/html' https://v2.refclips.pl/admin/tags` is not the Vue page.
+5. **Behaviour:**
+   - **Accounts and sessions** are the same, but cookies are per host, so everyone signs in once on `v2.refclips.pl` too. No cookie sets a `Domain`, and the CSRF token is checked against the session, not against the host. Anyone who can log in may use v2.
+   - **Pages the Vue interface does not have** stay server-rendered on the same host and are linked from the menu or from the relevant screen (tags, live activity and activity log in the admin tabs, clips without a match, recording share links via "Pełny widok meczu", ZIP export when enabled). The Vue shell only answers the routes it implements; `?view=classic` opens any page in the classic interface.
+   - To go back, remove `REFCLIPS_VUE_HOSTS` (and `REFCLIPS_EXTRA_HOSTS`) from `.env` and run `docker compose up -d`; `v2` then shows the classic interface or, without the host in Caddy, nothing.
+   - `deploy/check-log-leaks.sh` needs no change: the extra host shares the log filter of the block, so `/s/<code>`, `/set-password/<token>`, `/watch/<id>` and `/unsubscribe/<token>` are redacted for both hosts.
+
 ## Other sites on this server
 
 Other applications on this VPS (e.g. the quiz in `/opt/quiz`) use the same edge proxy and need nothing from this repository:
@@ -266,7 +287,7 @@ Other applications on this VPS (e.g. the quiz in `/opt/quiz`) use the same edge 
 - the site's container joins the external network `edge` (`external: true` in its compose file) with a unique alias, and its `.caddy` file proxies to that alias, e.g. `reverse_proxy quiz:3000`; `app` is the only ref-clips container on that network, `worker` and the database stay private,
 - after adding or changing a file: `/opt/edge/reload.sh` (validates the whole configuration, then reloads gracefully; a broken file is rejected and the old config keeps running).
 
-Do not reuse the hosts from `REFCLIPS_SITE` / `REFCLIPS_REDIRECT_HOSTS` in another site file. The edge stack itself (Caddy version, global timeouts): [vps-edge](https://github.com/fkula5/vps-edge).
+Do not reuse the hosts from `REFCLIPS_SITE` / `REFCLIPS_EXTRA_HOSTS` / `REFCLIPS_REDIRECT_HOSTS` in another site file. The edge stack itself (Caddy version, global timeouts): [vps-edge](https://github.com/fkula5/vps-edge).
 
 ## Moving from the bundled Caddy to the shared edge proxy
 

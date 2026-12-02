@@ -54,11 +54,49 @@ def test_everything_but_the_placeholders_is_kept(tmp_path):
     r = render(tmp_path, "REFCLIPS_SITE=refclips.pl\nREFCLIPS_REDIRECT_HOSTS=\"www.refclips.pl\"\n")
     template = TEMPLATE.read_text()
     expected = (
-        template.replace("{$REFCLIPS_SITE} {$REFCLIPS_REDIRECT_HOSTS}", "refclips.pl www.refclips.pl").replace("{$REFCLIPS_SITE}", "refclips.pl")
+        template.replace("{$REFCLIPS_SITE} {$REFCLIPS_EXTRA_HOSTS} {$REFCLIPS_REDIRECT_HOSTS}", "refclips.pl www.refclips.pl")
+        .replace("{$REFCLIPS_SITE} {$REFCLIPS_EXTRA_HOSTS}", "refclips.pl").replace("{$REFCLIPS_SITE}", "refclips.pl")
     )
     assert r.stdout.split("\n", 1)[1] == expected
     for fragment in ("request_body @tus {\n\t\tmax_size 64MB", "max_size 220MB", "max_size 10MB", "flush_interval -1", "dial_timeout 5s", "format filter"):
         assert fragment in r.stdout
+
+
+def test_extra_hosts_are_served_by_the_block_and_not_redirected(tmp_path):
+    r = render(tmp_path, 'REFCLIPS_SITE=refclips.pl\nREFCLIPS_EXTRA_HOSTS="v2.refclips.pl staging.refclips.pl"\n'
+                         'REFCLIPS_REDIRECT_HOSTS="www.refclips.pl"\n')
+    assert r.returncode == 0, r.stderr
+    assert header_line(r.stdout) == "refclips.pl v2.refclips.pl staging.refclips.pl www.refclips.pl {"
+    assert "@other_host not host refclips.pl v2.refclips.pl staging.refclips.pl\n" in r.stdout
+    assert "redir @other_host https://refclips.pl{uri} 308" in r.stdout
+    assert "{$" not in r.stdout
+    for fragment in ("max_size 64MB", "max_size 220MB", "max_size 10MB", "format filter", "frame-ancestors 'self'"):
+        assert fragment in r.stdout
+
+
+def test_extra_hosts_without_redirect_hosts(tmp_path):
+    r = render(tmp_path, "REFCLIPS_SITE=refclips.pl\nREFCLIPS_EXTRA_HOSTS=v2.refclips.pl\n")
+    assert r.returncode == 0, r.stderr
+    assert header_line(r.stdout) == "refclips.pl v2.refclips.pl {"
+    assert "@other_host not host refclips.pl v2.refclips.pl\n" in r.stdout
+
+
+@pytest.mark.parametrize("hosts", ["a{b", "ok.pl evil.pl}", "*", "ok.pl;rm", "http://x.pl", "ok.pl {", "-bad.pl", "ok.pl\tx.pl"])
+def test_bad_extra_host_is_rejected(tmp_path, hosts):
+    r = render(tmp_path, f'REFCLIPS_SITE=refclips.pl\nREFCLIPS_EXTRA_HOSTS="{hosts}"\n')
+    assert r.returncode == 1 and r.stdout == ""
+    assert "REFCLIPS_EXTRA_HOSTS" in r.stderr
+
+
+@pytest.mark.parametrize("env_text", [
+    "REFCLIPS_SITE=refclips.pl\nREFCLIPS_EXTRA_HOSTS=refclips.pl\n",
+    "REFCLIPS_SITE=refclips.pl\nREFCLIPS_EXTRA_HOSTS=v2.refclips.pl\nREFCLIPS_REDIRECT_HOSTS=V2.refclips.pl\n",
+    "REFCLIPS_SITE=refclips.pl\nREFCLIPS_EXTRA_HOSTS=\"v2.refclips.pl v2.refclips.pl\"\n",
+])
+def test_a_host_listed_twice_is_rejected(tmp_path, env_text):
+    r = render(tmp_path, env_text)
+    assert r.returncode == 1 and r.stdout == ""
+    assert "powtórzony" in r.stderr
 
 
 @pytest.mark.parametrize("site", ["a{b", "a b", "a.b;", "-a.b", "a-.b", "a..b", ".a.b", "a.b.", "a.b/c", "a.b:443", "https://a.b", "", "ü.pl", "a" * 64 + ".pl", "$(id).pl", "a.b}"])
@@ -113,11 +151,12 @@ def test_unresolved_placeholder_is_an_error(tmp_path):
 def test_the_template_is_a_site_block_only():
     text = TEMPLATE.read_text()
     code = [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    assert code[0] == "{$REFCLIPS_SITE} {$REFCLIPS_REDIRECT_HOSTS} {"
+    assert code[0] == "{$REFCLIPS_SITE} {$REFCLIPS_EXTRA_HOSTS} {$REFCLIPS_REDIRECT_HOSTS} {"
     assert not any(line.startswith("import") for line in code)
     assert "servers {" not in text
     assert "reverse_proxy ref-clips-app:8000" in text and "app:8000" not in text.replace("ref-clips-app:8000", "")
-    assert re.findall(r"\{\$(\w+)\}", text) and set(re.findall(r"\{\$(\w+)\}", text)) == {"REFCLIPS_SITE", "REFCLIPS_REDIRECT_HOSTS"}
+    assert re.findall(r"\{\$(\w+)\}", text) and set(re.findall(r"\{\$(\w+)\}", text)) == {
+        "REFCLIPS_SITE", "REFCLIPS_EXTRA_HOSTS", "REFCLIPS_REDIRECT_HOSTS"}
 
 
 # --- compose layout -----------------------------------------------------------------------------------

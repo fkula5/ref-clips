@@ -1,6 +1,6 @@
-# Tests: run on every PR to main and manually (workflow_dispatch).
-# Job names (`unit`, `e2e`) are stable because they are set as required checks of the main protection
-# (docs/ci-cd.md). No `paths:` or other filters that would skip the workflow: a skipped required check
+# Tests (Python unit, browser e2e, Vue build): run on every PR to main and manually (workflow_dispatch).
+# Job names (`unit`, `e2e`, and `frontend` once it is added there) are stable because they are set as required
+# checks of the main protection (docs/ci-cd.md). No `paths:` or other filters that would skip the workflow: a skipped required check
 # would hang as "pending" and block the merge.
 #
 # release.yml also uses workflow_dispatch for the release PR: a PR created by GITHUB_TOKEN does not
@@ -108,4 +108,37 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
             -f state="$STATE" -f context="e2e" \
             -f description="Testy interfejsu na gałęzi PR-a wydania (uruchomione ręcznie)" \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.23.0"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Zainstaluj zależności (bez skryptów instalacyjnych)
+        working-directory: frontend
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Typy i budowa interfejsu Vue
+        working-directory: frontend
+        run: npm run build
+      - name: Zgłoś wynik jako status commita (tylko PR wydania)
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'release-please--') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state="$STATE" -f context="frontend" \
+            -f description="Budowa interfejsu Vue na gałęzi PR-a wydania (uruchomione ręcznie)" \
             -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null

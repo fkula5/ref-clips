@@ -1,0 +1,271 @@
+from app.models import Clip, Comment, Rating
+from app.storage import storage
+from tests.helpers import PASSWORD, make_match, make_ready_video, make_standalone_clip, make_user
+
+
+BASE = "/api/frontend"
+
+
+def test_anonymous_session_and_matches_require_login(anon_client):
+    for path in ("/session", "/matches", "/matches/1", "/clips/1"):
+        response = anon_client.get(BASE + path)
+        assert response.status_code == 401
+        assert response.headers["content-type"].startswith("application/json")
+
+
+def test_login_csrf_session_and_logout(anon_client, db):
+    user = make_user(db)
+    credentials = {"email": user.email, "password": PASSWORD}
+    assert anon_client.post(BASE + "/login", data=credentials).status_code == 403
+    bootstrap = anon_client.get(BASE + "/csrf")
+    assert bootstrap.headers["Cache-Control"] == "no-store"
+    headers = {"X-CSRF-Token": bootstrap.json()["csrf_token"]}
+    invalid = anon_client.post(BASE + "/login", data={**credentials, "password": "wrong"}, headers=headers)
+    assert invalid.status_code == 401
+    response = anon_client.post(BASE + "/login", data=credentials, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["user"]["id"] == user.id
+    assert "password_hash" not in response.text
+    session = anon_client.get(BASE + "/session")
+    assert session.json()["csrf_token"] == response.json()["csrf_token"]
+    assert session.headers["Cache-Control"] == "no-store"
+    assert anon_client.post(BASE + "/logout").status_code == 403
+    assert anon_client.post(BASE + "/logout", headers=headers).status_code == 403
+    assert anon_client.post(BASE + "/logout", headers={"X-CSRF-Token": session.json()["csrf_token"]}).status_code == 204
+    assert anon_client.get(BASE + "/session").status_code == 401
+
+
+def test_matches_filters_and_pagination(make_client, db):
+    client, user = make_client("referee")
+    own = make_match(db, created_by=user)
+    make_match(db)
+    response = client.get(BASE + "/matches?mine=1")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 1
+    assert data["items"][0]["id"] == own.id
+    assert data["items"][0]["teams"] == "Legia – Wisła"
+    assert data["items"][0]["officials"][0]["name"]
+    assert data["items"][0]["state"]["label"]
+    assert response.headers["Cache-Control"] == "no-store"
+    assert client.get(BASE + "/matches?date_from=2027-01-01").json()["total"] == 0
+    assert client.get(BASE + "/matches?level=Nieistniejąca").json()["total"] == 0
+    assert client.get(BASE + "/matches?date_from=bad").json()["errors"]
+    assert client.get(BASE + "/matches?page=999").json()["page"] == 1
+
+
+def test_match_detail_scopes_clips_and_preserves_recording_permissions(db, make_client):
+    client, _ = make_client("referee")
+    match = make_match(db)
+    other = make_match(db)
+    video = make_ready_video(db, match)
+    other_video = make_ready_video(db, other)
+    clip = Clip(match_id=match.id, video_id=video.id, time_sec=74, description="Kontakt")
+    db.add_all([clip, Clip(match_id=other.id, video_id=other_video.id, time_sec=80)])
+    db.commit()
+
+    response = client.get(f"{BASE}/matches/{match.id}?page=99")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == match.id
+    assert data["videos"][0]["can_play"] is True
+    assert data["can_edit"] is False
+    assert data["can_upload"] is False
+    assert data["clips"]["page"] == 1
+    assert [item["id"] for item in data["clips"]["items"]] == [clip.id]
+    assert "proxy_path" not in data["videos"][0]
+
+    video.purged_at = match.created_at
+    db.commit()
+    assert client.get(f"{BASE}/matches/{match.id}").json()["videos"][0]["can_play"] is False
+    assert client.get(f"{BASE}/matches/99999").status_code == 404
+
+
+def test_clip_detail_exposes_feedback_and_only_available_media(db, make_client):
+    client, user = make_client("coach")
+    match = make_match(db)
+    recording = make_ready_video(db, match)
+    clip = Clip(match_id=match.id, video_id=recording.id, time_sec=74, status="queued")
+    db.add(clip)
+    db.flush()
+    db.add_all([
+        Rating(clip_id=clip.id, coach_id=user.id, verdict="correct", comment="Dobra decyzja."),
+        Comment(clip_id=clip.id, author_id=user.id, body="Sprawdź ustawienie.\nDruga linia."),
+    ])
+    db.commit()
+    url = f"{BASE}/clips/{clip.id}"
+    response = client.get(url)
+    assert response.headers["Cache-Control"] == "no-store"
+    data = response.json()
+    assert data["stream_url"] is None
+    assert data["status_key"] == "queued"
+    assert data["unavailable"] is False
+    assert data["recording_url"] == f"/videos/{recording.id}?t=74.0"
+    assert data["ratings"][0]["verdict"] == "prawidłowa"
+    assert data["comments"][0]["text"] == "Sprawdź ustawienie.\nDruga linia."
+
+    clip.status = "cut"
+    clip.clip_path = f"clips/{clip.id}.mp4"
+    clip.clip_version = 2
+    db.commit()
+    assert client.get(url).json()["unavailable"] is True
+    with storage.open_write(clip.clip_path) as file:
+        file.write(b"test clip")
+    assert client.get(url).json()["stream_url"] == f"/clips/{clip.id}/file?v=2"
+    assert client.get(f"{BASE}/clips/99999").status_code == 404
+
+
+def test_vue_writes_use_existing_match_and_feedback_rules(db, make_client):
+    coach, user = make_client("coach")
+    referee, _ = make_client("referee")
+    json = {"Accept": "application/json"}
+    form = coach.get("/matches/new", headers=json).json()["values"]
+    response = coach.post("/matches", data=form, headers=json)
+    assert response.status_code == 422
+    assert isinstance(response.json()["detail"], str)
+    form.update(cc_name="Anna Nowak", u1_name="Ewa Nowak", team_a_name="Legia")
+    response = coach.post("/matches", data=form, headers=json)
+    assert response.status_code == 201
+    match_id = response.json()["id"]
+    assert coach.get(f"/matches/{match_id}/edit", headers=json).json()["values"]["team_a_name"] == "Legia"
+    assert referee.get(f"/matches/{match_id}/edit", headers=json).status_code == 403
+    match = make_match(db, created_by=user)
+    video = make_ready_video(db, match)
+    clip = Clip(match_id=match.id, video_id=video.id, time_sec=60)
+    db.add(clip)
+    db.commit()
+    assert referee.post(f"/clips/{clip.id}/rating", data={"verdict": "correct"}, headers=json).status_code == 403
+    assert coach.post(f"/clips/{clip.id}/rating", data={"verdict": "correct"}, headers=json).status_code == 204
+    assert coach.post(f"/clips/{clip.id}/comments", data={"body": "Sprawdź decyzję."}, headers=json).status_code == 204
+    library = coach.get(f"{BASE}/clips?match_id={match.id}&rating=correct").json()
+    assert [item["id"] for item in library["items"]] == [clip.id]
+    assert library["items"][0]["comments"] == 1
+
+
+def test_vue_notes_preview_and_commit(db, make_client):
+    coach, user = make_client("coach")
+    match = make_match(db, created_by=user)
+    video = make_ready_video(db, match)
+    preview = coach.post(f"/api/videos/{video.id}/notes/preview", json={"text": "1:14 kontakt\n99:00 poza"})
+    assert preview.status_code == 200
+    assert [row["in_range"] for row in preview.json()["rows"]] == [True, False]
+    saved = coach.post(
+        f"/videos/{video.id}/notes/commit",
+        data={"count": "2", "include_0": "1", "time_0": "1:14", "desc_0": "Kontakt"},
+        headers={"Accept": "application/json"},
+    )
+    assert saved.json() == {"created": 1, "skipped": 0}
+    assert coach.get(f"/api/videos/{video.id}/state").json()["clips"][0]["description"] == "Kontakt"
+
+
+def test_vue_training_and_assessment_workflows_keep_access_controls(db, make_client):
+    coach, user = make_client("coach")
+    outsider, _ = make_client("referee")
+    json_headers = {"Accept": "application/json"}
+    group = coach.post("/groups", data={"name": "Sędziowie"}, headers=json_headers).json()["id"]
+    assert outsider.get(f"/groups/{group}", headers=json_headers).status_code == 404
+    assert coach.get(f"/groups/{group}/review", headers=json_headers).json()["items"] == []
+    training_set = coach.post("/sets", data={"name": "Szkolenie"}, headers=json_headers).json()["id"]
+    assert coach.post(f"/sets/{training_set}/groups", data={"group_id": str(group)}, headers=json_headers).is_success
+    assert coach.get(f"/groups/{group}", headers=json_headers).json()["pinned"][0]["id"] == training_set
+    assert outsider.get(f"/sets/{training_set}", headers=json_headers).json()["can_edit"] is False
+
+    match = make_match(db, created_by=user)
+    response = coach.post(f"/matches/{match.id}/sheets", headers=json_headers)
+    assert response.is_success
+    sheet_id = response.json()["id"]
+    sheet = coach.get(f"/sheets/{sheet_id}/edit", headers=json_headers).json()
+    assert sheet["columns"] and sheet["can_edit"]
+    assert outsider.get(f"/sheets/{sheet_id}", headers=json_headers).status_code == 404
+    own = outsider.post("/self-assessments/new", headers=json_headers).json()["id"]
+    assessment = outsider.get(f"/self-assessments/{own}/edit", headers=json_headers).json()
+    assert assessment["match_id"] is None and assessment["questions"]
+    assert coach.get(f"/self-assessments/{own}", headers=json_headers).status_code == 404
+
+
+def test_vue_admin_data_excludes_credentials_and_uses_role_gates(admin, make_client):
+    administrator, _ = admin
+    referee, _ = make_client("referee")
+    headers = {"Accept": "application/json"}
+    assert referee.get("/admin/users", headers=headers).status_code == 403
+    response = administrator.get("/admin/users", headers=headers)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert all("password_hash" not in row for row in response.json()["items"])
+    assert administrator.get("/admin/categories", headers=headers).json()["items"]
+    assert "usage" in administrator.get("/admin/retention", headers=headers).json()
+
+
+def test_csrf_bootstrap_reuses_the_cookie_so_other_tabs_keep_working(anon_client, db):
+    first = anon_client.get(BASE + "/csrf")
+    assert first.cookies.get("rc_csrf") == first.json()["csrf_token"]
+    classic_form_token = anon_client.cookies.get("rc_csrf")
+    second = anon_client.get(BASE + "/csrf")
+    assert second.json() == first.json()
+    assert "set-cookie" not in second.headers
+    assert anon_client.cookies.get("rc_csrf") == classic_form_token
+    user = make_user(db)
+    login = anon_client.post("/login", data={"email": user.email, "password": PASSWORD, "csrf_token": classic_form_token},
+                             follow_redirects=False)
+    assert login.status_code == 303
+
+
+def test_routes_that_serve_html_and_json_vary_on_accept(anon_client, client):
+    for response in (anon_client.get("/login"), anon_client.get(BASE + "/session"), client.get("/health"),
+                     client.get("/matches/new", headers={"Accept": "application/json"})):
+        assert "accept" in response.headers.get("vary", "").lower()
+    assert "vary" not in anon_client.get("/static/app.css").headers
+
+
+def test_clips_without_a_match_are_flagged_and_have_no_editor_or_recording_link(db, make_client):
+    client, user = make_client("referee")
+    clip = make_standalone_clip(db, user, description="Trening")
+    match = make_match(db, created_by=user)
+    regular = Clip(match_id=match.id, video_id=make_ready_video(db, match).id, time_sec=5)
+    db.add(regular)
+    db.commit()
+    detail = client.get(f"{BASE}/clips/{clip.id}").json()
+    assert detail["standalone"] is True and detail["editor"] is None and detail["adjust"] is None
+    assert detail["recording_url"] is None
+    library = {item["id"]: item for item in client.get(f"{BASE}/clips").json()["items"]}
+    assert library[clip.id]["standalone"] is True
+    assert client.get(f"{BASE}/clips/{regular.id}").json()["standalone"] is False
+
+
+def test_carrier_matches_and_their_videos_are_not_pages(db, make_client):
+    client, user = make_client("admin")
+    clip = make_standalone_clip(db, user)
+    assert client.get(f"{BASE}/matches/{clip.match_id}").status_code == 404
+    assert client.get(f"{BASE}/matches").json()["total"] == 0
+    assert client.get(f"/api/videos/{clip.video_id}/state").status_code == 404
+
+
+def test_session_and_admin_tell_the_vue_app_which_pages_are_classic_only(make_client):
+    admin, _ = make_client("admin")
+    referee, _ = make_client("referee")
+    coach, _ = make_client("coach")
+    json = {"Accept": "application/json"}
+    assert admin.get(BASE + "/session").json()["user"]["can_add_standalone_clip"] is True
+
+    def classic(client):
+        return [(item["id"], item["url"]) for item in client.get("/admin", headers=json).json()["classic"]]
+
+    assert classic(admin) == [("tags", "/admin/tags"), ("activity", "/admin/activity"), ("audit", "/admin/audit")]
+    assert classic(coach) == [("tags", "/admin/tags")]
+    assert referee.get("/admin", headers=json).status_code == 403
+    sections = [item["id"] for item in admin.get("/admin", headers=json).json()["sections"]]
+    assert sections == ["users", "categories", "sheet-elements", "leagues", "retention"]
+
+
+def test_admin_rejection_actions_answer_json_for_the_vue_app(db, client):
+    from app.models import UploadRejection
+    from app.timeutil import utcnow
+    json = {"Accept": "application/json"}
+    rows = [UploadRejection(created_at=utcnow(), filename=f"plik{i}.mp4", size_bytes=10, free_bytes=1) for i in range(2)]
+    db.add_all(rows)
+    db.commit()
+    one = client.post(f"/admin/retention/rejections/{rows[0].id}/delete", headers=json, follow_redirects=False)
+    assert one.status_code == 200 and one.json()["target"] == "/admin/retention"
+    both = client.post("/admin/retention/rejections/clear", headers=json, follow_redirects=False)
+    assert both.status_code == 200 and "1" in both.json()["notice"]
+    assert client.get("/admin/retention", headers=json).json()["rejections"] == []

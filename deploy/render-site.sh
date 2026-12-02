@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Renders deploy/ref-clips.caddy for the shared edge proxy: replaces the {$REFCLIPS_SITE} and
-# {$REFCLIPS_REDIRECT_HOSTS} placeholders with the values from .env and prints the result.
+# Renders deploy/ref-clips.caddy for the shared edge proxy: replaces the {$REFCLIPS_SITE},
+# {$REFCLIPS_EXTRA_HOSTS} and {$REFCLIPS_REDIRECT_HOSTS} placeholders with the values from .env and prints the
+# result. Extra hosts are served by the same block (e.g. v2.refclips.pl, the Vue interface); redirect hosts
+# answer with a redirect to the site. A name may appear only once across the three settings.
 # The edge Caddy has no access to ref-clips' .env, so Caddy's own {$VAR} expansion cannot be used.
 #
 # Usage: deploy/render-site.sh TEMPLATE ENV_FILE
@@ -26,22 +28,36 @@ env_value() {
   printf '%s' "$v"
 }
 
-# render_site TEMPLATE SITE REDIRECT_HOSTS (space-separated, may be empty)
+# hosts_of NAME VALUE: validates a space-separated host list and prints the hosts, one per line.
+hosts_of() {
+  local name="$1" word
+  local IFS=' '
+  set -f  # no globbing of the unquoted split below
+  for word in $2; do
+    valid_host "$word" || { set +f; echo "render-site: nieprawidłowy host w $name: '${word//[^[:print:]]/?}'" >&2; return 1; }
+    printf '%s\n' "$word"
+  done
+  set +f
+}
+
+# render_site TEMPLATE SITE REDIRECT_HOSTS [EXTRA_HOSTS]   (both lists space-separated, may be empty)
 render_site() {
-  local template="$1" site="$2" hosts="$3" content host redirect="" word
+  local template="$1" site="$2" content word redirect="" extra="" all
   [ -f "$template" ] || { echo "render-site: brak szablonu $template" >&2; return 1; }
   valid_host "$site" || { echo "render-site: nieprawidłowe REFCLIPS_SITE: '${site//[^[:print:]]/?}'" >&2; return 1; }
   # Split on spaces only: any other whitespace or control character stays in the word and fails the check.
-  local IFS=' '
-  set -f  # no globbing of the unquoted split below
-  for word in $hosts; do
-    valid_host "$word" || { set +f; echo "render-site: nieprawidłowy host w REFCLIPS_REDIRECT_HOSTS: '${word//[^[:print:]]/?}'" >&2; return 1; }
-    redirect+=" $word"
-  done
-  set +f
+  local redirect_list extra_list
+  redirect_list="$(hosts_of REFCLIPS_REDIRECT_HOSTS "$3")" || return 1
+  extra_list="$(hosts_of REFCLIPS_EXTRA_HOSTS "${4:-}")" || return 1
+  while IFS= read -r word; do [ -z "$word" ] || redirect+=" $word"; done <<<"$redirect_list"
+  while IFS= read -r word; do [ -z "$word" ] || extra+=" $word"; done <<<"$extra_list"
+  # A host twice in one site block makes Caddy refuse the whole configuration, so stop here.
+  all="$(printf '%s\n' "$site" $extra $redirect | tr 'A-Z' 'a-z' | sort | uniq -d)"
+  [ -z "$all" ] || { echo "render-site: host powtórzony w REFCLIPS_SITE / REFCLIPS_EXTRA_HOSTS / REFCLIPS_REDIRECT_HOSTS: '$(head -n1 <<<"$all")'" >&2; return 1; }
   content="$(cat "$template"; printf x)"; content="${content%x}"
-  # The leading space of the optional placeholder goes with it, so an empty value leaves no double space.
+  # The leading space of an optional placeholder goes with it, so an empty value leaves no double space.
   content="${content// '{$REFCLIPS_REDIRECT_HOSTS}'/$redirect}"
+  content="${content// '{$REFCLIPS_EXTRA_HOSTS}'/$extra}"
   content="${content//'{$REFCLIPS_SITE}'/$site}"
   if [[ "$content" == *'{$REFCLIPS_'* ]]; then
     echo "render-site: w szablonie został nierozwiązany znacznik {\$REFCLIPS_...}" >&2
@@ -53,7 +69,8 @@ render_site() {
 main() {
   [ "$#" -eq 2 ] || { echo "Użycie: $0 SZABLON PLIK_ENV" >&2; return 2; }
   [ -f "$2" ] || { echo "render-site: brak pliku $2" >&2; return 1; }
-  render_site "$1" "$(env_value "$2" REFCLIPS_SITE)" "$(env_value "$2" REFCLIPS_REDIRECT_HOSTS)"
+  render_site "$1" "$(env_value "$2" REFCLIPS_SITE)" "$(env_value "$2" REFCLIPS_REDIRECT_HOSTS)" \
+    "$(env_value "$2" REFCLIPS_EXTRA_HOSTS)"
 }
 
 [ "${BASH_SOURCE[0]}" != "$0" ] || main "$@"

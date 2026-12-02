@@ -209,7 +209,7 @@ def test_pages_redirect_to_login_and_api_returns_401(anon_client):
 # /unsubscribe/<token>: the token is the proof; tests/test_digest_web.py checks it.
 PUBLIC_PATHS = {"/login", "/forgot-password", "/set-password/{token}", "/health", "/s/{code}", "/s/{code}/clips/{position}/file",
                 "/s/{code}/clips/{position}/download", "/s/{code}/zip", "/s/{code}/video/file",
-                "/s/{code}/video/download", "/unsubscribe/{token}"}
+                "/s/{code}/video/download", "/unsubscribe/{token}", "/api/frontend/csrf", "/api/frontend/login"}
 
 
 def test_every_route_requires_login_except_public_ones(anon_client):

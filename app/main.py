@@ -22,6 +22,8 @@ from app.routers import (admin, auth, clips, clips_v2, describe, feedback, group
                          referees, scoresheets, self_assessments, settings, share, share_links, sheets, training_sets, unsubscribe, uploads, videos,
                          watch as watch_routes)
 from app.web import BASE, back_url, render
+from app.routers import frontend
+from app.frontend_shell import VaryAccept, VueShell
 
 
 logfilter.install()
@@ -50,10 +52,20 @@ class CachedStaticFiles(StaticFiles):
 app = FastAPI(title="ref-clips", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionRefreshMiddleware)
 app.add_middleware(SharePrivacyHeadersMiddleware)
+frontend_dist = config.FRONTEND_DIST
+if config.VUE_ALL_HOSTS or config.VUE_HOSTS:
+    if not (frontend_dist / "index.html").is_file():
+        raise RuntimeError(f"REFCLIPS_VUE_HOSTS / REFCLIPS_VUE_FRONTEND needs the built frontend in {frontend_dist} "
+                           "(cd frontend && npm ci --ignore-scripts && npm run build, then copy dist/ there)")
+    app.add_middleware(VueShell, directory=frontend_dist, hosts=None if config.VUE_ALL_HOSTS else config.VUE_HOSTS)
+    app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
+app.add_middleware(VaryAccept)  # outside the Vue shell: it answers the same URLs as the JSON routes
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
 app.mount("/static", CachedStaticFiles(directory=BASE / "static"), name="static")
 
 app.include_router(auth.public_router, dependencies=PUBLIC)
+app.include_router(frontend.public_router)
+app.include_router(frontend.router)
 app.include_router(share.router)  # no session or CSRF: read-only public links
 app.include_router(unsubscribe.router)  # no session or CSRF: the token in the URL is the proof
 app.include_router(auth.router, dependencies=PROTECTED)
@@ -65,6 +77,7 @@ app.include_router(uploads.router, dependencies=PROTECTED)
 app.include_router(standalone.router, dependencies=PROTECTED)  # before clips: /clips/new must not match /clips/{clip_id}
 if config.ENABLE_V2_FEATURES:  # before clips: /clips/export.zip must not match /clips/{clip_id}
     app.include_router(clips_v2.router, dependencies=PROTECTED)
+    app.include_router(videos.v2_router, dependencies=PROTECTED)
 app.include_router(clips.router, dependencies=PROTECTED)
 app.include_router(feedback.router, dependencies=PROTECTED)
 app.include_router(share_links.router, dependencies=PROTECTED)
@@ -82,6 +95,7 @@ app.include_router(watch_routes.ws_router)
 
 def _wants_page(request: Request) -> bool:
     return (request.method == "GET" and not request.url.path.startswith("/api/")
+            and request.headers.get("accept") != "application/json"
             and "hx-request" not in request.headers)
 
 
