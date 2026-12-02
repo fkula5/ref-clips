@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.23.0](https://github.com/fkula5/ref-clips/compare/v1.22.0...v1.23.0) (2026-12-02)
+
+
+### Features
+
+* **frontend:** bring the Vue interface to feature parity ([#78](https://github.com/fkula5/ref-clips/issues/78)) ([accc271](https://github.com/fkula5/ref-clips/commit/accc27141627ec96ba6653f329cc1e987b0430d8))
+* **frontend:** serve the Vue interface on a separate host ([#77](https://github.com/fkula5/ref-clips/issues/77)) ([b34b328](https://github.com/fkula5/ref-clips/commit/b34b32889e7378b9b87724aec9500fd8efda097e))
+
 ## [1.22.0](https://github.com/fkula5/ref-clips/compare/v1.21.0...v1.22.0) (2026-11-30)
 
 
