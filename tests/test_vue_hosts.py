@@ -53,7 +53,7 @@ def test_vue_host_serves_the_shell_for_implemented_routes(hosts_run):
         assert "Accept" in seen["/matches"]["vary"]
         assert hosts_run[host]["user"]["/matches"]["text"] == SHELL
         assert hosts_run[host]["user"]["/admin/retention"]["text"] == SHELL
-        for path in ("/admin/tags", "/admin/activity", "/admin/audit", "/clips/new"):
+        for path in ("/admin/tags", "/admin/activity", "/admin/audit", "/clips/new", "/self-assessments/new"):
             assert hosts_run[host]["user"][path]["text"] == SHELL, (host, path)
 
 
@@ -72,8 +72,8 @@ def test_classic_host_is_unchanged(hosts_run):
 
 def test_pages_without_a_vue_screen_and_the_classic_view_stay_classic_on_the_vue_host(hosts_run):
     seen = hosts_run[V2]
-    assert seen["anon"]["/self-assessments/new"]["location"].startswith("/login?next=")
-    assert seen["user"]["/self-assessments/new"]["text"] != SHELL
+    assert seen["anon"]["/clips/12/file"]["location"].startswith("/login?next=")  # files are not Vue screens
+    assert seen["user"]["/self-assessments/new?view=classic"]["text"] != SHELL
     for path in ("/admin/activity?view=classic", "/admin/audit?view=classic"):
         page = seen["user"][path]
         assert page["status"] == 200 and page["text"] != SHELL and "<html" in page["text"].lower(), path
@@ -130,7 +130,7 @@ def test_vue_frontend_flag_turns_the_shell_on_for_every_host(tmp_path):
     assert result.returncode == 0, result.stderr
     seen = json.loads(result.stdout)["hosts"]
     for host in (CLASSIC, V2):
-        assert is_shell(seen[host]["anon"]["/matches"]) and seen[host]["anon"]["/self-assessments/new"]["status"] == 303
+        assert is_shell(seen[host]["anon"]["/matches"]) and seen[host]["anon"]["/clips/12/file"]["status"] == 303
 
 
 def test_nothing_changes_without_configuration(tmp_path):

@@ -20,7 +20,7 @@ export function useNavigation() {
   const accountLinks = computed(() => [
     { name: 'standalone-new', label: 'Klip bez meczu', icon: 'add_circle_outline', visible: user.value?.can_add_standalone_clip },
     { name: 'administration', label: 'Administracja', icon: 'admin_panel_settings', visible: user.value?.can_access_admin },
-    { name: 'self-assessments', label: 'Samooceny', icon: 'assignment', children: ['self-assessment'], visible: user.value?.can_see_self_assessments },
+    { name: 'self-assessments', label: 'Samooceny', icon: 'assignment', children: ['self-assessment', 'self-assessment-new'], visible: user.value?.can_see_self_assessments },
     { name: 'referee', label: 'Mój profil', icon: 'person', params: { id: user.value?.id }, visible: user.value?.roles.includes('referee') },
   ].filter(link => link.visible))
 

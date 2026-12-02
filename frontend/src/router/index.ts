@@ -24,6 +24,7 @@ const formerPaths = [
   ['administracja/:section(users|categories|sheet-elements|leagues|tags|retention|activity|audit)?', 'administration'],
   ['arkusze/:id(\\d+)', 'sheet'],
   ['samooceny', 'self-assessments'],
+  ['samooceny/nowa', 'self-assessment-new'],
   ['samooceny/:id(\\d+)', 'self-assessment'],
   ['sedziowie/:id(\\d+)', 'referee'],
 ] as const
@@ -73,6 +74,7 @@ const router = createRouter({
         { path: 'training-sets/:id(\\d+)/clips/:clipId(\\d+)', name: 'set-clip', component: () => import('../views/SetClipView.vue'), meta: { title: 'Klip szkoleniowy' } },
         { path: 'admin/:section(users|categories|sheet-elements|leagues|tags|retention|activity|audit)?', name: 'administration', component: () => import('../views/AdminView.vue'), meta: { title: 'Administracja' } },
         { path: 'sheets/:id(\\d+)/:mode(edit)?', name: 'sheet', component: () => import('../views/SheetView.vue'), meta: { title: 'Arkusz oceny' } },
+        { path: 'self-assessments/new', name: 'self-assessment-new', component: () => import('../views/SelfAssessmentNewView.vue'), meta: { title: 'Nowa samoocena' } },
         { path: 'self-assessments', name: 'self-assessments', component: () => import('../views/SelfAssessmentsView.vue'), meta: { title: 'Samooceny' } },
         { path: 'self-assessments/:id(\\d+)/:mode(edit)?', name: 'self-assessment', component: () => import('../views/SelfAssessmentView.vue'), meta: { title: 'Samoocena' } },
         { path: 'referees/:id(\\d+)', name: 'referee', component: () => import('../views/RefereeView.vue'), meta: { title: 'Profil sędziego' } },
@@ -84,14 +86,7 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 })
 
-// Pages served only by the classic interface: a full page load instead of the Vue shell.
-const classicPages = /^\/self-assessments\/new\/?$/
-
 router.beforeEach(async to => {
-  if (classicPages.test(to.path)) {
-    location.assign(to.fullPath)
-    return false
-  }
   if (to.name === 'connection-error' || to.meta.standalone) return
   const session = useSession()
   try {

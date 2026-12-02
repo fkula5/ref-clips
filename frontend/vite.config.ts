@@ -22,7 +22,7 @@ const proxiedBrowserPages = [
   /^\/notifications(?:\/settings)?$/,
   /^\/admin(?:\/[a-z-]+)?$/,
   /^\/sheets\/\d+(?:\/edit)?$/,
-  /^\/self-assessments(?:\/\d+(?:\/edit)?)?$/,
+  /^\/self-assessments(?:\/new|\/\d+(?:\/edit)?)?$/,
   /^\/referees\/\d+$/,
   /^\/(?:s|set-password|unsubscribe)\/[A-Za-z0-9_-]+$/,
 ]

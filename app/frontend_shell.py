@@ -1,8 +1,8 @@
 """Serve the compiled Vue shell on browser routes and keep FastAPI as the same-origin API.
 
 The shell answers only on the hosts in `REFCLIPS_VUE_HOSTS` (every host with `REFCLIPS_VUE_FRONTEND=1`) and
-only for the pages the Vue app implements. Everything else (new self-assessments outside the system, file
-downloads, the watch room's classic page, ...) stays with the server-rendered pages on the same host.
+only for the pages the Vue app implements. Everything else (file downloads, the watch room's classic page,
+...) stays with the server-rendered pages on the same host.
 """
 import re
 from pathlib import Path
@@ -17,14 +17,14 @@ ROUTES = re.compile(
     r"|/clips(?:/new|/\d+)?|/recordings/\d+(?:/edit)?|/notifications(?:/settings)?"
     r"|/groups(?:/\d+(?:/review)?)?|/training-sets(?:/\d+(?:/clips/\d+)?)?"
     r"|/admin(?:/(?:users|categories|sheet-elements|leagues|tags|retention|activity|audit))?|/sheets/\d+(?:/edit)?"
-    r"|/self-assessments(?:/\d+(?:/edit)?)?|/referees/\d+"
+    r"|/self-assessments(?:/new|/\d+(?:/edit)?)?|/referees/\d+"
     r"|/(?:s|set-password|unsubscribe)/[A-Za-z0-9_-]+"
     # Vue Router redirects the former Polish paths, preserving their query and fragment.
     r"|/mecze(?:/nowy|/\d+(?:/edycja|/opisywanie)?)?"
     r"|/klipy(?:/nowy|/\d+)?|/nagrania/\d+(?:/edycja)?|/powiadomienia(?:/ustawienia)?"
     r"|/grupy(?:/\d+(?:/do-oceny)?)?|/zestawy(?:/\d+(?:/klipy/\d+)?)?"
     r"|/administracja(?:/(?:users|categories|sheet-elements|leagues|tags|retention|activity|audit))?|/arkusze/\d+(?:/edycja)?"
-    r"|/samooceny(?:/\d+(?:/edycja)?)?|/sedziowie/\d+)"
+    r"|/samooceny(?:/nowa|/\d+(?:/edycja)?)?|/sedziowie/\d+)"
 )
 # Addresses the server itself links to (notifications, redirects, e-mails) for pages that live under another
 # path in the Vue app.

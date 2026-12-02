@@ -22,6 +22,9 @@ export interface AssessmentSummary {
   author: string
   published: boolean
   match_id: number | null
+  standalone: boolean
+  level: string
+  date: string
 }
 
 export interface AssessmentList {
@@ -30,10 +33,13 @@ export interface AssessmentList {
   page: number
   pages: number
   can_create: boolean
+  staff: boolean
 }
 
 export interface Assessment extends AssessmentSummary {
   header: { level: string; date: string; team_a: string; team_b: string; main_referee: string; assistants: string }
+  mine: boolean
+  submitted_at: string
   can_edit: boolean
   can_delete: boolean
   can_reopen: boolean
@@ -42,6 +48,6 @@ export interface Assessment extends AssessmentSummary {
   header_fields: Field[]
   min_clips: number
   values: Record<string, string>
-  rows: { id: number; clip_id: number | null; manual: boolean; name: string; time: string; hint: string | null; name_key: string; desc_key: string }[]
+  rows: { id: number; clip_id: number | null; manual: boolean; deleted: boolean; name: string; time: string; hint: string | null; name_key: string; desc_key: string }[]
   available: { id: number; label: string }[]
 }

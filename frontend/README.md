@@ -17,10 +17,10 @@ i zestawy szkoleniowe, arkusze ocen, samooceny, profile sędziów, powiadomienia
 (użytkownicy, kategorie, elementy arkusza, ligi, tagi, retencja i dysk z listą odrzuconych uploadów, „Trwające”
 i „Dziennik”).
 
-Zostaje klasyczne (pełne przejście strony na tym samym adresie): dodawanie samooceny dla meczu spoza systemu
-(`/self-assessments/new`). Pobrania plików (MP4, ZIP, PDF) są zwykłymi odnośnikami do serwera, a eksport ZIP i
-poprawianie granic klipów działają tylko przy `REFCLIPS_V2_FEATURES=1`. Parametr `?view=classic` otwiera dowolną
-stronę w klasycznym interfejsie.
+Samoocena meczu spoza systemu (`/self-assessments/new`, wpisywany nagłówek i klipy ręczne, podgląd, wysyłka, PDF
+i ZIP po wysłaniu) też jest w Vue. Nic ważnego nie zostaje klasyczne: pobrania plików (MP4, ZIP, PDF) są zwykłymi
+odnośnikami do serwera, a eksport ZIP i poprawianie granic klipów działają tylko przy `REFCLIPS_V2_FEATURES=1`.
+Parametr `?view=classic` otwiera dowolną stronę w klasycznym interfejsie.
 
 ## Struktura frontendu
 
@@ -146,7 +146,7 @@ główny adres zostaje przy klasycznym interfejsie. Lokalnie `REFCLIPS_VUE_FRONT
 każdym adresie. Kroki wdrożenia drugiego adresu: `docs/wdrozenie.md`.
 
 FastAPI serwuje kompilację, trasy Vue oraz API pod tym samym adresem. Powłoka Vue odpowiada tylko na
-trasy, które Vue zna; pozostałe strony (nowa samoocena spoza systemu, pobrania plików) zostają klasyczne
+trasy, które Vue zna; pozostałe adresy (pobrania plików, strony poza aplikacją) zostają klasyczne
 na tym samym adresie. Parametr `?view=classic` otwiera dowolną stronę w klasycznym interfejsie. Adresy, do których prowadzą linki z serwera (`/sets/…`,
 `/videos/…`, `/settings/notifications`, `/login`), są przekierowywane na odpowiedniki Vue.
 Sesja i ciasteczko CSRF są przypisane do hosta, więc na drugim adresie loguje się osobno.

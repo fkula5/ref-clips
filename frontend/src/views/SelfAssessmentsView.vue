@@ -7,34 +7,41 @@ import type { AssessmentList } from '../types/assessments'
 
 const route = useRoute()
 const router = useRouter()
-const { data, loading, error, saving, save } = useResource<AssessmentList>(() => {
+const { data, loading, error } = useResource<AssessmentList>(() => {
   const page = typeof route.query.page === 'string' ? route.query.page : '1'
   return `/self-assessments?${new URLSearchParams({ page })}`
 })
 const sections = computed(() => [
-  { label: 'Moje samooceny', items: data.value?.mine ?? [] },
-  { label: 'Wysłane samooceny', items: data.value?.submitted ?? [] },
-])
-
-async function create() {
-  const result = await save<{ id: number }>('/self-assessments/new')
-  if (result) await router.push({ name: 'self-assessment', params: { id: result.id, mode: 'edit' } })
-}
+  { key: 'mine', label: 'Moje samooceny', items: data.value?.mine ?? [], show: true, withAuthor: false,
+    empty: `Nie masz jeszcze samooceny. Zacznij ją na stronie meczu, w którym sędziowałeś(-aś)${data.value?.can_create ? ' albo utwórz samoocenę meczu spoza systemu' : ''}.` },
+  { key: 'submitted', label: 'Wysłane samooceny', items: data.value?.submitted ?? [], show: Boolean(data.value?.staff), withAuthor: true,
+    empty: 'Nikt jeszcze nie wysłał samooceny.' },
+].filter(section => section.show))
 </script>
 
 <template>
   <q-page class="matches-page">
-    <header class="page-heading"><h1>Samooceny</h1><q-btn v-if="data?.can_create" color="primary" label="Dodaj samoocenę meczu spoza systemu" :loading="saving" @click="create" /></header>
+    <header class="page-heading">
+      <h1>{{ data?.staff ? 'Samooceny sędziów' : 'Moje samooceny' }}</h1>
+      <q-btn v-if="data?.can_create" color="primary" icon="add" label="Nowa samoocena — mecz spoza systemu" :to="{ name: 'self-assessment-new' }" />
+    </header>
     <LoadingSkeleton v-if="loading && !data" variant="list" label="Ładowanie listy samoocen" />
     <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
     <template v-if="data">
-      <p v-if="sections.every(section => !section.items.length)" class="muted">Brak samoocen.</p>
-      <section v-for="section in sections.filter(item => item.items.length)" :key="section.label" class="q-mb-lg">
+      <section v-for="section in sections" :key="section.key" class="q-mb-lg">
         <h2 class="text-h6">{{ section.label }}</h2>
-        <q-list bordered separator class="surface-panel rounded-borders">
-          <q-item v-for="item in section.items" :key="item.id" clickable :to="{ name: 'self-assessment', params: { id: item.id, mode: item.published ? '' : 'edit' } }">
-            <q-item-section><q-item-label>{{ item.title }}</q-item-label><q-item-label caption>{{ item.author }}</q-item-label></q-item-section>
-            <q-item-section side>{{ item.published ? 'Wysłana' : 'Szkic' }}</q-item-section>
+        <p v-if="!section.items.length" class="muted">{{ section.empty }}</p>
+        <q-list v-else bordered separator class="surface-panel rounded-borders" :aria-label="section.label">
+          <q-item v-for="item in section.items" :key="item.id" clickable :to="{ name: 'self-assessment', params: { id: item.id, mode: item.published || section.key === 'submitted' ? '' : 'edit' } }">
+            <q-item-section>
+              <q-item-label><strong>{{ item.title }}</strong></q-item-label>
+              <q-item-label caption>
+                <q-badge v-if="item.standalone" class="state-badge q-mr-xs" label="spoza systemu" />
+                <template v-if="item.level">{{ item.level }} · </template>
+                <template v-if="section.withAuthor">{{ item.author }} · </template>{{ item.published ? 'wysłana' : 'zapisano' }} {{ item.date }}
+              </q-item-label>
+            </q-item-section>
+            <q-item-section side><q-badge class="state-badge" :data-status="item.published ? 'ready' : 'queued'" :label="item.published ? 'Wysłana' : 'Szkic'" /></q-item-section>
           </q-item>
         </q-list>
       </section>

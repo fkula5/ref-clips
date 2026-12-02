@@ -19,6 +19,7 @@ from app.db import get_db
 from app.loaders import get_match
 from app.models import Match, SelfAssessment, User
 from app.pagination import parse_page
+from app.timeutil import local
 from app.self_assessments import SelfAssessmentError
 from app.web import mark_seen, render
 
@@ -56,7 +57,9 @@ async def posted(request: Request) -> tuple[dict[str, str], list[int]]:
 
 def summary(sa: SelfAssessment) -> dict:
     return {"id": sa.id, "title": sa.title, "author": sa.author.name, "published": sa.is_submitted,
-            "match_id": sa.match_id}
+            "match_id": sa.match_id, "standalone": sa.is_standalone,
+            "level": sa.league if sa.is_standalone else sa.match.level,
+            "date": local(sa.submitted_at if sa.is_submitted else sa.updated_at, "%d.%m.%Y %H:%M")}
 
 
 def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
@@ -64,6 +67,7 @@ def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
     hints = self_assessments.clip_hint(sa) if editing else {}
     return JSONResponse({
         **summary(sa), "header": asdict(self_assessments.header(sa)),
+        "mine": sa.user_id == user.id, "submitted_at": local(sa.submitted_at, "%d.%m.%Y %H:%M"),
         "can_edit": editing, "can_delete": permissions.can_delete_self_assessment(user, sa),
         "can_reopen": permissions.can_reopen_self_assessment(user, sa),
         "league_names": leagues.active_names(db) if editing and not sa.match_id else [],
@@ -73,6 +77,7 @@ def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
         "values": self_assessments.form_values(sa),
         "rows": [{
             "id": row.id, "clip_id": row.clip_id, "manual": row.is_manual, "name": row.name_label,
+            "deleted": not row.is_manual and row.clip_id is None,
             "time": row.time_label, "hint": hints.get(row.id), "name_key": self_assessments.name_key(row),
             "desc_key": self_assessments.desc_key(row),
         } for row in self_assessments.ordered(sa, None)],
@@ -102,10 +107,21 @@ def list_page(request: Request, db: Session = Depends(get_db),
             "mine": [summary(sa) for sa in mine], "submitted": [summary(sa) for sa in submitted],
             "page": pager.page, "pages": pager.pages,
             "can_create": permissions.can_create_standalone_self_assessment(user),
+            "staff": permissions.can_view_submitted_self_assessments(user),
         }, headers={"Cache-Control": "no-store"})
     return render(request, "self_assessments.html", submitted=submitted, pager=pager, mine=mine,
                   staff=permissions.can_view_submitted_self_assessments(user),
                   can_create_standalone=permissions.can_create_standalone_self_assessment(user))
+
+
+@router.get("/self-assessments/new")
+def new_standalone(request: Request, user: User = require(permissions.can_create_standalone_self_assessment)):
+    """Nothing is created here (a reload must not start another draft): the Vue screen asks first, the server
+    rendered interface starts it from the list.
+    """
+    if request.headers.get("accept") == "application/json":
+        return JSONResponse({"can_create": True}, headers={"Cache-Control": "no-store"})
+    return flash.redirect_with_page_notice("/self-assessments", "Samoocenę meczu spoza systemu zakładasz przyciskiem na liście.")
 
 
 @router.post("/self-assessments/new")

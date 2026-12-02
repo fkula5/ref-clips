@@ -31,8 +31,8 @@ def host_client(tmp_path):
     "/clips", "/clips/new", "/clips/12", "/recordings/12/edit", "/groups/12/review",
     "/training-sets/3/clips/12", "/notifications/settings", "/admin/sheet-elements", "/admin/tags", "/admin/retention", "/admin/activity", "/admin/audit",
     "/administracja/audit",
-    "/sheets/12/edit", "/self-assessments/12/edit", "/referees/12",
-    "/klipy/12", "/klipy/nowy", "/nagrania/12", "/s/example-code",
+    "/sheets/12/edit", "/self-assessments/12/edit", "/self-assessments/new", "/referees/12",
+    "/klipy/12", "/klipy/nowy", "/samooceny/nowa", "/nagrania/12", "/s/example-code",
 ])
 def test_shell_serves_canonical_and_former_browser_paths(shell_client, path):
     response = shell_client.get(path, headers={"Accept": "text/html"})
@@ -53,7 +53,10 @@ def test_shell_serves_canonical_and_former_browser_paths(shell_client, path):
     ("GET", "/admin/audit?view=classic", {"Accept": "text/html"}),
     ("POST", "/admin/activity/uploads/cancel", {"Accept": "text/html"}),
     ("GET", "/clips/new", {"Accept": "application/json"}),
-    ("GET", "/self-assessments/new", {"Accept": "text/html"}),
+    ("GET", "/self-assessments/new", {"Accept": "application/json"}),
+    ("GET", "/self-assessments/new?view=classic", {"Accept": "text/html"}),
+    ("GET", "/self-assessments/12/pdf", {"Accept": "text/html"}),
+    ("GET", "/self-assessments/12/zip", {"Accept": "text/html"}),
     ("GET", "/share-links/created", {"Accept": "text/html"}),
     ("GET", "/watch/abc", {"Accept": "text/html"}),
     ("GET", "/notifications/bell", {"Accept": "text/html"}),
