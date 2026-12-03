@@ -5,6 +5,7 @@ temp dir (path in the message).
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import tempfile
@@ -51,15 +52,18 @@ def server(sample_video):
 
 
 def _keep_workdir() -> bool:
-    import os
     return os.environ.get("E2E_KEEP") == "1"
 
 
 @pytest.fixture(scope="session")
 def vue_server(sample_video):
-    """A second server on which 127.0.0.1 answers with the Vue interface; skipped without a build of it."""
+    """A second server on which 127.0.0.1 answers with the Vue interface; skipped without a build of it
+    (a failure when REQUIRE_VUE_E2E=1, as in CI, so a missing build cannot silently drop these tests)."""
     if not (VUE_DIST / "index.html").exists():
-        pytest.skip("brak kompilacji Vue — uruchom `npm ci --ignore-scripts && npm run build` w katalogu frontend/")
+        message = "brak kompilacji Vue — uruchom `npm ci --ignore-scripts && npm run build` w katalogu frontend/"
+        if os.environ.get("REQUIRE_VUE_E2E") == "1":
+            pytest.fail(message, pytrace=False)
+        pytest.skip(message)
     workdir = Path(tempfile.mkdtemp(prefix="refclips-e2e-vue-"))
     srv = VueServer(workdir, sample_video, VUE_DIST)
     try:
