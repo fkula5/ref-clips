@@ -40,7 +40,9 @@ $DC exec -T app sh -c 'test "$(id -u)" != 0 && echo "użytkownik bez roota: $(id
 
 step "Worker działa"
 $DC ps --status running --services | grep -qx worker
+$DC ps --status running --services | grep -qx worker-cut
 $DC logs worker | grep -q "Worker uruchomiony"
+$DC logs worker-cut | grep -q "Worker uruchomiony"
 
 step "Strona logowania bez sesji"
 test "$(curl -s -o /dev/null -w '%{http_code}' "$URL/login")" = 200
@@ -63,7 +65,7 @@ $DC exec -T app ffmpeg -loglevel error -f lavfi -i testsrc=duration=5:size=640x3
 $DC exec -T app python - "$EMAIL" "$PASSWORD" /tmp/smoke.mp4 < scripts/docker_smoke_upload.py
 
 step "Restart kontenerów — dane zostają"
-$DC restart app worker
+$DC restart app worker worker-cut
 $DC up -d --wait --wait-timeout 120
 CSRF="$(curl -s -c "$COOKIES" "$URL/login" | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' | head -1)"
 test "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -c "$COOKIES" \

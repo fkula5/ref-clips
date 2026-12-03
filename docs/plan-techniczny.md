@@ -46,7 +46,7 @@ przeglądarka ──HTTPS──► Caddy ──► FastAPI (uvicorn, 2 procesy) 
 ```
 
 - **Serving video through Caddy.** Python does not transfer gigabytes. Before each file request Caddy asks FastAPI (`/auth/media`) whether the session is valid (forward_auth). Then it serves the file itself, with seeking support (Range).
-- **Worker** processes one job at a time with lowered priority (`nice`), so that conversion does not block the site on 2 vCPU. Clip cutting jobs have priority over conversion, because they are short.
+- **Worker** processes one job at a time with lowered priority (`nice`), so that conversion does not block the site on 2 vCPU. Clip cutting jobs have priority over conversion, because they are short; in Docker they also have a worker of their own (`--only cut`), so a long conversion does not delay them.
 - **SQLite:** `journal_mode=WAL`, `busy_timeout=5000`, writes in short transactions. SQLAlchemy leaves the option to move to Postgres without changes in the application code.
 
 ## 4. Data model

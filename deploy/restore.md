@@ -17,7 +17,7 @@ sudo cat "$SNAP/INFO.txt"
 ## 2. Restoring on the same server
 
 ```bash
-docker compose stop app worker                      # proxy (edge-caddy) zostaje, pokaże błąd 502 do końca
+docker compose stop app worker worker-cut                      # proxy (edge-caddy) zostaje, pokaże błąd 502 do końca
 
 docker compose run --rm --no-deps --user root -v "$SNAP:/backup:ro" app sh -c '
   set -e
