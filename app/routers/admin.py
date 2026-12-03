@@ -590,6 +590,7 @@ def _activity_json(db: Session) -> dict:
     return {
         "room": {"free": room.free, "reserved": room.reserved, "acceptable": room.acceptable},
         "worker": {"state": snap["worker_state"], "label": snap["worker_label"]},
+        "workers": snap["workers"],
         "idle_minutes": snap["idle_minutes"], "failure_days": snap["failure_days"],
         "uploads": [{
             "handle": u.handle, "user": u.user_name, "match_id": u.match_id, "match": u.match_title,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import logging
 import signal
 import sys
@@ -18,16 +19,19 @@ from app.timeutil import utcnow
 
 log = logging.getLogger("worker")
 POLL_SECONDS = 2.0
+JOB_TYPES = ("transcode", "cut")
+LOCK_WAIT_SECONDS = 60.0
+_held_locks: list = []  # open files keep their flock until the process exits
 
 
-def claim_next(db: Session) -> Job | None:
-    """Cuts first (short), then conversions, oldest first within a type. A cut waits until the recording
-    is ready.
+def claim_next(db: Session, types: tuple[str, ...] = JOB_TYPES) -> Job | None:
+    """Cuts first (short), then conversions, oldest first within a type; only the given types. A cut
+    waits until the recording is ready. The conditional UPDATE makes the claim atomic between workers.
     """
     ready_video = exists().where(and_(Video.id == Job.video_id, Video.status == "ready"))
     candidate = db.scalar(
         select(Job.id)
-        .where(Job.status == "pending", or_(Job.type == "transcode", ready_video))
+        .where(Job.status == "pending", Job.type.in_(types), or_(Job.type == "transcode", ready_video))
         .order_by(case((Job.type == "cut", 0), else_=1), Job.id).limit(1)
     )
     if candidate is None:
@@ -145,11 +149,11 @@ def process_job(db: Session, job: Job) -> None:
     db.commit()
 
 
-def run_once() -> bool:
+def run_once(types: tuple[str, ...] = JOB_TYPES) -> bool:
     if not vid.ffmpeg_available():
         return False  # jobs wait in the queue until ffmpeg is installed
     with SessionLocal() as db:
-        job = claim_next(db)
+        job = claim_next(db, types)
         if job is None:
             return False
         log.info("Zadanie %s (%s)", job.id, job.type)
@@ -157,9 +161,40 @@ def run_once() -> bool:
         return True
 
 
-def recover_interrupted() -> None:
+def lock_job_types(types: tuple[str, ...], wait: float = LOCK_WAIT_SECONDS) -> None:
+    """One worker per job type, enforced with a flock in the data volume (released by the kernel when the
+    process dies). Holding it is what makes `recover_interrupted` safe: no other live worker can own a
+    `running` job of these types. A second worker for a type that is already served exits instead.
+    """
+    try:
+        import fcntl
+    except ImportError:  # not POSIX; nothing to enforce
+        return
+    deadline = time.monotonic() + wait
+    for job_type in types:
+        handle = open(config.DATA_DIR / f"worker-{job_type}.lock", "a")
+        warned = False
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    handle.close()
+                    raise SystemExit(f"Inny worker już obsługuje zadania typu {job_type} — ten kończy pracę.")
+                if not warned:
+                    log.warning("Czekam, aż inny worker zwolni zadania typu %s", job_type)
+                    warned = True
+                time.sleep(1)
+        _held_locks.append(handle)
+
+
+def recover_interrupted(types: tuple[str, ...] = JOB_TYPES) -> None:
+    """Puts back the `running` jobs of this worker's types left by a killed process. Only own types: a
+    restarting cut worker must not touch a conversion the other worker is running.
+    """
     with SessionLocal() as db:
-        for job in db.scalars(select(Job).where(Job.status == "running")):
+        for job in db.scalars(select(Job).where(Job.status == "running", Job.type.in_(types))):
             job.status, job.progress = "pending", 0.0
             if job.type == "transcode" and (video := db.get(Video, job.video_id)):
                 video.status = "queued"
@@ -182,7 +217,8 @@ def run_maintenance() -> None:
             log.exception("Sprzątanie: krok %s nie powiódł się", step.__name__)
 
 
-def heartbeat_loop(stop: threading.Event, interval: float = config.WORKER_HEARTBEAT_SECONDS) -> None:
+def heartbeat_loop(stop: threading.Event, interval: float = config.WORKER_HEARTBEAT_SECONDS,
+                   role: str = "all") -> None:
     """Runs in a separate thread because an ffmpeg conversion can block the main loop for an hour. A
     write error (e.g. locked DB) does not kill the thread; only the first of a series is logged.
     """
@@ -190,7 +226,7 @@ def heartbeat_loop(stop: threading.Event, interval: float = config.WORKER_HEARTB
     while True:
         try:
             with SessionLocal() as db:
-                health.record_heartbeat(db)
+                health.record_heartbeat(db, role=role)
             if failing:
                 log.info("Znacznik życia workera znów się zapisuje")
             failing = False
@@ -223,23 +259,36 @@ def _on_sigterm(signum, frame) -> None:
     sys.exit(128 + signum)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    """No arguments: one worker for everything (single install, local development). `--only cut` and
+    `--only transcode` split the work into two processes so cuts are not stuck behind a long conversion;
+    only the conversion side (or the single worker) runs maintenance and the mail digest, so they run once.
+    """
+    parser = argparse.ArgumentParser(prog="python -m app.worker")
+    parser.add_argument("--only", choices=JOB_TYPES, help="handle only this job type")
+    only = parser.parse_args(argv).only
+    types = (only,) if only else JOB_TYPES
+    role = only or "all"
+    housekeeping = "transcode" in types
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     signal.signal(signal.SIGTERM, _on_sigterm)
     from app.initdb import init_db
     init_db()
-    recover_interrupted()
-    threading.Thread(target=heartbeat_loop, args=(threading.Event(),), name="heartbeat", daemon=True).start()
-    threading.Thread(target=digest_loop, args=(threading.Event(),), name="digest", daemon=True).start()
+    lock_job_types(types)
+    recover_interrupted(types)
+    threading.Thread(target=heartbeat_loop, args=(threading.Event(), config.WORKER_HEARTBEAT_SECONDS, role),
+                     name="heartbeat", daemon=True).start()
+    if housekeeping:
+        threading.Thread(target=digest_loop, args=(threading.Event(),), name="digest", daemon=True).start()
     warned_at = 0.0
     maintained_at = float("-inf")
-    log.info("Worker uruchomiony")
+    log.info("Worker uruchomiony (%s)", role)
     while True:
         try:
-            if time.monotonic() - maintained_at >= config.UPLOAD_CLEANUP_SECONDS:
+            if housekeeping and time.monotonic() - maintained_at >= config.UPLOAD_CLEANUP_SECONDS:
                 maintained_at = time.monotonic()
                 run_maintenance()
-            if run_once():
+            if run_once(types):
                 continue
             if not vid.ffmpeg_available() and time.monotonic() - warned_at > 60:
                 warned_at = time.monotonic()
