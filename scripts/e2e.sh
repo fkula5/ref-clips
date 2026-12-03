@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Browser UI tests (Playwright + Chromium) against a real server and worker.
 # Usage: scripts/e2e.sh [pytest args, e.g. -k upload]   (E2E_KEEP=1 keeps the data directory)
+# The Vue tests need frontend/dist (`cd frontend && npm ci --ignore-scripts && npm run build`); they skip without it,
+# or fail when REQUIRE_VUE_E2E=1 (set in CI).
 # On failure screenshots, the console log and server logs go to /tmp/refclips-e2e-artifacts/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
