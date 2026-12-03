@@ -106,7 +106,7 @@ server: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`).
    file and counts as a failed start (rollback, code 4) — [docs/wdrozenie.md](wdrozenie.md), „How the site file reaches the edge”;
 7. a check of `GET /health` through the edge proxy (up to 150 s). When `up` or `/health` fails: **return to the previous files and the
    previous `REFCLIPS_IMAGE`**, code 4 (the rollback succeeded) or 5 (it did not succeed — you need to log in to the server).
-   Exception: if `/health` returns an error only because of the disk (database and worker `ok`), it is not the version's
+   Exception: if `/health` returns an error only because of the disk (database and workers `ok`), it is not the version's
    fault — the new version stays, with a warning;
 8. writing `vX.Y.Z` to `.deploy-commit` (instead of the hash) and removing old images `ghcr.io/fkula5/ref-clips` — the 3 newest
    are kept, plus the current and the previous one (the local image `ref-clips:local` and other images are untouched; no `prune`).

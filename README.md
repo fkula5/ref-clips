@@ -98,6 +98,8 @@ Environment variables:
 | `REFCLIPS_DISK_SAFETY_GB` | free-space margin that an upload may not take (default 3) |
 | `REFCLIPS_TIMEZONE` | time zone in which the application shows dates and times (default `Europe/Warsaw`; the database always stores UTC) |
 | `REFCLIPS_FFMPEG_NICE` | priority (`nice`) of ffmpeg in the worker (default 10, `0` = no change) |
+| `REFCLIPS_CUT_THREADS` | encoder threads of a clip cut, so a cut does not starve a conversion running at the same time (default 2, `0` = ffmpeg decides) |
+| `REFCLIPS_WORKER_ROLES` | which workers `/health` and the admin panel expect: `all` (default, one worker), or `transcode,cut` (two workers, as in `compose.yaml`) |
 | `REFCLIPS_FFMPEG_STALL_SECONDS` | after how many seconds without progress a stalled ffmpeg is killed and the job ends with an error (default 900, `0` = no watchdog) |
 | `REFCLIPS_TEST_UPLOAD_CHUNK_KB` | **UI tests only:** size of a tus chunk in KB (default 50 MB); do not set in production |
 | `REFCLIPS_VUE_HOSTS` | host names (space or comma separated, no port) that get the Vue interface; every other host keeps the classic one. Needs the built frontend (the Docker image has it). Production: `v2.refclips.pl`, see `docs/wdrozenie.md` |
@@ -155,10 +157,10 @@ deployment on a server with HTTPS (a separate stage).
 
 | What | Command |
 |---|---|
-| View logs (Ctrl+C ends the view) | `docker compose logs -f` (separately: `logs -f worker`) |
+| View logs (Ctrl+C ends the view) | `docker compose logs -f` (separately: `logs -f worker` and `logs -f worker-cut`) |
 | Stop (data is kept) | `docker compose stop` |
 | Start again | `docker compose up -d` |
-| Restart the application and the worker | `docker compose restart app worker` |
+| Restart the application and the workers | `docker compose restart app worker worker-cut` |
 | Update to a new version | `git pull`, then `docker compose up -d --build` (the database migrates by itself) |
 | Stop and remove the containers (data is kept) | `docker compose down` |
 | **Delete all data** (database, recordings, clips) | `docker compose down -v` — **irreversible** |
@@ -378,9 +380,17 @@ progress and age, plus failures of the last 7 days with the (truncated) error.
   cannot be set, so the description block no longer applies, and the clip still shows „kwarta nieustalona” — "quarter undetermined" (the quarter is
   calculated from the `period_marks` markers; their absence means exactly that).
 
+### Two workers
+
+`python -m app.worker` alone handles every job type in one process (local development, `run.sh`). Docker (`compose.yaml`) runs two:
+`worker` (`--only transcode`: conversions plus the maintenance and the e-mail digest described below) and `worker-cut`
+(`--only cut`), so clips are cut while a long conversion is in progress. A lock in the data directory allows one worker per job type;
+the start-up recovery of interrupted jobs touches only the worker's own types. Both report a heartbeat; `/health` and the admin
+panel „Trwające” show each of them. Details: [docs/wdrozenie.md](docs/wdrozenie.md), „Two workers”.
+
 ### What the worker does besides conversion and cutting
 
-Once an hour (and right after start) `python -m app.worker` performs cleanup; each step is independent (an error in one
+Once an hour (and right after start) the worker that converts (`worker`, or the single `python -m app.worker`) performs cleanup; each step is independent (an error in one
 does not stop the others):
 1. inactive uploads (> 24 h) and orphaned `.part` files;
 2. entries about rejected uploads older than 30 days and activity log entries older than 90 days;
@@ -697,7 +707,7 @@ app/audit.py           dziennik aktywności: middleware, etykiety operacji; list
 app/share.py           linki udostępniające klipy i całe nagrania bez konta: tworzenie, ważność, paczka ZIP; strony: app/routers/share.py,
                        zarządzanie: app/routers/share_links.py, nagłówki prywatności: app/privacy.py
 app/categories.py      słownik kategorii: walidacja nazw i aliasów, kolejność, aktywacja
-Dockerfile, compose.yaml, .env.example   obraz i uruchomienie w Dockerze (app, worker, init)
+Dockerfile, compose.yaml, .env.example   obraz i uruchomienie w Dockerze (app, worker, worker-cut, init)
 compose.prod.yaml, deploy/               produkcja: plik witryny dla proxy edge, wdrożenie (deploy.sh), kopie zapasowe; docs/wdrozenie.md
 scripts/docker-smoke.sh                  test dymny Dockera
 .github/workflows/, release-please-config.json   CI (testy), wydania i wdrożenie; docs/ci-cd.md

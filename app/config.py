@@ -110,6 +110,11 @@ STANDALONE_MAX_BYTES = 500 * 1024 * 1024
 STANDALONE_MAX_SECONDS = 300
 
 WORKER_HEARTBEAT_SECONDS = 30
+# Worker processes /health expects a heartbeat from: "all" (one worker doing everything, the default) or
+# "transcode" and/or "cut" (`python -m app.worker --only ...`). compose.yaml sets "transcode,cut".
+WORKER_ROLES = tuple(dict.fromkeys(
+    role for part in os.environ.get("REFCLIPS_WORKER_ROLES", "all").split(",")
+    if (role := part.strip().lower()) in ("all", "transcode", "cut"))) or ("all",)
 try:
     HEALTH_WORKER_STALE_SECONDS = int(os.environ.get("REFCLIPS_HEALTH_WORKER_STALE_SECONDS", "180"))
 except ValueError:
@@ -175,6 +180,13 @@ try:
     FFMPEG_NICE = int(os.environ.get("REFCLIPS_FFMPEG_NICE", "10"))  # 0 disables lowering the priority
 except ValueError:
     FFMPEG_NICE = 10
+
+# Encoder threads for a clip cut (0 = ffmpeg decides): leaves CPU for a conversion running at the same
+# time in the other worker. Conversions are not limited.
+try:
+    CUT_THREADS = max(0, int(os.environ.get("REFCLIPS_CUT_THREADS", "2")))
+except ValueError:
+    CUT_THREADS = 2
 
 # Conversion watchdog: if ffmpeg reports no progress for this many seconds (no data, or `out_time`
 # stuck), the process is killed and the task fails. 0 disables it.

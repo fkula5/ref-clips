@@ -1,6 +1,6 @@
 # Production overlay on compose.yaml: always use both files:
 #   docker compose -f compose.yaml -f compose.prod.yaml up -d --build
-# (or set COMPOSE_FILE=compose.yaml:compose.prod.yaml once). The services init, app and worker stay
+# (or set COMPOSE_FILE=compose.yaml:compose.prod.yaml once). The services init, app, worker and worker-cut stay
 # defined in compose.yaml; only the differences are here: no app port on the host, `app` on the shared
 # `edge` network, log rotation.
 # HTTPS and the public ports belong to the separate edge proxy (github.com/fkula5/vps-edge, /opt/edge),
@@ -33,6 +33,9 @@ services:
     logging: *logi
 
   worker:
+    logging: *logi
+
+  worker-cut:
     logging: *logi
 
 networks:

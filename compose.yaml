@@ -10,10 +10,21 @@ x-aplikacja: &aplikacja
   environment:
     # Data always on the shared volume, regardless of .env.
     REFCLIPS_DATA_DIR: /data
+    # /health and the admin panel expect a heartbeat from both workers below.
+    REFCLIPS_WORKER_ROLES: transcode,cut
   volumes:
     - dane:/data
   init: true  # reaps ffmpeg children and forwards SIGTERM
   stop_grace_period: 30s
+
+x-worker: &worker
+  <<: *aplikacja
+  restart: unless-stopped
+  depends_on:
+    init:
+      condition: service_completed_successfully
+    app:
+      condition: service_healthy
 
 services:
   # One-off before the rest: DB migrations and seed data, so app and worker never start on an unmigrated
@@ -45,25 +56,32 @@ services:
       start_period: 30s
       retries: 5
 
+  # Two workers so a clip is cut while a long conversion runs. Each handles one job type and the data
+  # volume lock keeps it to one process per type (app/worker.py); maintenance and the mail digest run in
+  # `worker` only. Not on the same job type twice: do not scale either service.
   worker:
-    <<: *aplikacja
-    command: ["python", "-m", "app.worker"]
-    restart: unless-stopped
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--only", "transcode"]
     # The worker has no port: healthy if it renewed its heartbeat in the DB within the last minutes (a
     # thread every 30 s, also during a long conversion); /health checks the same. The container does not
     # restart itself on "unhealthy" (a restart only follows the process exiting); the state shows in
     # `docker compose ps`.
     healthcheck:
-      test: ["CMD", "python", "-m", "app.health", "worker"]
+      test: ["CMD", "python", "-m", "app.health", "worker", "transcode"]
       interval: 30s
       timeout: 10s
       start_period: 30s
       retries: 3
-    depends_on:
-      init:
-        condition: service_completed_successfully
-      app:
-        condition: service_healthy
+
+  worker-cut:
+    <<: *worker
+    command: ["python", "-m", "app.worker", "--only", "cut"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.health", "worker", "cut"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
 
 volumes:
   dane:

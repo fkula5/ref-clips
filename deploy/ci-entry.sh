@@ -200,7 +200,7 @@ rollback() {
 fail_and_rollback() {
   err "$1"
   err "--- logi usług (ostatnie linie):"
-  dc logs --tail 30 app worker init 2>&1 | sed 's/^/    /' >&2 || true
+  dc logs --tail 30 app worker worker-cut init 2>&1 | sed 's/^/    /' >&2 || true
   audit "wdrożenie $TAG: niepowodzenie ($1), powrót"
   if rollback; then
     err "Wdrożenie $TAG NIE powiodło się; serwer działa na poprzedniej wersji. Migracje bazy z $TAG zostają (patrz docs/ci-cd.md)."

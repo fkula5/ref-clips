@@ -213,5 +213,6 @@ def place_clip_file(clip: Clip, video: Video) -> str:
         os.link(src, tmp)
     except OSError:
         shutil.copyfile(src, tmp)
+    os.utime(tmp)  # a link keeps the old mtime; the maintenance in the other worker skips only fresh orphans
     tmp.replace(dst)
     return key

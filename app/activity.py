@@ -21,6 +21,8 @@ QUEUE_LIMIT = 100
 MIN_SPEED_SECONDS = 5  # the average over a shorter span is noise
 
 WORKER_LABELS = {"ok": "działa", "stale": "nie odpowiada", "missing": "brak sygnału"}
+WORKER_NAMES = {"all": "Worker (konwersje i cięcie klipów)", "transcode": "Worker konwersji",
+                "cut": "Worker cięcia klipów"}
 
 
 def handle(upload_id: str) -> str:
@@ -126,10 +128,13 @@ def failures(db: Session, now: datetime) -> list[JobRow]:
 def snapshot(db: Session) -> dict:
     now = utcnow()
     running, waiting = queue(db, now)
-    state = health.worker_state(db, now)
+    states = health.worker_states(db, now)
+    state = health.worst_state(states.values())
     return {
         "now": now, "room": disk.room(db), "idle_minutes": config.UPLOAD_IDLE_MINUTES,
         "upload_rows": running_uploads(db, now), "running_jobs": running, "waiting_jobs": waiting,
         "failed_jobs": failures(db, now), "failure_days": FAILURE_DAYS,
         "worker_state": state, "worker_label": WORKER_LABELS.get(state, state),
+        "workers": [{"role": role, "name": WORKER_NAMES[role], "state": value,
+                     "label": WORKER_LABELS.get(value, value)} for role, value in states.items()],
     }

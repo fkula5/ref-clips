@@ -140,6 +140,7 @@ def build_cut_command(ffmpeg: str, src: Path, dst: Path, start: float, duration:
         "-ss", f"{start:.3f}", "-i", str(src), "-t", f"{duration:.3f}",
         "-map", "0:v:0", "-map", "0:a:0?", *STRIP_METADATA,
         "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+        *(["-threads", str(config.CUT_THREADS)] if config.CUT_THREADS else []),
         "-force_key_frames", "expr:gte(t,n_forced*1)",
         "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart",

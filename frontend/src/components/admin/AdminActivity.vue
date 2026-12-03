@@ -15,6 +15,7 @@ interface JobRow {
 interface ActivityData {
   room: { free: number; reserved: number; acceptable: number }
   worker: { state: string; label: string }
+  workers: { role: string; name: string; state: string; label: string }[]
   idle_minutes: number; failure_days: number
   uploads: UploadRow[]; jobs: JobRow[]; failures: JobRow[]
 }
@@ -83,9 +84,9 @@ async function cancel() {
           <q-item><q-item-section>Wolne miejsce</q-item-section><q-item-section side>{{ size(data.room.free) }}</q-item-section></q-item>
           <q-item><q-item-section>Zarezerwowane (aktywne uploady i konwersje)</q-item-section><q-item-section side>{{ size(data.room.reserved) }}</q-item-section></q-item>
           <q-item><q-item-section>Największy plik, jaki nowy upload może teraz zająć</q-item-section><q-item-section side>{{ size(data.room.acceptable) }}</q-item-section></q-item>
-          <q-item>
-            <q-item-section>Worker (konwersje i cięcie klipów)</q-item-section>
-            <q-item-section side><q-badge class="state-badge" :data-status="data.worker.state === 'ok' ? 'ready' : 'error'" :label="data.worker.label" /></q-item-section>
+          <q-item v-for="w in data.workers" :key="w.role">
+            <q-item-section>{{ w.name }}</q-item-section>
+            <q-item-section side><q-badge class="state-badge" :data-status="w.state === 'ok' ? 'ready' : 'error'" :label="w.label" /></q-item-section>
           </q-item>
         </q-list>
       </q-card>

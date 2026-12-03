@@ -12,12 +12,12 @@ Planned: an OVH VPS (Ubuntu 24.04, 2 vCPU, approx. 3.7 GB RAM, 38 GB disk), Dock
 
 ```
 przeglądarka ──HTTPS──► edge-caddy (80, 443, 443/udp) ──sieć „edge”──► ref-clips-app:8000 ──► SQLite (WAL, wolumin „dane”)
-   (osobny stos /opt/edge, vps-edge)                                    worker ──► ffmpeg (ten sam wolumin)
+   (osobny stos /opt/edge, vps-edge)                                    worker, worker-cut ──► ffmpeg (ten sam wolumin)
 ```
 
 | File | What for |
 |---|---|
-| `compose.yaml` | services `init`, `app`, `worker` (as in the local tests) |
+| `compose.yaml` | services `init`, `app`, `worker` (conversions, maintenance, mail digest), `worker-cut` (clip cuts) — as in the local tests |
 | `compose.prod.yaml` | **overlay** on `compose.yaml`: removes the application port from the host, joins `app` to the external network `edge` (alias `ref-clips-app`), log rotation |
 | `deploy/ref-clips.caddy` | the site block for the edge proxy: redirects, security headers, compression, body limits, log filter, `reverse_proxy ref-clips-app:8000`; a template with two placeholders |
 | `deploy/render-site.sh`, `deploy/install-site.sh` | fill the placeholders from `.env` (validating the host names) and deliver the result to `/opt/edge/conf/sites/`, then reload the edge (see "How the site file reaches the edge") |
@@ -27,7 +27,7 @@ przeglądarka ──HTTPS──► edge-caddy (80, 443, 443/udp) ──sieć „
 | `deploy/backup.sh`, `backup_snapshot.py`, `ref-clips-backup.service/.timer` | nightly backup |
 | `deploy/restore.md` | restoring from a backup |
 
-An overlay instead of a separate file: the services `init`/`app`/`worker` are defined in one place, so the smoke test (`scripts/docker-smoke.sh`) and production do not drift apart. The price: we always give both files (`-f compose.yaml -f compose.prod.yaml`) or set `COMPOSE_FILE=compose.yaml:compose.prod.yaml` (deploy.sh and backup.sh do this themselves).
+An overlay instead of a separate file: the services `init`/`app`/`worker`/`worker-cut` are defined in one place, so the smoke test (`scripts/docker-smoke.sh`) and production do not drift apart. The price: we always give both files (`-f compose.yaml -f compose.prod.yaml`) or set `COMPOSE_FILE=compose.yaml:compose.prod.yaml` (deploy.sh and backup.sh do this themselves).
 
 The application has **no signing key**: sessions and invitations are random tokens in the database, and passwords are hashed (argon2). The `.env` holds settings and, if you turn on the e-mail digest, the SMTP password (see [E-mail digest](#e-mail-digest-smtp)); you enter the administrator password interactively. All data (database, recordings, clips) is in the Docker volume `ref-clips_dane`; the certificates are in the edge stack's volume `edge_caddy_data`.
 
@@ -144,15 +144,25 @@ On the server, in `/opt/ref-clips` (once: `export COMPOSE_FILE=compose.yaml:comp
 | What | Command |
 |---|---|
 | Status | `docker compose ps` |
-| Logs of the application / worker | `docker compose logs -f --tail 100 app` (`worker`) |
+| Logs of the application / workers | `docker compose logs -f --tail 100 app` (`worker`, `worker-cut`) |
 | Logs of the proxy (any site, from anywhere) | `docker logs -f --tail 100 edge-caddy` |
-| Restart | `docker compose restart app worker` |
+| Restart | `docker compose restart app worker worker-cut` |
 | Version on the server | `cat .deploy-commit` (the number `vX.Y.Z` after a deployment from GitHub, the commit hash after `deploy.sh`) |
 | Disk space | `df -h /`, `docker system df`, admin panel → „Retencja i dysk” |
 | Stop (data is kept) | `docker compose stop` |
 
 Container logs rotate by themselves (5 files of 20 MB per service). The Caddy access log (`docker logs edge-caddy`, shared with the other sites) contains request addresses, but the token from an invitation link is replaced in it with `[ukryty]` (`/set-password/[ukryty]`; the filter in `deploy/ref-clips.caddy` covers the request address, the Referer header and the Location response header). That filter only wraps the access log (stdout of `edge-caddy`); reverse_proxy warnings (e.g. a viewer leaving a video mid-stream) and the site's error log go to Caddy's default logger (stderr), which the edge masks with the same pattern (`log default` in the vps-edge `conf/Caddyfile`), and the same in the application's access log (`app/logfilter.py`); Caddy does not record cookies or the Authorization header. The set-password page responds with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 **Do not run `docker compose down -v`** — it removes the volume with the data and the certificates.
+
+## Two workers
+
+`worker` converts recordings and does the maintenance (cleanup, retention, e-mail digest); `worker-cut` only cuts clips, so a clip is ready within seconds also while an hour-long conversion runs (the cut ffmpeg gets `-threads 2`, `REFCLIPS_CUT_THREADS`, and the same `nice` as before; conversions are not limited).
+
+- **One process per job type.** Each worker takes a lock on `worker-<type>.lock` in the data volume (released by the kernel when the process dies); a second worker for the same type exits. That is what makes the start-up recovery safe: a restarting worker puts back only the `running` jobs of its own type, so restarting `worker-cut` never touches a conversion in progress. Do not scale the services (`--scale`).
+- **Standalone clips** (without a match) are first converted by `worker`; their cut job waits until the recording is `ready` and then `worker-cut` only links the converted file as the clip.
+- **Heartbeats and `/health`:** see "Monitoring". A plain `python -m app.worker` (no `--only`) still does everything in one process and is what `run.sh` starts.
+- **Disk reservation** is computed from the database (drafts of queued/converting recordings), not from what a worker is doing, so it holds with both workers; a cut result (a few MB) falls inside `REFCLIPS_DISK_SAFETY_GB`.
+- **First deployment of this change:** nothing to do by hand. `up --wait` recreates `worker` with `--only transcode` and starts `worker-cut`; `app` is recreated with `REFCLIPS_WORKER_ROLES=transcode,cut`. The deployment waits for idle first, so no job is interrupted. Rolling back to an older version removes `worker-cut` (`--remove-orphans`) and the single worker handles everything again.
 
 ## Monitoring (`/health`)
 
@@ -161,15 +171,15 @@ Container logs rotate by themselves (5 files of 20 MB per service). The Caddy ac
 | Check | Healthy when | States in the response |
 |---|---|---|
 | `db` | a simple query to the database succeeds | `ok`, `error` |
-| `worker` | the worker has renewed its liveness marker in the last 3 minutes (`settings.worker_heartbeat`, written every 30 s in a separate thread, so it beats also during an hour-long conversion) | `ok`, `stale` (too old), `missing` (never written), `unknown` (database unavailable) |
+| `worker` | every expected worker has renewed its liveness marker in the last 3 minutes (`settings.worker_heartbeat:<role>`, written every 30 s in a separate thread, so it beats also during an hour-long conversion). With two workers (`REFCLIPS_WORKER_ROLES=transcode,cut`, set by `compose.yaml`) the value is the worst of the two and the response also lists `worker_transcode` and `worker_cut`; a dead cut worker therefore makes `/health` return 503 | `ok`, `stale` (too old), `missing` (never written), `unknown` (database unavailable) |
 | `disk` | free space on the data disk (`statvfs`, without browsing directories) is at least `REFCLIPS_DISK_SAFETY_GB` — below this the application rejects every upload anyway | `ok`, `low`, `error` |
 
-The response is `200 {"status":"ok"}` or `503 {"status":"error","checks":{"db":"ok","worker":"stale","disk":"ok"}}` — only names and states, with no paths, sizes, versions or exception contents (the details are in the logs: `docker compose logs app worker`).
+The response is `200 {"status":"ok"}` or `503 {"status":"error","checks":{"db":"ok","worker":"missing","worker_transcode":"ok","worker_cut":"missing","disk":"ok"}}` (a single-worker install, `REFCLIPS_WORKER_ROLES` unset, has just `worker`) — only names and states, with no paths, sizes, versions or exception contents (the details are in the logs: `docker compose logs app worker`).
 The thresholds can be changed in `.env`: `REFCLIPS_HEALTH_WORKER_STALE_SECONDS` (default 180), `REFCLIPS_HEALTH_DISK_MIN_GB`.
 
 **External ping** (e.g. UptimeRobot, free plan): an HTTP(S) monitor on `<REFCLIPS_PUBLIC_URL>/health`, interval 5 min, an e-mail alert for a code other than 200 (checking the keyword `"ok"` is not needed). On a 503, read which check fails: `curl -s <REFCLIPS_PUBLIC_URL>/health`.
 
-**Docker healthchecks.** `app` stays on `/login` — it only answers "does the web server respond". Deliberately not `/health`: a 503 caused by the worker or a full disk is not a web server failure, restarting the application would fix nothing, and it would block `up --wait` (deployment). `worker` has its own healthcheck (`python -m app.health worker`: a liveness marker younger than 3 minutes); `docker compose ps` will show `unhealthy`, but Docker does not restart it by itself — use `docker compose restart worker`. The marker is beaten by a thread, not by the job loop, so a hung (blocked) ffmpeg does not let it expire; such a job is visible in the panel as a conversion without progress.
+**Docker healthchecks.** `app` stays on `/login` — it only answers "does the web server respond". Deliberately not `/health`: a 503 caused by the worker or a full disk is not a web server failure, restarting the application would fix nothing, and it would block `up --wait` (deployment). `worker` and `worker-cut` have their own healthchecks (`python -m app.health worker transcode|cut`: a liveness marker of that worker younger than 3 minutes); `docker compose ps` will show `unhealthy`, but Docker does not restart it by itself — use `docker compose restart worker` (or `worker-cut`). The marker is beaten by a thread, not by the job loop, so a hung (blocked) ffmpeg does not let it expire; such a job is visible in the panel as a conversion without progress.
 
 ## E-mail digest (SMTP)
 
@@ -284,7 +294,7 @@ The same app, database and files can answer on a second host name with the Vue i
 Other applications on this VPS (e.g. the quiz in `/opt/quiz`) use the same edge proxy and need nothing from this repository:
 
 - one file per site in `/opt/edge/conf/sites/<name>.caddy` (e.g. `quiz.caddy`), imported by the edge Caddyfile; ref-clips only ever writes `ref-clips.caddy`,
-- the site's container joins the external network `edge` (`external: true` in its compose file) with a unique alias, and its `.caddy` file proxies to that alias, e.g. `reverse_proxy quiz:3000`; `app` is the only ref-clips container on that network, `worker` and the database stay private,
+- the site's container joins the external network `edge` (`external: true` in its compose file) with a unique alias, and its `.caddy` file proxies to that alias, e.g. `reverse_proxy quiz:3000`; `app` is the only ref-clips container on that network, the workers and the database stay private,
 - after adding or changing a file: `/opt/edge/reload.sh` (validates the whole configuration, then reloads gracefully; a broken file is rejected and the old config keeps running).
 
 Do not reuse the hosts from `REFCLIPS_SITE` / `REFCLIPS_EXTRA_HOSTS` / `REFCLIPS_REDIRECT_HOSTS` in another site file. The edge stack itself (Caddy version, global timeouts): [vps-edge](https://github.com/fkula5/vps-edge).
@@ -359,7 +369,7 @@ If the key had an entry in `sudoers` or some other way of access, remove it too 
 - **`deploy.sh` / the CI deploy stops with „stos edge nie jest zainstalowany” or „kontener edge-caddy nie działa”:** the edge proxy is missing or stopped; see "Installing the edge proxy". Nothing was changed.
 - **A deploy fails with „walidacja lub przeładowanie edge nie powiodły się”:** the rendered `ref-clips.caddy` (or another site's file) is invalid; the previous file was restored. Run `/opt/edge/reload.sh` to see Caddy's message. A bad host in `.env` is reported earlier, by `deploy/render-site.sh`.
 - **502 from the site after a deploy:** `app` is not on the `edge` network under the alias `ref-clips-app` (`docker inspect ref-clips-app-1 -f '{{json .NetworkSettings.Networks}}'`); `docker compose up -d` fixes it.
-- **`deploy.sh` ends with code 3 („na serwerze coś trwa”):** this is a protective lock, nothing has changed. Wait, or use `--wait` or `--force` (see "Subsequent deployments"). If „konwersja nagrania #N — 0%” blocks for many hours and `docker compose ps` shows the worker as `unhealthy`: `docker compose restart worker` (the jobs return to the queue).
-- **`/health` returns 503:** `curl -s .../health` shows which check fails. `worker: stale/missing` — `docker compose logs --tail 50 worker`, then `docker compose restart worker`; `disk: low` — `df -h /`, admin panel → „Retencja i dysk”.
+- **`deploy.sh` ends with code 3 („na serwerze coś trwa”):** this is a protective lock, nothing has changed. Wait, or use `--wait` or `--force` (see "Subsequent deployments"). If „konwersja nagrania #N — 0%” blocks for many hours and `docker compose ps` shows the worker as `unhealthy`: `docker compose restart worker` (the jobs return to the queue; the clip cuts have a worker of their own, `worker-cut`, so they are not stuck behind a long conversion).
+- **`/health` returns 503:** `curl -s .../health` shows which check fails. `worker: stale/missing` — see which of `worker_transcode` / `worker_cut` is not `ok`, then `docker compose logs --tail 50 worker worker-cut` and `docker compose restart worker worker-cut`; `disk: low` — `df -h /`, admin panel → „Retencja i dysk”.
 - **The invitation has an `http://...` address:** there is no `REFCLIPS_PUBLIC_URL` in `.env`.
 - **The login attempt limit blocks everyone at once:** `REFCLIPS_TRUST_PROXY=1` must be set, otherwise every user has the address of the proxy container.

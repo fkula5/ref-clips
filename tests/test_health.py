@@ -114,11 +114,11 @@ def test_heartbeat_loop_writes_and_survives_an_error(db, monkeypatch):
     calls = []
     real = health.record_heartbeat
 
-    def flaky(session, now=None):
+    def flaky(session, now=None, role="all"):
         calls.append(1)
         if len(calls) == 1:
             raise RuntimeError("database is locked")
-        real(session, now)
+        real(session, now, role)
         if len(calls) >= 3:
             stop.set()
 

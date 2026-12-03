@@ -7,7 +7,9 @@
     <tr><th scope="row">Wolne miejsce</th><td id="a-free">{{ room.free|filesize }}</td></tr>
     <tr><th scope="row">Zarezerwowane (aktywne uploady i konwersje)</th><td id="a-reserved">{{ room.reserved|filesize }}</td></tr>
     <tr><th scope="row">Największy plik, jaki nowy upload może teraz zająć</th><td id="a-acceptable">{{ room.acceptable|filesize }}</td></tr>
-    <tr><th scope="row">Worker (konwersje i cięcie klipów)</th><td id="a-worker"><span class="badge {{ 'ready' if worker_state == 'ok' else 'error' }}">{{ worker_label }}</span></td></tr>
+    {% for w in workers %}
+    <tr><th scope="row">{{ w.name }}</th><td id="a-worker{{ '' if workers|length == 1 else '-' ~ w.role }}"><span class="badge {{ 'ready' if w.state == 'ok' else 'error' }}">{{ w.label }}</span></td></tr>
+    {% endfor %}
   </tbody>
 </table>
 
