@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { hasModifier, isTypingTarget, seekDelta } from '../../composables/useSeekKeys'
 import MediaPlayer from '../common/MediaPlayer.vue'
 
 type Point = { id: string; time: number; label: string; period?: boolean }
@@ -45,20 +46,43 @@ function percent(seconds: number) {
   return `${Math.max(0, Math.min(100, 100 * seconds / duration.value))}%`
 }
 
+// iPhone Safari cannot put an element in full screen, so the studio then fills the window instead.
+const fullWindow = ref(false)
+const isFullscreen = ref(false)
+let scrollBeforeFullWindow = 0
+
+function enterFullWindow() {
+  scrollBeforeFullWindow = window.scrollY
+  fullWindow.value = true
+  document.documentElement.style.overflow = 'hidden'
+}
+
+function leaveFullWindow() {
+  fullWindow.value = false
+  document.documentElement.style.overflow = ''
+  window.scrollTo(0, scrollBeforeFullWindow)
+}
+
 function fullscreen() {
   if (document.fullscreenElement) void document.exitFullscreen()
-  else void studio.value?.requestFullscreen?.().catch(() => {})
+  else if (fullWindow.value) leaveFullWindow()
+  else if (studio.value?.requestFullscreen) studio.value.requestFullscreen().catch(enterFullWindow)
+  else enterFullWindow()
 }
+
+const fullscreenLabel = computed(() => isFullscreen.value || fullWindow.value ? 'Zamknij pełny ekran (F)' : 'Pełny ekran analizy (F)')
+const syncFullscreen = () => { isFullscreen.value = Boolean(document.fullscreenElement) }
 
 function keyboard(event: KeyboardEvent) {
   const target = event.composedPath()[0]
-  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey
-    || (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable], [role="combobox"], [role="slider"]'))) return
+  if (event.defaultPrevented || hasModifier(event) || isTypingTarget(event)) return
   const key = event.key.toLowerCase()
   if (target instanceof HTMLElement && target.closest('button, a, [role="button"]')
-    && !['z', 'm', 'q', 'i', 'o', 'backspace'].includes(key)) return
+    && !['z', 'm', 'q', 'i', 'o', 'backspace', 'escape'].includes(key)) return
+  const delta = seekDelta(event)
   if (key === '?') { help.value = !help.value }
   else if (key === 'escape' && help.value) help.value = false
+  else if (key === 'escape' && fullWindow.value) leaveFullWindow()
   else if (key === 'f' && !event.repeat) fullscreen()
   else if (key === 'z' && props.canClip && !props.busy && !event.repeat && duration.value) emit('marker', currentTime())
   else if (key === 'm' && props.canClip && !props.busy && !event.repeat && duration.value) emit('quick')
@@ -66,7 +90,7 @@ function keyboard(event: KeyboardEvent) {
   else if (key === 'q' && props.canMark && !props.busy && !event.repeat && duration.value) emit('quarter')
   else if (!props.locked && duration.value) {
     if (key === ' ' && !event.repeat) player.value?.togglePlayback()
-    else if (key === 'arrowleft' || key === 'arrowright') seek(currentTime() + (key === 'arrowleft' ? -1 : 1) * (event.shiftKey ? 5 : 1))
+    else if (delta !== null) seek(currentTime() + delta)
     else if (key === ',' || key === '.') stepFrame(key === ',' ? -1 : 1)
     else if (key === '[' || key === ']') {
       const index = rates.indexOf(rate.value)
@@ -81,13 +105,20 @@ function keyboard(event: KeyboardEvent) {
   event.stopPropagation()
 }
 
-onMounted(() => window.addEventListener('keydown', keyboard, true))
-onUnmounted(() => window.removeEventListener('keydown', keyboard, true))
+onMounted(() => {
+  window.addEventListener('keydown', keyboard, true)
+  document.addEventListener('fullscreenchange', syncFullscreen)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', keyboard, true)
+  document.removeEventListener('fullscreenchange', syncFullscreen)
+  if (fullWindow.value) document.documentElement.style.overflow = ''
+})
 defineExpose({ seek, currentTime, element, preview: (start: number, end: number) => player.value?.preview(start, end) })
 </script>
 
 <template>
-  <section ref="studio" class="recording-studio">
+  <section ref="studio" class="recording-studio" :class="{ 'full-window': fullWindow }">
     <MediaPlayer ref="player" :src="`/videos/${id}/stream`" :label="name" :start="start" :locked="locked"
       @ready="duration = $event" @time="time = $event" @rate="rate = $event" @failed="$emit('failed')" />
     <p v-if="locked" class="sync-label" role="status">Odtwarzanie zsynchronizowane z prowadzącym</p>
@@ -119,7 +150,7 @@ defineExpose({ seek, currentTime, element, preview: (start: number, end: number)
       <q-btn flat dense icon="skip_next" aria-label="Klatka naprzód (.)" :disable="locked || !duration" @click="stepFrame(1)" />
       <q-select v-model="rate" :options="rates" :display-value="`${rate}×`" aria-label="Prędkość odtwarzania"
         borderless dense dark :disable="locked || !duration" @update:model-value="setRate" />
-      <q-btn flat dense icon="fullscreen" aria-label="Pełny ekran analizy (F)" @click="fullscreen" />
+      <q-btn flat dense :icon="isFullscreen || fullWindow ? 'fullscreen_exit' : 'fullscreen'" :aria-label="fullscreenLabel" @click="fullscreen" />
       <q-btn flat dense icon="keyboard" aria-label="Skróty klawiszowe" :aria-expanded="help" @click="help = !help" />
     </div>
     <p v-if="help" class="q-ma-sm shortcut-help">
@@ -141,9 +172,18 @@ defineExpose({ seek, currentTime, element, preview: (start: number, end: number)
   background: var(--player-bg);
   color: var(--brand-cream);
 }
-.recording-studio:fullscreen {
+.recording-studio:fullscreen,
+.recording-studio.full-window {
   overflow: auto;
   padding: 12px;
+}
+/* Above the header and the drawer, below Quasar dialogs (6000). */
+.recording-studio.full-window {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  border-radius: 0;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
 }
 .studio-toolbar { padding: 0 6px 2px; }
 .studio-clock { font-variant-numeric: tabular-nums; font-size: 0.85rem; }

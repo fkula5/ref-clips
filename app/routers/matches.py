@@ -52,7 +52,7 @@ def _form_values(match: Match | None, user: User | None = None) -> dict:
     return values
 
 
-def _render_form(request: Request, db: Session, match: Match | None, values: dict,
+def _render_form(request: Request, db: Session, user: User, match: Match | None, values: dict,
                  error: str | None = None, status_code: int = 200):
     levels, extra_level = leagues.match_form_choices(db, match.level if match else "")
     referees = services.referee_candidates(db)
@@ -61,6 +61,7 @@ def _render_form(request: Request, db: Session, match: Match | None, values: dic
             raise HTTPException(status_code, error)
         return JSONResponse({
             "values": values, "levels": levels, "extra_level": extra_level,
+            "can_manage_leagues": permissions.can_manage_leagues(user),
             "referees": [{"value": str(referee.id), "label": referee.name} for referee in referees],
         }, headers={"Cache-Control": "no-store"})
     return render(request, "match_form.html", status_code=status_code, match=match, values=values,
@@ -105,7 +106,7 @@ def index(request: Request, db: Session = Depends(get_db),
 @router.get("/matches/new")
 def new_match(request: Request, db: Session = Depends(get_db),
               user: User = require(permissions.can_create_match)):
-    return _render_form(request, db, None, _form_values(None, user))
+    return _render_form(request, db, user, None, _form_values(None, user))
 
 
 @router.post("/matches")
@@ -117,7 +118,7 @@ def create_match(request: Request, db: Session = Depends(get_db),
         _save(db, user, match, form)
     except services.MatchFormError as exc:
         db.rollback()
-        return _render_form(request, db, None, form, str(exc), exc.status_code)
+        return _render_form(request, db, user, None, form, str(exc), exc.status_code)
     db.add(match)
     db.commit()
     if request.headers.get("accept") == "application/json":
@@ -163,7 +164,7 @@ def match_detail(request: Request, match: Match = Depends(get_match),
 @router.get("/matches/{match_id}/edit")
 def edit_match(request: Request, db: Session = Depends(get_db), match: Match = Depends(get_match),
                user: User = require(permissions.can_edit_match, get_match)):
-    return _render_form(request, db, match, _form_values(match))
+    return _render_form(request, db, user, match, _form_values(match))
 
 
 @router.post("/matches/{match_id}")
@@ -174,7 +175,7 @@ def update_match(request: Request, db: Session = Depends(get_db), match: Match =
         _save(db, user, match, form)
     except services.MatchFormError as exc:
         db.rollback()
-        return _render_form(request, db, match, form, str(exc), exc.status_code)
+        return _render_form(request, db, user, match, form, str(exc), exc.status_code)
     db.commit()
     if request.headers.get("accept") == "application/json":
         return JSONResponse({"id": match.id})

@@ -82,7 +82,7 @@ def test_clip_page_json_for_a_clip_without_a_match(world, db):
         data = world[who][0].get(f"{BASE}/clips/{clip.id}").json()
         assert data["standalone"] is True and data["league"] == "II liga" and data["previous"] is data["next"] is None
         assert (data["editor"]["header"] is not None) is header, who
-        assert data["editor"]["standalone"] is True and data["recording_url"] is None and data["convert_percent"] is None
+        assert data["editor"]["standalone"] is True and data["recording"] is None and data["convert_percent"] is None
         assert data["official"].endswith(users(world)["referee2"].name) or users(world)["referee2"].name in data["official"]
     header = world["coach"][0].get(f"{BASE}/clips/{clip.id}").json()["editor"]["header"]
     assert header["levels"] == [{"value": "II liga", "label": "II liga"}]

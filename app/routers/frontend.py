@@ -140,7 +140,7 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
         "verdicts": [{"value": key, "label": label} for key, label in RATING_VERDICTS.items()],
         "unavailable": clip.status == "cut" and not playable,
         "stream_url": f"/clips/{clip.id}/file?v={clip.clip_version}" if playable else None,
-        "recording_url": f"/videos/{video.id}?t={clip.time_sec}" if full_recording else None,
+        "recording": {"video_id": video.id, "t": clip.time_sec} if full_recording else None,
         "ratings": [{
             "id": rating.id, "author": rating.coach.name, "date": local(rating.created_at),
             "verdict": RATING_VERDICTS[rating.verdict], "verdict_key": rating.verdict, "text": rating.comment,

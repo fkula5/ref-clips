@@ -19,11 +19,11 @@ from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, delete, event, select
 from sqlalchemy.orm import sessionmaker
 
 from app import accounts
-from app.models import League, Match, MatchOfficial, User, Video
+from app.models import Job, League, Match, MatchOfficial, User, Video
 
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = "E2e-haslo-12345"
@@ -284,12 +284,13 @@ class Server:
                 return video
 
             _match, _video, clip = standalone.create_clip(db, db.get(User, self.users[author]), details, video_for)
-            db.commit()
-            if file:
+            db.flush()
+            if file:  # the file is there already, so drop the cut job (the worker has no recording to cut from)
+                db.execute(delete(Job).where(Job.clip_id == clip.id))
                 clip.clip_path, clip.clip_version, clip.status = f"clips/{clip.id}_v1.mp4", 1, "cut"
                 (self.data_dir / clip.clip_path).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(self.sample, self.data_dir / clip.clip_path)
-                db.commit()
+            db.commit()
             return clip.id
 
     def add_tag(self, code: str, name: str) -> int:
