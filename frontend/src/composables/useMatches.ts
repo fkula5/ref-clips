@@ -2,8 +2,7 @@ import { onScopeDispose, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQuery, LocationQueryRaw } from 'vue-router'
 import { fetchMatches } from '../api/matches'
-import { ApiError, errorMessage } from '../api/client'
-import { useSession } from './useSession'
+import { errorMessage } from '../api/client'
 import type { MatchFilters, MatchPage } from '../types/api'
 
 function queryString(query: LocationQuery, key: string): string {
@@ -14,7 +13,6 @@ function queryString(query: LocationQuery, key: string): string {
 export function useMatches() {
   const route = useRoute()
   const router = useRouter()
-  const session = useSession()
   const filters = reactive<MatchFilters>({ level: '', person: '', group: '', mine: false, dateFrom: '', dateTo: '' })
   const result = ref<MatchPage>({ items: [], total: 0, page: 1, pages: 1, levels: [], people: [], groups: [], errors: [] })
   const loading = ref(false)
@@ -34,10 +32,7 @@ export function useMatches() {
       if (!request.signal.aborted) result.value = data
     } catch (err) {
       if (request.signal.aborted) return
-      if (err instanceof ApiError && err.status === 401) {
-        session.clear()
-        await router.replace({ name: 'login', query: { next: route.fullPath } })
-      } else { error.value = errorMessage(err) }
+      error.value = errorMessage(err)
     } finally {
       if (!request.signal.aborted) loading.value = false
     }

@@ -1,11 +1,8 @@
 import { computed, ref, shallowRef, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ApiError, errorMessage, request } from '../api/client'
+import { errorMessage, request } from '../api/client'
 import { useSession } from './useSession'
 
 export function useResource<T>(path: () => string | null) {
-  const route = useRoute()
-  const router = useRouter()
   const session = useSession()
   const key = computed(path)
   const data = shallowRef<T>()
@@ -15,13 +12,8 @@ export function useResource<T>(path: () => string | null) {
   const revision = ref(0)
   const refresh = () => { revision.value++ }
 
-  async function fail(err: unknown) {
-    if (err instanceof ApiError && err.status === 401) {
-      session.clear()
-      await router.replace({ name: 'login', query: { next: route.fullPath } })
-    } else {
-      error.value = errorMessage(err)
-    }
+  function fail(err: unknown) {
+    error.value = errorMessage(err)
   }
 
   watch([key, revision], async ([url], [previous], onCleanup) => {
@@ -35,7 +27,7 @@ export function useResource<T>(path: () => string | null) {
       const result = await request<T>(url, { signal: controller.signal })
       if (!controller.signal.aborted) data.value = result
     } catch (err) {
-      if (!controller.signal.aborted) await fail(err)
+      if (!controller.signal.aborted) fail(err)
     } finally {
       if (!controller.signal.aborted) loading.value = false
     }
@@ -51,7 +43,7 @@ export function useResource<T>(path: () => string | null) {
       if (key.value !== source) return
       return result
     } catch (err) {
-      await fail(err)
+      fail(err)
     } finally {
       saving.value = false
     }

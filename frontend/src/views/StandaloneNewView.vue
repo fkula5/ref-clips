@@ -224,7 +224,7 @@ async function track(url: string) {
         converting.value = null
         return
       }
-      if (err instanceof ApiError && err.status === 401) { await router.replace({ name: 'login', query: { next: route.fullPath } }); return }
+      if (err instanceof ApiError && err.status === 401) return  // the client already sent us to the login page
     }
     await new Promise(resolve => setTimeout(resolve, 2000))
   }

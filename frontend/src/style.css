@@ -460,3 +460,18 @@ a.match-row:hover { background: var(--surface-hover); }
   .matches-page { max-width: none; padding: 0; }
   .q-card { box-shadow: none !important; background: #fff !important; break-inside: avoid; }
 }
+
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 10000;
+  padding: 10px 16px;
+  border-radius: var(--radius-control);
+  background: var(--q-primary);
+  color: #fff;
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+.skip-link:focus { transform: none; }
+#main-content:focus, h1[tabindex="-1"]:focus { outline: none; }

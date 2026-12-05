@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, nextTick, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ApiError, errorMessage } from '../api/client'
+import { useRoute } from 'vue-router'
+import { errorMessage } from '../api/client'
 import { fetchRecording, updateRecording } from '../api/recordings'
 import type { RecordingState } from '../api/recordings'
 import RecordingControls from '../components/matches/RecordingControls.vue'
@@ -13,7 +13,6 @@ import { useSession } from '../composables/useSession'
 import { useWatchRoom } from '../composables/useWatchRoom'
 
 const route = useRoute()
-const router = useRouter()
 const session = useSession()
 const recording = ref<RecordingState | null>(null)
 const player = ref<InstanceType<typeof RecordingControls>>()
@@ -48,13 +47,8 @@ const {
 } = useWatchRoom(() => player.value?.element(), () => recording.value?.playable ? recording.value.video_id : undefined,
   () => { if (!busy.value && !loading.value) refresh.value++ })
 
-async function handleError(err: unknown) {
-  if (err instanceof ApiError && err.status === 401) {
-    session.clear()
-    await router.replace({ name: 'login', query: { next: route.fullPath.split('#')[0] }, hash: route.hash })
-  } else {
-    error.value = errorMessage(err)
-  }
+function handleError(err: unknown) {
+  error.value = errorMessage(err)
 }
 
 watch([() => route.params.id, refresh], async ([id], _, onCleanup) => {
@@ -75,7 +69,7 @@ watch([() => route.params.id, refresh], async ([id], _, onCleanup) => {
     const state = await fetchRecording(id, controller.signal)
     if (!controller.signal.aborted) recording.value = state
   } catch (err) {
-    if (!controller.signal.aborted) await handleError(err)
+    if (!controller.signal.aborted) handleError(err)
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }
@@ -117,7 +111,7 @@ async function update(path: string, payload?: object, method = 'POST') {
     recording.value = state
     return state
   } catch (err) {
-    if (route.name === 'recording' && route.params.id === String(id)) await handleError(err)
+    if (route.name === 'recording' && route.params.id === String(id)) handleError(err)
   } finally {
     busy.value = false
   }

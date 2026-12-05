@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '../api/client'
 import { fetchClip } from '../api/clips'
@@ -37,13 +37,6 @@ watch(() => route.params.id, () => {
   confirmDelete.value = false
   actionError.value = ''
 })
-
-watch([clip, () => route.hash], async ([detail, hash]) => {
-  if (detail && (hash === '#oceny' || hash === '#komentarze')) {
-    await nextTick()
-    document.getElementById(hash.slice(1))?.scrollIntoView()
-  }
-}, { once: false })
 
 async function clipAction(action: 'recut' | 'delete') {
   const current = clip.value
@@ -87,13 +80,8 @@ watch([() => route.params.id, () => route.query, refresh], async ([id, query], _
     clip.value = detail
   } catch (err) {
     if (controller.signal.aborted) return
-    if (err instanceof ApiError && err.status === 401) {
-      session.clear()
-      await router.replace({ name: 'login', query: { next: route.fullPath } })
-    } else {
-      error.value = errorMessage(err)
-      if (err instanceof ApiError && err.status === 404) clip.value = null
-    }
+    error.value = errorMessage(err)
+    if (err instanceof ApiError && err.status === 404) clip.value = null
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }
