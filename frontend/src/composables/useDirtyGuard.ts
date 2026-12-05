@@ -30,7 +30,8 @@ export function useDirtyGuard(snapshot: () => unknown) {
   }
 
   onBeforeRouteLeave(proceed)
-  onBeforeRouteUpdate(proceed)
+  // A hash-only change (an in-page anchor) keeps the form on screen, so there is nothing to lose.
+  onBeforeRouteUpdate((to, from) => (to.path === from.path && to.hash !== from.hash ? true : proceed()))
   onMounted(() => window.addEventListener('beforeunload', warn))
   onBeforeUnmount(() => window.removeEventListener('beforeunload', warn))
 
