@@ -423,3 +423,45 @@ def test_next_in_queue_and_neighbours():
     assert [x.id if x else None for x in services.neighbours([a, b, c, d], a)] == [None, 2]
     assert [x.id if x else None for x in services.neighbours([a, c], b)] == [1, 3]
     assert [x.id if x else None for x in services.neighbours([], b)] == [None, None]
+
+
+JSON = {"Accept": "application/json"}
+
+
+def test_json_screen_lists_the_queue_and_what_the_vue_screen_may_do(setup):
+    s, c = setup, setup["clips"]
+    data = screen_json(s["coach"], s["match"], clip=c["a"].id)
+    assert [item["id"] for item in data["queue"]] == [c["b"].id, c["a"].id, c["c"].id]
+    first = data["queue"][0]
+    assert first["time"] == "0:40" and first["video"] == s["v1"].display_name and first["blocked"] is False
+    assert first["status"] == "new" and first["status_label"] == "nowy" and first["proposal"] is False
+    assert data["position"] == 2 and data["current"]["can_delete"] is True
+    assert data["current"]["video_id"] == s["v1"].id and data["current"]["period"].startswith("Q")
+    assert [p["value"] for p in data["players"]] == [str(s["v1"].id), str(s["v2"].id)] and data["scope"] is None
+    scoped = screen_json(s["coach"], s["match"], video_id=s["v2"].id)
+    assert [item["id"] for item in scoped["queue"]] == [c["c"].id]
+    assert scoped["scope"] == {"id": s["v2"].id, "label": s["v2"].display_name}
+
+
+def test_json_screen_without_clips_keeps_the_players_for_the_empty_state(setup, db):
+    s = setup
+    for clip in s["clips"].values():
+        clip.described_at = datetime(2026, 10, 29)
+    db.commit()
+    data = screen_json(s["coach"], s["match"])
+    assert data["current"] is None and data["queue"] == [] and len(data["players"]) == 2
+
+
+def test_json_can_delete_follows_the_permission_and_recut_is_offered_for_a_cut_error(setup, db):
+    s, c = setup, setup["clips"]
+    assert screen_json(s["coach"], s["match"], clip=c["a"].id)["current"]["can_delete"] is True
+    c["a"].status, c["a"].error = "error", "ffmpeg padł"
+    db.commit()
+    problem = screen_json(s["coach"], s["match"], clip=c["a"].id)["current"]["problem"]
+    assert problem["can_recut"] is True and "ffmpeg padł" in problem["message"]
+    other = s["member"].get(f"/matches/{s['match'].id}/describe", headers=JSON)
+    assert other.status_code == 200 and other.json()["queue"] and other.json()["current"]["can_delete"] is False
+
+
+def screen_json(client, match, **params):
+    return client.get(f"/matches/{match.id}/describe", params=params, headers=JSON).json()

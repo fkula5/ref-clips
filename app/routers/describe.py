@@ -11,7 +11,7 @@ from app import leagues, permissions, services, standalone, tags
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match
-from app.models import Clip, Match, User
+from app.models import CLIP_STATUSES, Clip, Match, User
 from app.storage import storage
 from app.textutil import format_clock
 from app.web import render
@@ -79,6 +79,18 @@ def preview_of(clip: Clip) -> dict:
     return {"kind": "none"}
 
 
+def queue_item(clip: Clip, many_videos: bool) -> dict:
+    blocked = services.describe_block(clip) is not None
+    return {
+        "id": clip.id, "time": format_clock(clip.time_sec),
+        "period": "kwarta nieustalona" if blocked else services.period_short(clip.video.marks, clip.time_sec),
+        "blocked": blocked, "video": clip.video.display_name if many_videos else None,
+        "author": clip.author.name if clip.author else None,
+        "status": clip.status, "status_label": CLIP_STATUSES.get(clip.status, clip.status),
+        "proposal": services.is_proposal(clip),
+    }
+
+
 def cut_problem(clip: Clip) -> dict | None:
     if clip.status != "error":
         return None
@@ -107,12 +119,20 @@ def render_screen(request: Request, db: Session, match: Match, *, clip_id: int |
     position = [c.id for c in queue].index(current.id) + 1 if in_queue else None
     next_clip = services.next_in_queue(queue, current) if current is not None else None
     if request.headers.get("accept") == "application/json":
+        many_videos = len(match.videos) > 1
         return JSONResponse({
             "match": {"id": match.id, "title": match.title}, "length": len(queue), "position": position,
             "next_id": next_clip.id if next_clip else None,
             "recordings": [{"value": str(v.id), "label": v.display_name} for v in match.videos],
+            "players": [{"value": str(v.id), "label": v.display_name} for v in match.videos
+                        if v.status == "ready" and v.purged_at is None],
+            "scope": {"id": video.id, "label": video.display_name} if video else None,
+            "queue": [queue_item(c, many_videos) for c in queue],
             "current": {
                 "id": current.id, "time": format_clock(current.time_sec), "editor": editor_data(db, current, request.state.user),
+                "video_id": current.video_id, "video": current.video.display_name if many_videos else None,
+                "period": None if current.match.standalone else services.period_label(current.video.marks, current.time_sec),
+                "can_delete": permissions.can_delete_clip(request.state.user, current),
                 "preview": preview_of(current), "problem": cut_problem(current),
                 "proposal": PROPOSAL_NOTE if services.is_proposal(current) else "",
             } if current else None,
