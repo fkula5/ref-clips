@@ -3,6 +3,8 @@ import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ConfirmAction from '../components/common/ConfirmAction.vue'
+import { confirmDialog } from '../composables/useConfirmDialog'
+import { useDirtyGuard } from '../composables/useDirtyGuard'
 import { useResource } from '../composables/useResource'
 import type { Sheet } from '../types/assessments'
 
@@ -14,11 +16,36 @@ const { data, error, loading, saving, refresh, save } = useResource<Sheet>(() =>
 const values = ref<Record<string, string>>({})
 const confirmation = ref(false)
 const notice = ref('')
-watch(data, sheet => { if (sheet) values.value = { ...sheet.values } })
+const { markClean } = useDirtyGuard(() => values.value)
+watch(data, sheet => {
+  if (!sheet) return
+  values.value = { ...sheet.values }
+  markClean()
+})
+
+function emptyFields(sheet: Sheet) {
+  const keys = [...sheet.columns.flatMap(column => [...column.fields.map(field => field.key), column.overall, column.recommendation]), 'crew_note']
+  return { empty: keys.filter(key => !values.value[key]?.trim()).length, total: keys.length }
+}
+
+async function publish() {
+  if (!data.value) return
+  if (values.value.difficulty) {
+    const { empty, total } = emptyFields(data.value)
+    const confirmed = await confirmDialog({
+      title: 'Opublikować arkusz?',
+      message: `Puste pola: ${empty} z ${total}. Opublikowany arkusz zobaczą sędziowie z obsady, szkoleniowcy i administratorzy.`,
+      ok: 'Opublikuj',
+    })
+    if (!confirmed) return
+  }
+  await persist('publish')
+}
 
 async function persist(action: 'save' | 'publish' | 'refresh') {
   const result = await save<{ id: number; editing: boolean; notes: string[] }>(`${base.value}/edit`, { ...values.value, action })
   if (!result) return
+  markClean()
   if (result.editing) {
     notice.value = result.notes.join(' ') || 'Zapisano szkic.'
     refresh()
@@ -27,6 +54,8 @@ async function persist(action: 'save' | 'publish' | 'refresh') {
     await router.replace({ name: 'sheet', params: { id: result.id, mode: '' } })
   }
 }
+
+function print() { window.print() }
 
 async function remove() {
   const result = await save<{ match_id: number }>(`${base.value}/delete`)
@@ -37,15 +66,16 @@ async function remove() {
 
 <template>
   <q-page class="matches-page document-page">
-    <q-btn flat label="Wróć do meczu" :to="data ? { name: 'match-detail', params: { id: data.match.id } } : { name: 'matches' }" />
+    <q-btn flat class="print-hide" label="Wróć do meczu" :to="data ? { name: 'match-detail', params: { id: data.match.id } } : { name: 'matches' }" />
     <header class="page-heading"><div><h1>Arkusz oceny sędziów</h1><p v-if="data" class="muted">{{ data.match.title }} · {{ data.author }} · {{ data.published ? 'Opublikowany' : 'Szkic' }}</p></div></header>
     <LoadingSkeleton v-if="loading && !data" variant="detail" label="Ładowanie arkusza oceny" />
-    <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
-    <q-banner v-if="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
+    <q-banner v-if="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
+    <q-banner v-if="notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>
     <template v-if="data">
-      <div class="row q-gutter-sm q-mb-md">
+      <div class="row q-gutter-sm q-mb-md print-hide">
         <q-btn v-if="editing" flat label="Podgląd" :to="{ name: 'sheet', params: { id: data.id, mode: '' } }" />
         <q-btn v-else-if="data.can_edit" color="primary" label="Edytuj arkusz" :to="{ name: 'sheet', params: { id: data.id, mode: 'edit' } }" />
+        <q-btn v-if="!editing" flat label="Drukuj / zapisz jako PDF" @click="print" />
         <q-btn v-if="data.can_delete" flat color="negative" label="Usuń arkusz" @click="confirmation = true" />
       </div>
       <q-form class="sheet-form" @submit="persist('save')">
@@ -91,7 +121,7 @@ async function remove() {
         </q-card>
         <div v-if="editing" class="row q-gutter-sm">
           <q-btn color="primary" type="submit" :label="data.published ? 'Zapisz zmiany' : 'Zapisz szkic'" :loading="saving" />
-          <q-btn v-if="!data.published && data.can_publish" outline color="primary" label="Opublikuj" :disable="saving" @click="persist('publish')" />
+          <q-btn v-if="!data.published && data.can_publish" outline color="primary" label="Opublikuj" :disable="saving" @click="publish" />
         </div>
       </q-form>
       <ConfirmAction v-model="confirmation" title="Usunąć arkusz oceny?" :message="data.match.title" label="Usuń arkusz" :busy="saving" @confirm="remove" />

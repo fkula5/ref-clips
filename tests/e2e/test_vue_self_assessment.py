@@ -24,6 +24,7 @@ def test_a_referee_writes_a_sheet_for_a_match_outside_the_system_and_a_coach_rea
     expect(referee.get_by_text("Widoczny tylko dla Ciebie, dopóki go nie wyślesz")).to_be_visible()
 
     referee.get_by_role("button", name="Wyślij samoocenę").click()  # an empty sheet is refused, the draft stays
+    referee.get_by_role("dialog").get_by_role("button", name="Wyślij samoocenę").click()
     expect(referee.get_by_role("alert")).to_be_visible()
 
     referee.get_by_label("Liga", exact=True).fill("Liga Amatorska")
@@ -54,6 +55,7 @@ def test_a_referee_writes_a_sheet_for_a_match_outside_the_system_and_a_coach_rea
     referee.get_by_role("link", name="Edytuj szkic").click()
 
     referee.get_by_role("button", name="Wyślij samoocenę").click()
+    referee.get_by_role("dialog").get_by_role("button", name="Wyślij samoocenę").click()
     expect(referee).to_have_url(re.compile(rf"/self-assessments/{sa_id}$"))
     expect(referee.get_by_text("Wysłana", exact=False).first).to_be_visible()
     expect(referee.get_by_role("link", name=re.compile("Pobierz ZIP"))).to_be_visible()

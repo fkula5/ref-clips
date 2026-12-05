@@ -4,6 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '../api/client'
 import { fetchMatchForm } from '../api/matches'
+import { useDirtyGuard } from '../composables/useDirtyGuard'
 import { useSession } from '../composables/useSession'
 import type { CrewSlot, MatchFormData, TeamSide } from '../types/api'
 
@@ -21,6 +22,7 @@ const saving = ref(false)
 const refresh = ref(0)
 const teams: TeamSide[] = ['a', 'b']
 const slots: CrewSlot[] = ['cc', 'u1', 'u2']
+const { markClean } = useDirtyGuard(() => form.value?.values)
 const leagueOptions = computed(() => {
   const options = (form.value?.levels ?? []).map(level => ({ value: level, label: level }))
   const extra = form.value?.extra_level
@@ -36,7 +38,10 @@ watch([matchId, refresh], async ([id], _, onCleanup) => {
   loading.value = true
   try {
     const data = await fetchMatchForm(id, controller.signal)
-    if (!controller.signal.aborted) form.value = data
+    if (!controller.signal.aborted) {
+      form.value = data
+      markClean()
+    }
   } catch (err) {
     if (controller.signal.aborted) return
     if (err instanceof ApiError && err.status === 401) {
@@ -57,6 +62,7 @@ async function save() {
   error.value = ''
   try {
     const data = await submit<{ id: number }>(id ? `/matches/${id}` : '/matches', form.value.values)
+    markClean()
     await router.replace({ name: 'match-detail', params: { id: data.id } })
   } catch (err) {
     error.value = errorMessage(err)

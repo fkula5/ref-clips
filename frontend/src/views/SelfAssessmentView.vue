@@ -3,6 +3,8 @@ import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ConfirmAction from '../components/common/ConfirmAction.vue'
+import { confirmDialog } from '../composables/useConfirmDialog'
+import { useDirtyGuard } from '../composables/useDirtyGuard'
 import { useResource } from '../composables/useResource'
 import type { Assessment } from '../types/assessments'
 
@@ -19,9 +21,22 @@ const back = computed(() => data.value?.match_id
   ? { name: 'match-detail', params: { id: data.value.match_id } }
   : { name: 'self-assessments' })
 
+const { markClean } = useDirtyGuard(() => values.value)
+
 watch(data, assessment => {
-  if (assessment) values.value = { ...assessment.values }
+  if (!assessment) return
+  values.value = { ...assessment.values }
+  markClean()
 })
+
+async function submitSheet() {
+  const confirmed = await confirmDialog({
+    title: 'Wysłać samoocenę?',
+    message: 'Po wysłaniu nie będzie można jej edytować.',
+    ok: 'Wyślij samoocenę',
+  })
+  if (confirmed) await persist('submit')
+}
 
 async function persist(action: string) {
   if (!data.value) return
@@ -29,6 +44,7 @@ async function persist(action: string) {
   data.value.rows.forEach(row => payload.append('row', String(row.id)))
   const result = await save<{ id: number; editing: boolean }>(`${base.value}/edit`, payload)
   if (!result) return
+  markClean()
   clipId.value = null
   if (result.editing) {
     notice.value = 'Zapisano szkic.'
@@ -54,7 +70,7 @@ function print() { window.print() }
 
 <template>
   <q-page class="matches-page document-page">
-    <q-btn flat label="Wróć" :to="back" />
+    <q-btn flat class="print-hide" label="Wróć" :to="back" />
     <header class="page-heading">
       <div>
         <h1>Arkusz samooceny RC 2026/27</h1>
@@ -71,8 +87,8 @@ function print() { window.print() }
       </div>
     </header>
     <LoadingSkeleton v-if="loading && !data" variant="detail" label="Ładowanie samooceny" />
-    <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
-    <q-banner v-if="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
+    <q-banner v-if="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
+    <q-banner v-if="notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>
     <template v-if="data">
       <div class="row q-gutter-sm q-mb-md print-hide">
         <q-btn v-if="editing" flat label="Podgląd" :to="{ name: 'self-assessment', params: { id: data.id, mode: '' } }" />
@@ -141,7 +157,7 @@ function print() { window.print() }
         </q-card>
         <div v-if="editing" class="row q-gutter-sm">
           <q-btn type="submit" color="primary" label="Zapisz szkic" :loading="saving" />
-          <q-btn outline color="primary" label="Wyślij samoocenę" :disable="saving" @click="persist('submit')" />
+          <q-btn outline color="primary" label="Wyślij samoocenę" :disable="saving" @click="submitSheet" />
         </div>
       </q-form>
       <ConfirmAction v-model="confirmation" title="Usunąć szkic samooceny?" :message="data.title" label="Usuń szkic" :busy="saving" @confirm="remove" />
