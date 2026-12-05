@@ -22,3 +22,17 @@ export function fetchMatches(filters: MatchFilters, page: number, signal?: Abort
   if (filters.dateTo) query.set('date_to', filters.dateTo)
   return api<MatchPage>(`/matches?${query}`, { signal })
 }
+
+export interface NoteParseRow {
+  line_no: number
+  clock: string
+  official: string | null
+  category: string | null
+  description: string
+  warnings: string[]
+  ok: boolean
+}
+
+export const parseMatchNotes = (id: number, text: string, headers: Record<string, string>) => request<NoteParseRow[]>(`/api/matches/${id}/notes/parse`, {
+  method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+})
