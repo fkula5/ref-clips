@@ -39,6 +39,17 @@ export interface MatchRecording {
   can_retry: boolean
   can_delete: boolean
   problem: string | null
+  status_key: string
+  size_mb: number | null
+  duration: string | null
+  content: string
+  progress: number | null
+  queue_note: string | null
+  expires_on: string | null
+  expiry_note: string | null
+  missing_periods: string[]
+  can_download: boolean
+  download_bytes: number | null
   sharing: RecordingSharing | null
 }
 
@@ -148,7 +159,26 @@ export interface ClipLibrary {
   can_export: boolean
 }
 
+export interface MatchClipPage {
+  items: (MatchClip & { shareable: boolean })[]
+  total: number
+  page: number
+  pages: number
+  tag_choices: TagChoice[]
+  tag_ids: string[]
+  all_total: number
+  undescribed: number
+  filters: Record<'person' | 'category_id' | 'period' | 'described' | 'rating', string>
+  options: Record<'person' | 'category_id' | 'period' | 'described' | 'rating', SelectOption[]>
+  share_days: number[]
+  share_limit: number
+}
+
 export interface MatchDetail extends MatchSummary {
+  teams_detail: { name: string | null; color: string | null; hex: string }[]
+  created_by: string | null
+  created_on: string
+  me: number
   expiry: string | null
   can_edit: boolean
   can_delete: boolean
@@ -176,7 +206,7 @@ export interface MatchDetail extends MatchSummary {
     notes_max_chars: number
   } | null
   videos: MatchRecording[]
-  clips: { items: MatchClip[]; total: number; page: number; pages: number; tag_choices: TagChoice[]; tag_ids: string[] }
+  clips: MatchClipPage
 }
 
 export interface MatchDocument { id: number; author: string; published: boolean; can_edit: boolean }

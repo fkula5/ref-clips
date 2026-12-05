@@ -40,9 +40,19 @@ async function deleteMatch() {
   }
 }
 
-const tagQuery = computed(() => [route.query.tag ?? []].flat().filter((tag): tag is string => typeof tag === 'string' && Boolean(tag)))
+const FILTERS = ['person', 'category_id', 'period', 'described', 'rating'] as const
 
-watch([() => route.params.id, () => route.query.page, tagQuery, refresh], async ([id, page, tags], _, onCleanup) => {
+const clipQuery = computed(() => {
+  const params = new URLSearchParams({ page: typeof route.query.page === 'string' ? route.query.page : '1' })
+  FILTERS.forEach(name => {
+    const value = route.query[name]
+    if (typeof value === 'string' && value) params.set(name, value)
+  })
+  ;[route.query.tag ?? []].flat().forEach(tag => { if (typeof tag === 'string' && tag) params.append('tag', tag) })
+  return params.toString()
+})
+
+watch([() => route.params.id, clipQuery, refresh], async ([id, query], _, onCleanup) => {
   if (typeof id !== 'string') return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
@@ -50,7 +60,7 @@ watch([() => route.params.id, () => route.query.page, tagQuery, refresh], async 
   loading.value = true
   error.value = ''
   try {
-    const detail = await fetchMatchDetail(id, typeof page === 'string' ? page : '1', controller.signal, tags)
+    const detail = await fetchMatchDetail(id, new URLSearchParams(query), controller.signal)
     if (!controller.signal.aborted) match.value = detail
   } catch (err) {
     if (controller.signal.aborted) return
@@ -72,8 +82,8 @@ function changePage(page: number) {
   return router.push({ query: { ...route.query, page: page > 1 ? String(page) : undefined } })
 }
 
-function changeTags(tags: string[]) {
-  return router.replace({ query: { ...route.query, tag: tags, page: undefined } })
+function changeFilters(filters: Record<string, string>, tags: string[]) {
+  return router.replace({ query: { ...route.query, ...Object.fromEntries(FILTERS.map(name => [name, filters[name]])), tag: tags, page: undefined } })
 }
 </script>
 
@@ -90,6 +100,14 @@ function changeTags(tags: string[]) {
         <div>
           <p class="muted">{{ dateFormatter.format(new Date(match.date + 'T12:00:00')) }} · {{ match.level || 'Bez ligi' }}</p>
           <h1>{{ match.teams }}</h1>
+          <p class="muted q-mb-xs team-colors">
+            <template v-for="(team, index) in match.teams_detail" :key="index">
+              <span v-if="index" class="q-mx-xs">vs</span>
+              <i class="team-swatch" :style="team.hex ? { background: team.hex } : undefined" aria-hidden="true" />
+              {{ team.name || '—' }}<template v-if="team.color"> ({{ team.color }})</template>
+            </template>
+          </p>
+          <p v-if="match.created_by" class="muted q-mb-xs">Dodał(a): {{ match.created_by }}, {{ match.created_on }}</p>
           <q-badge class="state-badge" :data-status="match.state.code" :label="match.state.label" />
           <p v-if="match.state.detail" class="muted q-mt-sm">{{ match.state.detail }}</p>
           <p v-if="match.expiry" class="muted q-mt-sm">{{ match.expiry }}</p>
@@ -107,6 +125,9 @@ function changeTags(tags: string[]) {
               <strong class="q-mr-sm">{{ official.function }}</strong>
               <RouterLink v-if="official.user_id" :to="{ name: 'referee', params: { id: official.user_id } }">{{ official.name }}</RouterLink>
               <span v-else>{{ official.name }}</span>
+              <small v-if="official.user_id" class="q-ml-sm muted" title="Ma konto w aplikacji">konto</small>
+              <small v-else class="q-ml-sm muted" title="Sędzia bez konta">bez konta</small>
+              <small v-if="official.user_id === match.me" class="q-ml-sm text-primary">to Ty</small>
             </q-chip>
           </div>
           <p v-else class="muted q-mb-none">Nie podano obsady.</p>
@@ -119,9 +140,9 @@ function changeTags(tags: string[]) {
         </q-card-section>
         <q-separator />
         <q-card-section>
-          <q-btn v-if="match.can_describe && match.clips.total" outline color="primary" label="Opisz znaczniki" :to="{ name: 'describe-queue', params: { id: match.id } }" />
-          <q-btn v-if="match.clips.total" flat color="primary" label="Filtruj klipy meczu" :to="{ name: 'clips', query: { match_id: String(match.id) } }" />
-          <MatchClips :clips="match.clips" :loading="loading" @change-page="changePage" @change-tags="changeTags" />
+          <q-btn v-if="match.can_describe && match.clips.all_total" :outline="!match.clips.undescribed" :unelevated="Boolean(match.clips.undescribed)" color="primary" :label="`Opisz znaczniki (${match.clips.undescribed})`" :to="{ name: 'describe-queue', params: { id: match.id } }" />
+          <q-btn v-if="match.clips.all_total" flat color="primary" label="Filtruj klipy meczu" :to="{ name: 'clips', query: { match_id: String(match.id) } }" />
+          <MatchClips :match-id="match.id" :clips="match.clips" :loading="loading" @change-page="changePage" @change-filters="changeFilters" />
         </q-card-section>
       </q-card>
       <ConfirmAction v-model="confirmDelete" title="Usunąć mecz?" message="Usunięcie meczu oraz jego nagrań, klipów i opinii jest trwałe." label="Usuń mecz" :busy="deleting" @confirm="deleteMatch" />
@@ -132,3 +153,15 @@ function changeTags(tags: string[]) {
     </template>
   </q-page>
 </template>
+
+<style scoped>
+.team-swatch {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  margin-right: 4px;
+  border: 1px solid var(--surface-border);
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+</style>

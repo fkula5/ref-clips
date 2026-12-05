@@ -100,11 +100,11 @@ def test_the_tag_dictionary_the_chips_the_badges_and_the_filters(vue_ui, vue_ser
     library.goto(f"/matches/{world.match_id}")
     expect(library.get_by_role("heading", name="Klipy (2)")).to_be_visible()
     library.get_by_label("XX Do filtra").check()
-    expect(library.get_by_role("heading", name="Klipy (1)")).to_be_visible()
+    expect(library.get_by_text("Pokazano 1 z 2.")).to_be_visible()
     expect(library).to_have_url(re.compile(r"[?&]tag=\d+"))
     expect(library.locator("#klipy .tag-badge")).to_have_text(["XX"])
     library.get_by_label("XX Do filtra").uncheck()
-    expect(library.get_by_role("heading", name="Klipy (2)")).to_be_visible()
+    expect(library.get_by_text("Pokazano 1 z 2.")).to_have_count(0)
     vue_server.remove_tags()
 
 
