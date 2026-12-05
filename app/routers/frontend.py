@@ -1,7 +1,7 @@
 """JSON endpoints for the Vue frontend; reuse existing sessions and match services."""
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app import (
@@ -10,15 +10,15 @@ from app import (
 )
 from app.db import get_db
 from app.loaders import get_clip, get_match
-from app.models import CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, Clip, Match, User
-from app.pagination import parse_page
+from app.models import CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, Clip, Match, User, Video
 from app.routers.auth import THROTTLE_MESSAGE
 from app.routers.clips import convert_percent
 from app.routers.describe import cut_problem, editor_data, tag_data
+from app import video as vid
 from app.storage import storage
 from app.textutil import format_clock
 from app.timeutil import local
-from app.web import mark_seen
+from app.web import color_hex, mark_seen
 
 public_router = APIRouter(prefix="/api/frontend", dependencies=auth.PUBLIC)
 router = APIRouter(prefix="/api/frontend", dependencies=auth.PROTECTED)
@@ -220,18 +220,47 @@ def matches(request: Request, response: Response, db: Session = Depends(get_db),
     }
 
 
+def video_facts(video: Video, user: User, match: Match) -> dict:
+    """What the classic recordings panel shows beyond the status: progress, expiry, missing quarter marks."""
+    job = video.latest_job
+    converting = video.status in ("queued", "processing")
+    running = converting and job is not None and job.status == "running"
+    live = video.status == "ready" and video.purged_at is None
+    return {
+        "status_key": video.status,
+        "size_mb": round(video.size_bytes / 1048576) if video.size_bytes else None,
+        "duration": format_clock(video.duration) if video.duration else None,
+        "content": services.content_label(video.content),
+        "progress": int(min(max(job.progress, 0), 1) * 100) if running else None,
+        "queue_note": ("czeka na ffmpeg" if not vid.ffmpeg_available() else "czeka na worker")
+        if converting and not running else None,
+        "expires_on": local(video.expires_at, "%d.%m.%Y") if live and video.expires_at else None,
+        "expiry_note": retention.video_expiry_note(video) if live and video.expires_at else None,
+        "missing_periods": services.missing_periods(video.content, (mark.period for mark in video.marks)) if live else [],
+        "can_download": live and bool(video.proxy_path) and permissions.can_download_recording(user, match),
+        "download_bytes": video.proxy_bytes,
+    }
+
+
 @router.get("/matches/{match_id}")
-def match_detail(request: Request, response: Response, page: str = "", tag: list[str] = Query(default=[]),
-                 db: Session = Depends(get_db), match: Match = Depends(get_match),
-                 user: User = auth.require(permissions.can_view)):
+def match_detail(request: Request, response: Response, db: Session = Depends(get_db),
+                 match: Match = Depends(get_match), user: User = auth.require(permissions.can_view)):
     response.headers["Cache-Control"] = "no-store"
     mark_seen(request, db, match_id=match.id)
-    filters = clip_list.ClipFilters(page=parse_page(page), tag_ids=tuple(tags.parse_ids(tag)[:clip_list.TAG_FILTER_MAX]))
+    filters = clip_list.parse_filters(request.query_params)
     clips, pager = clip_list.select_clip_page(db, filters, match_id=match.id)
+    all_clips, undescribed = db.execute(
+        select(func.count(), func.coalesce(func.sum(case((Clip.described_at.is_(None), 1), else_=0)), 0))
+        .where(Clip.match_id == match.id)).one()
     state = services.match_state(match.videos, services.transcode_queue(db))
     shares = share.video_shares(db, user, match.videos)
     return {
         **match_data(match, state),
+        "teams_detail": [{"name": name, "color": color, "hex": color_hex(color)} for name, color in
+                         ((match.team_a_name, match.team_a_color), (match.team_b_name, match.team_b_color))],
+        "created_by": match.creator.name if match.creator else None,
+        "created_on": local(match.created_at, "%d.%m.%Y"),
+        "me": user.id,
         "expiry": retention.expiry_note(match.videos),
         "can_edit": permissions.can_edit_match(user, match),
         "can_delete": permissions.can_delete_match(user, match),
@@ -271,6 +300,7 @@ def match_detail(request: Request, response: Response, page: str = "", tag: list
                          and permissions.can_upload_to_match(user, match),
             "can_delete": permissions.can_delete_video(user, video),
             "problem": video.error,
+            **video_facts(video, user, match),
             "sharing": {
                 "days": config.SHARE_DAYS, "default_days": config.SHARE_DEFAULT_DAYS,
                 "expires": local(video.expires_at) if video.expires_at else None,
@@ -282,9 +312,20 @@ def match_detail(request: Request, response: Response, page: str = "", tag: list
             } if video.id in shares else None,
         } for video in match.videos],
         "clips": {
-            "items": [clip_summary(clip) for clip in clips],
+            "items": [{**clip_summary(clip), "shareable": share.offerable(user, clip)} for clip in clips],
             "page": pager.page, "pages": pager.pages, "total": pager.total,
             "tag_choices": [{**tag_data(item), "description": item.description} for item in tags.ordered(db)],
             "tag_ids": [str(tag_id) for tag_id in filters.tag_ids],
+            "all_total": all_clips, "undescribed": undescribed,
+            "filters": {"person": filters.person, "category_id": str(filters.category_id or ""),
+                        "period": filters.period, "described": filters.described, "rating": filters.rating},
+            "options": {
+                "person": options([*clip_list.match_people(db, match), (clip_list.TEAM, "Cały zespół")]),
+                "category_id": options((c.id, c.name) for c in services.all_categories(db)),
+                "period": options([*((period, period) for period in PERIODS), (clip_list.NO_PERIOD, "Nieustalona")]),
+                "described": options([(clip_list.DESCRIBED_YES, "Opisane"), (clip_list.DESCRIBED_NO, "Nieopisane")]),
+                "rating": options(clip_list.RATING_CHOICES),
+            },
+            "share_days": config.SHARE_DAYS, "share_limit": config.SHARE_MAX_CLIPS,
         },
     }

@@ -1,6 +1,6 @@
 from app.models import Clip, Comment, Rating
 from app.storage import storage
-from tests.helpers import PASSWORD, make_match, make_ready_video, make_standalone_clip, make_user
+from tests.helpers import PASSWORD, make_match, make_ready_video, make_standalone_clip, make_user, mark_periods
 
 
 BASE = "/api/frontend"
@@ -308,3 +308,59 @@ def test_notification_context_for_a_clip_without_a_match(db, make_client):
     assert db.scalar(select(Notification).where(Notification.recipient_id == referee_user.id)).clip_id == clip.id
     items = referee.get("/notifications", headers={"Accept": "application/json"}).json()["items"]
     assert items[0]["context"] == "klip bez meczu"
+
+
+def test_match_detail_reports_recording_progress_expiry_missing_quarters_and_download(db, make_client):
+    from datetime import timedelta
+    from app.models import Job
+    from app.timeutil import utcnow
+
+    coach, _ = make_client("coach")
+    match = make_match(db)
+    ready = make_ready_video(db, match)
+    ready.expires_at = utcnow() + timedelta(days=3)
+    ready.proxy_bytes = 5_000
+    converting = make_ready_video(db, match)
+    converting.status, converting.proxy_path = "processing", None
+    db.add(Job(type="transcode", status="running", progress=0.42, video_id=converting.id))
+    waiting = make_ready_video(db, match)
+    waiting.status, waiting.proxy_path = "queued", None
+    db.commit()
+
+    videos = {video["id"]: video for video in coach.get(f"{BASE}/matches/{match.id}").json()["videos"]}
+    assert videos[ready.id]["missing_periods"] == ["Q1", "Q2", "Q3", "Q4"]
+    assert videos[ready.id]["expires_on"] and videos[ready.id]["expiry_note"].startswith("pełne nagranie")
+    assert videos[ready.id]["can_download"] is True and videos[ready.id]["download_bytes"] == 5_000
+    assert videos[ready.id]["progress"] is None and videos[ready.id]["queue_note"] is None
+    assert videos[converting.id]["progress"] == 42 and videos[converting.id]["queue_note"] is None
+    assert videos[converting.id]["can_download"] is False and videos[converting.id]["missing_periods"] == []
+    assert videos[waiting.id]["progress"] is None and videos[waiting.id]["queue_note"]
+
+    mark_periods(db, ready)
+    assert coach.get(f"{BASE}/matches/{match.id}").json()["videos"][0]["missing_periods"] == []
+
+    outsider, _ = make_client("referee", email="outsider@example.com")
+    assert outsider.get(f"{BASE}/matches/{match.id}").json()["videos"][0]["can_download"] is False
+
+
+def test_match_detail_counts_undescribed_clips_and_filters_the_list(db, make_client):
+    from datetime import datetime
+
+    coach, user = make_client("coach")
+    match = make_match(db, officials=(("CC", user), ("U1", "Kasia Żółć")), created_by=user)
+    video = mark_periods(db, make_ready_video(db, match))
+    described = Clip(match_id=match.id, video_id=video.id, time_sec=10, described_at=datetime(2026, 10, 29))
+    open_clip = Clip(match_id=match.id, video_id=video.id, time_sec=200)
+    db.add_all([described, open_clip])
+    db.commit()
+
+    data = coach.get(f"{BASE}/matches/{match.id}").json()
+    assert data["me"] == user.id and data["created_by"] == user.name
+    assert [team["hex"] for team in data["teams_detail"]][0]
+    assert (data["clips"]["all_total"], data["clips"]["undescribed"]) == (2, 1)
+    assert data["clips"]["share_limit"] > 0 and data["clips"]["options"]["person"]
+
+    filtered = coach.get(f"{BASE}/matches/{match.id}?described=0&period=Q2").json()["clips"]
+    assert [item["id"] for item in filtered["items"]] == [open_clip.id]
+    assert filtered["filters"]["described"] == "0" and filtered["filters"]["period"] == "Q2"
+    assert (filtered["total"], filtered["all_total"]) == (1, 2)
