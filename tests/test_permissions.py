@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app import permissions as p
 from app.models import (Clip, Comment, GroupMember, Match, MatchOfficial, Notification, Rating, SelfAssessment,
                         ShareLink, Sheet, TrainingGroup, User, Video)
-from tests.helpers import (TUS, category_named, make_match, make_ready_video, make_user, mark_periods, tus_create,
+from tests.helpers import (JSON, TUS, category_named, make_match, make_ready_video, make_user, mark_periods, tus_create,
                            tus_metadata)
 
 ME = 10
@@ -397,7 +397,7 @@ def forbidden_requests(w):
         ("spoza obsady: nowy klip", "outsider", "post", f"/api/videos/{v.id}/quick-clip", {"json": {"time_sec": 5}}),
         ("spoza obsady: notatki", "outsider", "post", f"/videos/{v.id}/notes/commit", {"data": {"count": "0"}}),
         ("spoza obsady: pobranie nagrania", "outsider", "get", f"/videos/{v.id}/download", {}),
-        ("spoza obsady: podgląd notatek", "outsider", "post", f"/videos/{v.id}/notes/preview", {"data": {"text": "1:00 CC aut"}}),
+        ("spoza obsady: podgląd notatek", "outsider", "post", f"/api/videos/{v.id}/notes/preview", {"json": {"text": "1:00 CC aut"}}),
         ("spoza obsady: opis klipu", "outsider", "post", f"/clips/{c.id}/update", {"data": {"official": "team"}}),
         ("spoza obsady: ponowne cięcie", "outsider", "post", f"/clips/{c.id}/recut", {}),
         ("spoza obsady: nowy mecz bez siebie w obsadzie", "outsider", "post", "/matches", {"data": form}),
@@ -405,9 +405,7 @@ def forbidden_requests(w):
         ("obcy szkoleniowiec: edycja meczu", "other_coach", "post", f"/matches/{m.id}", {"data": form}),
         ("obcy szkoleniowiec: formularz edycji", "other_coach", "get", f"/matches/{m.id}/edit", {}),
         ("obcy szkoleniowiec: usunięcie meczu", "other_coach", "post", f"/matches/{m.id}/delete", {}),
-        ("obcy szkoleniowiec: potwierdzenie usunięcia meczu", "other_coach", "get", f"/matches/{m.id}/delete", {}),
-        ("sędzia z obsady: potwierdzenie usunięcia cudzego meczu", "member", "get", f"/matches/{m.id}/delete", {}),
-        ("sędzia spoza obsady: potwierdzenie usunięcia meczu", "outsider", "get", f"/matches/{m.id}/delete", {}),
+        ("sędzia spoza obsady: usunięcie meczu", "outsider", "post", f"/matches/{m.id}/delete", {}),
         ("obcy szkoleniowiec: usunięcie klipu", "other_coach", "post", f"/clips/{c.id}/delete", {}),
         ("obcy szkoleniowiec: usunięcie nagrania", "other_coach", "post", f"/videos/{v.id}/delete", {}),
         ("sędzia z obsady: usunięcie cudzego klipu", "member", "post", f"/clips/{c.id}/delete", {}),
@@ -445,6 +443,7 @@ def forbidden_requests(w):
 
 def test_forbidden_requests_are_rejected_by_server(world, db):
     for label, who, method, url, kwargs in forbidden_requests(world):
+        kwargs = {**kwargs, "headers": {**JSON, **kwargs.get("headers", {})}}
         r = getattr(world[who], method)(url, **kwargs, follow_redirects=False)
         assert r.status_code == 403, f"{label}: {r.status_code} {r.text[:120]}"
     db.expire_all()
@@ -455,23 +454,23 @@ def test_forbidden_requests_are_rejected_by_server(world, db):
     assert "admin" not in db.get(User, world["member_user"].id).roles
 
 
-def test_match_delete_confirmation_allowed_for_owner_and_admin_only(world):
-    url = f"/matches/{world['match'].id}/delete"
-    assert world["coach"].get(url).status_code == 200
-    assert world["admin"].get(url).status_code == 200
+def test_only_the_owner_and_an_admin_are_offered_the_match_delete(world):
+    url = f"/api/frontend/matches/{world['match'].id}"
+    flags = {who: world[who].get(url).json()["can_delete"] for who in ("coach", "admin", "other_coach", "member", "outsider")}
+    assert flags == {"coach": True, "admin": True, "other_coach": False, "member": False, "outsider": False}
 
 
 def test_user_without_roles_can_only_view_and_comment(make_client, db, world):
     client, _ = make_client()
-    assert client.get("/").status_code == 200
-    assert client.get("/?mine=1&level=II+liga").status_code == 200
-    assert client.get(f"/matches/{world['match'].id}").status_code == 200
-    assert client.get(f"/matches/{world['match'].id}/delete").status_code == 403
-    assert client.get("/matches/new").status_code == 403
-    assert client.post("/matches", data={"date": "2026-10-28"}).status_code == 403
+    assert client.get("/api/frontend/matches").status_code == 200
+    assert client.get("/api/frontend/matches?mine=1&level=II+liga").status_code == 200
+    assert client.get(f"/api/frontend/matches/{world['match'].id}").status_code == 200
+    assert client.post(f"/matches/{world['match'].id}/delete", headers=JSON).status_code == 403
+    assert client.get("/matches/new", headers=JSON).status_code == 403
+    assert client.post("/matches", data={"date": "2026-10-28"}, headers=JSON).status_code == 403
     assert client.post(f"/api/videos/{world['video'].id}/quick-clip", json={"time_sec": 5}).status_code == 403
-    r = client.post(f"/clips/{world['clip'].id}/comments", data={"body": "Widzę i komentuję"})
-    assert r.status_code == 200 and "Widzę i komentuję" in r.text
+    r = client.post(f"/clips/{world['clip'].id}/comments", data={"body": "Widzę i komentuję"}, headers=JSON)
+    assert r.status_code == 204 and db.scalar(select(Comment)).body == "Widzę i komentuję"
 
 
 def test_allowed_requests_for_crew_member(world, db):
@@ -481,25 +480,25 @@ def test_allowed_requests_for_crew_member(world, db):
     assert r.status_code == 200
     assert member.post(f"/api/videos/{v.id}/marks", json={"time_sec": 0, "period": "Q1"}).status_code == 200
     r = member.post(f"/clips/{c.id}/update", data={"official": "team", "category_id": str(category_named(db, "kroki"))},
-                    follow_redirects=False)
+                    headers=JSON)
     db.expire_all()
-    assert r.status_code == 303 and db.get(Clip, c.id).whole_team
-    assert member.get(f"/videos/{v.id}/notes").status_code == 200
+    assert r.status_code == 204 and db.get(Clip, c.id).whole_team
+    assert member.post(f"/api/videos/{v.id}/notes/preview", json={"text": "1:00 CC aut"}).status_code == 200
     own = db.scalar(select(Clip).where(Clip.author_id == world["member_user"].id))
-    assert member.post(f"/clips/{own.id}/delete", follow_redirects=False).status_code == 303
-    assert member.post(f"/clips/{c.id}/delete").status_code == 403
+    assert member.post(f"/clips/{own.id}/delete", headers=JSON).status_code == 204
+    assert member.post(f"/clips/{c.id}/delete", headers=JSON).status_code == 403
 
 
 def test_referee_creates_match_only_with_self_in_crew(make_client, db):
     client, ref = make_client("referee", name="Rafał Sędzia")
     base = {"date": "2026-10-28", "level": "II liga", "cc_name": "A B", "u1_name": "C D"}
-    assert client.post("/matches", data=base).status_code == 403
+    assert client.post("/matches", data=base, headers=JSON).status_code == 403
     assert db.scalar(select(Match)) is None
-    r = client.post("/matches", data={**base, "u1_user": str(ref.id), "u1_name": ""}, follow_redirects=False)
-    assert r.status_code == 303
+    r = client.post("/matches", data={**base, "u1_user": str(ref.id), "u1_name": ""}, headers=JSON)
+    assert r.status_code == 201
     created = db.scalar(select(Match))
     assert created.created_by == ref.id and created.official("U1").user_id == ref.id
-    r = client.post(f"/matches/{created.id}", data=base)
+    r = client.post(f"/matches/{created.id}", data=base, headers=JSON)
     assert r.status_code == 403
     db.refresh(created)
     assert created.official("U1").user_id == ref.id
@@ -510,24 +509,23 @@ def test_coach_and_admin_can_work_on_any_match(world, db):
         client = world[who]
         r = client.post(f"/api/videos/{world['video'].id}/quick-clip", json={"time_sec": 10})
         assert r.status_code == 200, who
-        assert client.post(f"/clips/{world['clip'].id}/update",
-                           data={"official": "team", "category_id": str(category_named(db, "aut"))},
-                           follow_redirects=False).status_code == 303
+        assert client.post(f"/clips/{world['clip'].id}/update", headers=JSON,
+                           data={"official": "team", "category_id": str(category_named(db, "aut"))}).status_code == 204
         assert tus_create(client, world["match"].id, 4).status_code == 201, who
 
 
 def test_comment_deletion_rules(world, db):
     c = world["clip"]
     author_client = world["member"]
-    r = author_client.post(f"/clips/{c.id}/comments", data={"body": "Mój komentarz"})
-    assert r.status_code == 200
+    r = author_client.post(f"/clips/{c.id}/comments", data={"body": "Mój komentarz"}, headers=JSON)
+    assert r.status_code == 204
     comment = db.scalar(select(Comment))
     url = f"/clips/{c.id}/comments/{comment.id}/delete"
-    assert world["other_coach"].post(url).status_code == 403
-    assert world["coach"].post(url).status_code == 403
+    assert world["other_coach"].post(url, headers=JSON).status_code == 403
+    assert world["coach"].post(url, headers=JSON).status_code == 403
     assert db.get(Comment, comment.id) is not None
-    assert world["admin"].post(url).status_code == 200
+    assert world["admin"].post(url, headers=JSON).status_code == 204
     assert db.scalar(select(Comment)) is None
-    world["coach"].post(f"/clips/{c.id}/comments", data={"body": "Komentarz trenera"})
+    world["coach"].post(f"/clips/{c.id}/comments", data={"body": "Komentarz trenera"}, headers=JSON)
     own = db.scalar(select(Comment))
-    assert world["coach"].post(f"/clips/{c.id}/comments/{own.id}/delete").status_code == 200
+    assert world["coach"].post(f"/clips/{c.id}/comments/{own.id}/delete", headers=JSON).status_code == 204
