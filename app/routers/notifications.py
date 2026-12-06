@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
-from app import notify, permissions
+from app import notify, permissions, services
 from app.auth import current_user, require
 from app.db import get_db
 from app.models import NOTIFICATION_KINDS, RATING_VERDICTS, Notification, User
@@ -38,6 +38,8 @@ def notification_list(request: Request, db: Session = Depends(get_db), user: Use
                 "context": (item.group.name if item.group else "klip bez meczu" if item.clip and item.clip.match.standalone
                             else item.match.teams if item.match else
                             item.self_assessment.teams if item.self_assessment else ""),
+                "moment": (services.period_short(item.clip.video.marks, item.clip.time_sec)
+                           if item.clip and not item.group and not item.clip.match.standalone else ""),
                 "verdict": RATING_VERDICTS.get(item.verdict, ""),
             } for item in items],
             "page": pager.page, "pages": pager.pages, "unread": notify.unread_count(db, user.id),

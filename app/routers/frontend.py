@@ -211,7 +211,8 @@ def matches(request: Request, response: Response, db: Session = Depends(get_db),
     result = match_list.list_matches(db, filters, user.id)
     return {
         "items": [{**match_data(row.match, row.state),
-                   "clips": row.clips, "undescribed": row.undescribed}
+                   "clips": row.clips, "undescribed": row.undescribed,
+                   "has_scoresheet": row.has_scoresheet}
                   for row in result.rows],
         "total": result.total, "page": result.page, "pages": result.pages,
         "levels": leagues.filter_levels(db), "errors": filters.errors,

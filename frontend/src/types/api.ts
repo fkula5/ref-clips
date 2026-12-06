@@ -27,6 +27,7 @@ export interface MatchSummary {
 export interface Match extends MatchSummary {
   clips: number
   undescribed: number
+  has_scoresheet: boolean
 }
 
 export interface MatchRecording {

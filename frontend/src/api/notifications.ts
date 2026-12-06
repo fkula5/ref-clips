@@ -1,7 +1,7 @@
 import { request } from './client'
 
 export interface NotificationPage {
-  items: { id: number; unread: boolean; date: string; actor: string; kind: string; context: string; verdict: string }[]
+  items: { id: number; unread: boolean; date: string; actor: string; kind: string; context: string; moment: string; verdict: string }[]
   unread: number
   page: number
   pages: number
