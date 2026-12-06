@@ -107,7 +107,6 @@ Environment variables:
 | `REFCLIPS_FFMPEG_STALL_SECONDS` | after how many seconds without progress a stalled ffmpeg is killed and the job ends with an error (default 900, `0` = no watchdog) |
 | `REFCLIPS_TEST_UPLOAD_CHUNK_KB` | **UI tests only:** size of a tus chunk in KB (default 50 MB); do not set in production |
 | `REFCLIPS_FRONTEND_DIST` | folder with the built Vue interface (default `app/frontend_dist`; the Docker image contains it). **Required:** the server refuses to start without `index.html` there |
-| `REFCLIPS_CLASSIC_UI` | **tests only, temporary:** `1` turns the Vue interface off and serves the classic pages without a frontend build; used by the classic tests until the classic UI is removed. Do not set in production |
 | `REFCLIPS_V2_FEATURES` | `1` enables the hidden version 2 features (clip boundary correction, ZIP export) |
 
 ## Running in Docker (local tests)
@@ -661,15 +660,16 @@ requests sent directly to the API that the server must reject (403).
 
 ## UI tests (E2E)
 
-Tests in a real browser (Chromium driven by [Playwright](https://playwright.dev/python/)):
-login, accounts and invitations, the match form, uploading (tus, interruption and resume, notes
-with preview), the player and keyboard shortcuts, markers, permissions in the interface, the clip page
-with ratings and comments (HTMX, also without JavaScript; refreshing the match page vs. a comment being typed; views 375×740), the describing screen (keyboard shortcuts, proposals from notes, undetermined quarter),
-the clips tab of a match (HTMX and non-JS filters, cards on a phone), previous/next navigation, the match list
-(filters, pagination, mobile view) and error pages, the admin panel (categories, retention, disk, manual deletion of the full recording, the out-of-space banner).
+Tests in a real browser (Chromium driven by [Playwright](https://playwright.dev/python/)) against the built
+Vue interface: login, password reset and invitations, the match form, uploading (tus, interruption and resume, notes
+with preview), the player and keyboard shortcuts, markers, watching together, the describing screen, ratings and comments,
+sharing, groups and training sets, the admin panel (dictionaries, retention, activity, audit log), error pages and the
+phone layouts (375 and 390 px).
 The test starts a real server (uvicorn) and the worker on a free port with a temporary data directory,
 creates accounts with the application code, and generates the test video with ffmpeg. Each test fails
 when a JavaScript error appears in the browser console (except explicitly allowed ones).
+
+The tests need the frontend build (`cd frontend && npm ci --ignore-scripts && npm run build`); the run fails without it.
 
 ```bash
 .venv/bin/pip install -r requirements-dev.txt      # także playwright i pytest-playwright
@@ -678,7 +678,7 @@ scripts/e2e.sh                                     # albo: .venv/bin/python -m p
 scripts/e2e.sh -k upload                           # wybrane testy; E2E_KEEP=1 zostawia katalog danych
 ```
 
-The whole run takes about 1.5 minutes. A plain `pytest` skips the `e2e` tests (they are slow), so the quick unit tests
+The whole run takes a few minutes. A plain `pytest` skips the `e2e` tests (they are slow), so the quick unit tests
 stay quick. On failure, a screenshot, the browser console log and the server and worker logs are saved
 in `/tmp/refclips-e2e-artifacts/<date>/<test>/`, and the path is in the error message. If Chromium does not
 start because of missing system libraries, install them: `sudo .venv/bin/playwright install-deps chromium`.

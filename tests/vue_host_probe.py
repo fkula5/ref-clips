@@ -1,7 +1,7 @@
 """Run by tests/test_vue_hosts.py in a child process: the Vue wiring in app/main.py is decided when the module
 is imported, so each configuration needs its own interpreter. Prints one JSON object of observations.
 
-Environment: REFCLIPS_DATA_DIR, REFCLIPS_FRONTEND_DIST and optionally REFCLIPS_CLASSIC_UI.
+Environment: REFCLIPS_DATA_DIR and REFCLIPS_FRONTEND_DIST.
 """
 import json
 import sys

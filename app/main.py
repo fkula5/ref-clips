@@ -13,15 +13,15 @@ from starlette.exceptions import HTTPException
 
 from app import audit, config, health, logfilter, permissions, watch
 from app import video as vid
-from app.auth import PROTECTED, PUBLIC, SessionRefreshMiddleware, attach_user_if_missing, require
+from app.auth import PROTECTED, PUBLIC, SessionRefreshMiddleware, require
 from app.privacy import SharePrivacyHeadersMiddleware
-from app.db import SessionLocal, get_db
+from app.db import get_db
 from app.initdb import init_db
 from app.models import Job, User
 from app.routers import (admin, auth, clips, clips_v2, describe, feedback, groups, matches, notifications, standalone,
                          referees, scoresheets, self_assessments, settings, share, share_links, sheets, training_sets, unsubscribe, uploads, videos,
                          watch as watch_routes)
-from app.web import BASE, back_url, render, templates
+from app.web import BASE, templates
 from app.routers import frontend
 from app.frontend_shell import VaryAccept, VueShell
 
@@ -53,13 +53,12 @@ app = FastAPI(title="ref-clips", lifespan=lifespan, docs_url=None, redoc_url=Non
 app.add_middleware(SessionRefreshMiddleware)
 app.add_middleware(SharePrivacyHeadersMiddleware)
 frontend_dist = config.FRONTEND_DIST
-if not config.CLASSIC_UI:
-    if not (frontend_dist / "index.html").is_file():
-        raise RuntimeError(f"The built frontend is missing: {frontend_dist / 'index.html'} does not exist. Build it with "
-                           "`cd frontend && npm ci --ignore-scripts && npm run build` and copy dist/ there, or point "
-                           "REFCLIPS_FRONTEND_DIST at it (the Docker image already contains it).")
-    app.add_middleware(VueShell, directory=frontend_dist)
-    app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
+if not (frontend_dist / "index.html").is_file():
+    raise RuntimeError(f"The built frontend is missing: {frontend_dist / 'index.html'} does not exist. Build it with "
+                       "`cd frontend && npm ci --ignore-scripts && npm run build` and copy dist/ there, or point "
+                       "REFCLIPS_FRONTEND_DIST at it (the Docker image already contains it).")
+app.add_middleware(VueShell, directory=frontend_dist)
+app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
 app.add_middleware(VaryAccept)  # outside the Vue shell: it answers the same URLs as the JSON routes
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
 app.mount("/static", CachedStaticFiles(directory=BASE / "static"), name="static")
@@ -115,16 +114,10 @@ ERROR_MESSAGES = {404: "Nie ma takiej strony lub została usunięta.",
 def error_page(request: Request, status_code: int, detail: str | None = None):
     generic = not detail or detail in ("Not Found", "Method Not Allowed")
     message = ERROR_MESSAGES.get(status_code, "Nie można wykonać operacji.") if generic else detail
-    if not config.CLASSIC_UI:  # no classic menu, no session lookup: nothing here may lead into the classic UI
-        return templates.TemplateResponse(
-            request, "error_standalone.html", {"heading": ERROR_HEADINGS.get(status_code, "Nie można wykonać operacji"),
-                                               "message": message},
-            status_code=status_code, headers={"Cache-Control": "no-store"})
-    with SessionLocal() as db:  # open while rendering: the header reads the user's lazy attributes
-        attach_user_if_missing(request, db)
-        return render(request, "error.html", status_code=status_code, message=message,
-                      heading=ERROR_HEADINGS.get(status_code, "Nie można wykonać operacji"),
-                      back_url=back_url(request))
+    return templates.TemplateResponse(  # no classic menu, no session lookup: nothing here may lead into the classic UI
+        request, "error_standalone.html", {"heading": ERROR_HEADINGS.get(status_code, "Nie można wykonać operacji"),
+                                           "message": message},
+        status_code=status_code, headers={"Cache-Control": "no-store"})
 
 
 @app.exception_handler(RequestValidationError)

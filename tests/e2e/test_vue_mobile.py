@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.test_mobile import overflow
+from tests.e2e.support import overflow
 
 WIDTHS = [375, 390]
 LONG = "Bardzo długi opis klipu z wieloma słowami " * 6

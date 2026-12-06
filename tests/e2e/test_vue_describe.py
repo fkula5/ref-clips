@@ -5,7 +5,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from tests.e2e.test_mobile import overflow
+from tests.e2e.support import overflow
 
 PREVIEW = "document.querySelector('video')"
 

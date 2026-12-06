@@ -42,7 +42,6 @@ USERS = {
 PNG_1X1 = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 PDF_TINY = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
-HEIC_TINY = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic"
 
 
 def free_port() -> int:
@@ -63,8 +62,11 @@ def make_sample_video(path: Path, seconds: int = 50) -> Path:
 
 
 class Server:
-    def __init__(self, workdir: Path, sample: Path):
+    """The app (the Vue interface built into `dist` with `npm run build` in frontend/) with its worker."""
+
+    def __init__(self, workdir: Path, sample: Path, dist: Path):
         self.workdir = workdir
+        self.dist = dist
         self.data_dir = workdir / "data"
         self.logs = workdir / "logs"
         self.sample = sample
@@ -78,8 +80,7 @@ class Server:
 
     def env(self) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if not k.startswith("REFCLIPS_") and k != "DATABASE_URL"}
-        # The classic tests need the server-rendered pages (REFCLIPS_CLASSIC_UI is removed with them); VueServer drops it.
-        env.update(REFCLIPS_DATA_DIR=str(self.data_dir), REFCLIPS_FFMPEG_NICE="0", REFCLIPS_CLASSIC_UI="1",
+        env.update(REFCLIPS_DATA_DIR=str(self.data_dir), REFCLIPS_FFMPEG_NICE="0", REFCLIPS_FRONTEND_DIST=str(self.dist),
                    REFCLIPS_TEST_UPLOAD_CHUNK_KB=str(CHUNK_KB), PYTHONUNBUFFERED="1",
                    # e-mail goes to DATA_DIR/outbox as .eml files instead of an SMTP server
                    REFCLIPS_MAIL_MODE="file", REFCLIPS_PUBLIC_URL=self.base_url)
@@ -119,7 +120,7 @@ class Server:
                 if proc.poll() is not None:
                     raise RuntimeError(f"Proces {name} zakończył się kodem {proc.returncode}:\n{self.log_tail(name)}")
             try:
-                with urllib.request.urlopen(self.base_url + "/login", timeout=2) as res:
+                with urllib.request.urlopen(self.base_url + "/health", timeout=2) as res:
                     if res.status == 200:
                         return
             except (urllib.error.URLError, OSError):
@@ -235,14 +236,6 @@ class Server:
         with self.db() as db:
             db.add(PeriodMark(video_id=video_id, period=period, time_sec=time_sec))
             db.commit()
-
-    def create_clip(self, video_id: int, time_sec: float, author: str = "admin") -> int:
-        from app import services
-        with self.db() as db:
-            video = db.get(Video, video_id)
-            clip = services.create_clip(db, video, db.get(User, self.users[author]), time_sec=time_sec)
-            db.commit()
-            return clip.id
 
     def insert_clip(self, video_id: int, time_sec: float, *, author: str = "admin", official: str | None = None,
                     category: str | None = None, custom: str | None = None, whole_team: bool = False,
@@ -380,13 +373,6 @@ class Server:
     def outbox(self) -> list[Path]:
         return sorted((self.data_dir / "outbox").glob("*.eml"))
 
-    def unsubscribe_token(self, user_key: str) -> str:
-        from app import digest
-        with self.db() as db:
-            token = digest.ensure_token(digest.get_pref(db, self.users[user_key]))
-            db.commit()
-            return token
-
     def email_preference(self, user_key: str):
         from app.models import EmailPreference
         with self.db() as db:
@@ -398,21 +384,6 @@ class Server:
     def user_by_email(self, email: str) -> User | None:
         with self.db() as db:
             return db.scalar(select(User).where(User.email == email))
-
-
-class VueServer(Server):
-    """The same app, database and worker, but with the Vue interface (the default), built into
-    `dist` beforehand with `npm run build` in frontend/.
-    """
-
-    def __init__(self, workdir: Path, sample: Path, dist: Path):
-        super().__init__(workdir, sample)
-        self.dist = dist
-
-    def env(self) -> dict[str, str]:
-        env = {**super().env(), "REFCLIPS_FRONTEND_DIST": str(self.dist)}
-        del env["REFCLIPS_CLASSIC_UI"]
-        return env
 
     def add_upload(self, user: str, *, match_id: int | None = None, filename: str = "mecz.mp4", size: int = 10_000,
                    offset: int = 2500, silent_minutes: float = 0.0, upload_id: str | None = None) -> str:
@@ -491,20 +462,26 @@ def wait_until(page, condition, timeout: float = 20.0, message: str = "warunek n
     raise AssertionError(f"Po {timeout:.0f} s: {message}")
 
 
-# Records successive states of the upload progress bar in sessionStorage (survives the reload after the
-# upload finishes, so the test also sees short-lived states such as "100%" and "ready").
-RECORD_UPLOAD_PROGRESS = """
-(() => {
-  const KEY = '__upload_states';
-  const rec = () => {
-    const box = document.getElementById('upload-progress');
-    if (!box) return;
-    const bar = box.querySelector('progress'), pct = box.querySelector('.pct');
-    if (!bar || !pct) return;
-    const value = bar.value + '|' + pct.textContent;
-    const log = JSON.parse(sessionStorage.getItem(KEY) || '[]');
-    if (log[log.length - 1] !== value) { log.push(value); sessionStorage.setItem(KEY, JSON.stringify(log)); }
-  };
-  new MutationObserver(rec).observe(document, {subtree: true, childList: true, characterData: true});
-})();
-"""
+# `html, body { overflow-x: clip }` hides overflowing content instead of scrolling it, so scrollWidth alone
+# proves nothing: the elements themselves are measured. Content inside a clipping/scrolling container that
+# fits the viewport (an intentionally scrollable table, say) is fine, and so is anything parked off to the left.
+OVERFLOW_JS = """() => {
+  const vw = document.documentElement.clientWidth, bad = [];
+  const clips = (el) => { const o = getComputedStyle(el).overflowX; return o !== "visible"; };
+  for (const el of document.body.querySelectorAll("*")) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || r.right <= 0 || (r.right <= vw + 1 && r.left >= -1)) continue;
+    let contained = false;
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const pr = p.getBoundingClientRect();
+      if (clips(p) && pr.right <= vw + 1 && pr.left >= -1) { contained = true; break; }
+    }
+    if (!contained) bad.push(el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + "." + el.className
+      + " [" + Math.round(r.left) + ".." + Math.round(r.right) + "]");
+  }
+  return {scroll: document.documentElement.scrollWidth, client: vw, bad: bad.slice(0, 8)};
+}"""
+
+
+def overflow(page):
+    return page.evaluate(OVERFLOW_JS)
