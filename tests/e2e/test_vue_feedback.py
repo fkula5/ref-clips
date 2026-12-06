@@ -5,6 +5,9 @@ import shutil
 import pytest
 from playwright.sync_api import expect
 
+from app.models import Comment, Rating, Video
+from tests.e2e.support import overflow, wait_until
+
 
 @pytest.fixture()
 def clip_world(vue_server):
@@ -208,3 +211,97 @@ def test_the_rating_filter_in_the_clip_library(vue_ui, vue_server, clip_world):
     expect(page.locator(".clip-result")).to_contain_text("Przekroczenie linii")
     page.goto(f"/clips?match_id={match_id}&rating=incorrect")
     expect(page.get_by_text("Brak klipów dla wybranych filtrów.")).to_be_visible()
+
+
+def test_the_match_page_refresh_does_not_wipe_a_comment_being_typed_or_an_edit(vue_ui, vue_server):
+    match_id = vue_server.make_match()
+    video_id = vue_server.make_ready_video(match_id)
+    with vue_server.db() as db:
+        db.get(Video, video_id).status = "processing"  # a recording in conversion makes the page poll
+        db.add(Comment(match_id=match_id, author_id=vue_server.users["admin"], body="Istniejący komentarz"))
+        db.commit()
+
+    page = vue_ui.page("admin")
+    polls = []
+    page.on("request", lambda r: polls.append(r.url) if r.method == "GET" and r.resource_type in ("fetch", "xhr")
+            and re.search(rf"/matches/{match_id}(\?|$)", r.url) else None)
+    page.goto(f"/matches/{match_id}")
+    expect(page.locator("#komentarze").get_by_text("Istniejący komentarz")).to_be_visible()
+    box = page.get_by_label("Dodaj komentarz")
+    box.fill("Rozpoczęty, niewysłany komentarz")
+    box.focus()
+    page.evaluate("document.querySelector('#komentarze').__zostaje = true")
+    seen = len(polls)
+
+    wait_until(page, lambda: len(polls) >= seen + 2, timeout=25, message="the match page did not refresh twice")
+    assert page.evaluate("document.querySelector('#komentarze').__zostaje === true"), "the comments were re-rendered"
+    expect(box).to_have_value("Rozpoczęty, niewysłany komentarz")
+    expect(box).to_be_focused()
+
+    page.locator("#komentarze").get_by_role("button", name="Edytuj").click()
+    editor = page.get_by_label("Edytuj komentarz")
+    editor.fill("Edycja w toku")
+    editor.focus()
+    seen = len(polls)
+    wait_until(page, lambda: len(polls) >= seen + 2, timeout=25, message="the match page did not refresh twice")
+    expect(editor).to_have_value("Edycja w toku")
+    expect(editor).to_be_focused()
+
+
+def test_the_rating_filter_on_the_match_clip_tab(vue_ui, vue_server):
+    match_id = vue_server.make_match()
+    video_id = vue_server.make_ready_video(match_id, content="full")
+    rated = vue_server.insert_clip(video_id, 30.0, official="CC", category="kroki", described=True, file=True,
+                                   description="Przekroczenie linii")
+    vue_server.insert_clip(video_id, 60.0, official="U1", category="aut", described=True, file=True, description="Bez oceny")
+    with vue_server.db() as db:
+        db.add(Rating(clip_id=rated, coach_id=vue_server.users["coach"], verdict="debatable", comment="Sporne"))
+        db.commit()
+
+    page = vue_ui.page("referee")
+    page.goto(f"/matches/{match_id}")
+    expect(page.locator("#klipy .q-item")).to_have_count(2)
+    page.evaluate("window.__bez_przeladowania = true")
+    choose(page, "Ocena", "bez ocen")
+    expect(page).to_have_url(re.compile(r"rating=none"))
+    expect(page.locator("#klipy .q-item")).to_have_count(1)
+    expect(page.locator("#klipy .q-item")).to_contain_text("Bez oceny")
+    choose(page, "Ocena", "ma ocenę: dyskusyjna")
+    expect(page.locator("#klipy .q-item")).to_have_count(1)
+    expect(page.locator("#klipy .q-item")).to_contain_text("Przekroczenie linii")
+    assert page.evaluate("window.__bez_przeladowania === true")
+
+
+def test_the_feedback_screens_fit_a_phone_with_long_words(vue_ui, vue_server):
+    match_id = vue_server.make_match()
+    video_id = vue_server.make_ready_video(match_id, content="full")
+    clip_id = vue_server.insert_clip(video_id, 30.0, official="CC", category="kroki", described=True, file=True,
+                                     description="Przekroczenie linii")
+    shutil.copy(vue_server.sample, vue_server.data_dir / vue_server.clip(clip_id).clip_path)
+    for t in (60.0, 90.0):
+        vue_server.insert_clip(video_id, t, official="U1", category="aut", described=True, file=True,
+                               description="Długi opis klipu " * 8)
+    long_word = "Superdługie" + "słowo" * 30
+    with vue_server.db() as db:
+        for key in ("admin", "referee", "coach"):
+            user_id = vue_server.users[key]
+            db.add(Comment(clip_id=clip_id, author_id=user_id, body=f"{long_word}\nDruga linia komentarza " * 3))
+            db.add(Comment(match_id=match_id, author_id=user_id, body=f"{long_word}\nDruga linia komentarza " * 3))
+        db.add(Rating(clip_id=clip_id, coach_id=vue_server.users["coach"], verdict="debatable", comment=long_word))
+        db.commit()
+
+    page = vue_ui.page("coach", mobile=True, viewport={"width": 375, "height": 740})
+    for path in (f"/clips/{clip_id}", f"/matches/{match_id}", f"/clips?match_id={match_id}"):
+        page.goto(path)
+        page.wait_for_load_state("networkidle")
+        result = overflow(page)
+        assert result["scroll"] <= result["client"] and not result["bad"], (path, result)
+    page.goto(f"/clips/{clip_id}")
+    for selector in ("#oceny", "#komentarze", "textarea"):
+        box = page.locator(selector).first.bounding_box()
+        assert box and box["x"] >= 0 and box["x"] + box["width"] <= 376, (selector, box)
+    comment_items(page).last.get_by_role("button", name="Edytuj komentarz").tap()
+    result = overflow(page)
+    assert result["scroll"] <= result["client"] and not result["bad"], result
+    box = page.get_by_label("Edytuj komentarz").bounding_box()
+    assert box["x"] + box["width"] <= 376
