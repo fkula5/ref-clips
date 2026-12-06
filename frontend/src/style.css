@@ -437,3 +437,26 @@ a.match-row:hover { background: var(--surface-hover); }
 @media (prefers-reduced-motion: reduce) {
   .match-row { transition: none; }
 }
+
+.q-dialog__message { white-space: pre-line; }
+
+@media print {
+  :root, .body--dark, :root:has(> .body--dark) {
+    color-scheme: light;
+    --page-bg: #fff;
+    --surface: #fff;
+    --surface-border: #bbb;
+    --surface-separator: #ccc;
+    --text-strong: #000;
+    --text-body: #000;
+    --text-muted: #333;
+    --q-dark: #fff;
+    --q-dark-page: #fff;
+  }
+  body, .workspace { background: #fff !important; color: #000 !important; }
+  .q-header, .q-drawer, .q-drawer-container, .print-hide { display: none !important; }
+  .q-page-container { padding: 0 !important; }
+  .q-page { min-height: 0 !important; }
+  .matches-page { max-width: none; padding: 0; }
+  .q-card { box-shadow: none !important; background: #fff !important; break-inside: avoid; }
+}

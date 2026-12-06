@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { errorMessage } from '../../api/client'
+import { useDirtyGuard } from '../../composables/useDirtyGuard'
 import { useSession } from '../../composables/useSession'
 import type { ClipEditor } from '../../types/api'
 import TagPicker from './TagPicker.vue'
@@ -9,6 +10,8 @@ const props = defineProps<{ id: number; editor: ClipEditor; shortcuts?: boolean 
 const emit = defineEmits<{ saved: [] }>()
 const { submit } = useSession()
 const fields = reactive({ ...props.editor.values, tag_ids: [...props.editor.values.tag_ids] })
+const { markClean } = useDirtyGuard(() => fields)
+markClean()
 const officials = computed(() => [...props.editor.officials, { value: 'team', label: 'Cały zespół' }])
 const custom = computed(() => props.editor.categories.some(option => option.value === fields.category_id && option.custom))
 const busy = ref(false)
@@ -65,6 +68,7 @@ async function save() {
   error.value = ''
   try {
     await submit(`/clips/${props.id}/update`, body())
+    markClean()
     emit('saved')
   } catch (err) {
     error.value = errorMessage(err)
