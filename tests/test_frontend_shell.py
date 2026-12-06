@@ -16,16 +16,6 @@ def shell_client(tmp_path):
     return TestClient(VueShell(downstream, directory=tmp_path))
 
 
-@pytest.fixture
-def host_client(tmp_path):
-    (tmp_path / "index.html").write_text("<div id='app'></div>", encoding="utf-8")
-
-    async def downstream(scope, receive, send):
-        await JSONResponse({"path": scope["path"]})(scope, receive, send)
-
-    return TestClient(VueShell(downstream, directory=tmp_path, hosts=frozenset({"v2.example.com", "[::1]"})))
-
-
 @pytest.mark.parametrize("path", [
     "/matches", "/matches/new", "/matches/12/edit", "/matches/12/describe",
     "/clips", "/clips/new", "/clips/12", "/recordings/12/edit", "/groups/12/review",
@@ -70,14 +60,10 @@ def test_shell_leaves_api_files_and_classic_pages_to_fastapi(shell_client, metho
     assert response.json() == {"path": path.split("?")[0], "method": method}
 
 
-@pytest.mark.parametrize(("host", "served"), [
-    ("v2.example.com", True), ("V2.Example.COM", True), ("v2.example.com:8443", True), ("v2.example.com.", True),
-    ("[::1]:8000", True), ("example.com", False), ("evil.v2.example.com", False), ("v2.example.com.evil.com", False),
-    ("", False),
-])
-def test_shell_answers_only_on_the_configured_hosts(host_client, host, served):
-    response = host_client.get("/matches", headers={"Accept": "text/html", "Host": host})
-    assert (response.text == "<div id='app'></div>") is served
+@pytest.mark.parametrize("host", ["v2.example.com", "example.com", "[::1]:8000", ""])
+def test_shell_answers_on_every_host(shell_client, host):
+    response = shell_client.get("/matches", headers={"Accept": "text/html", "Host": host})
+    assert response.text == "<div id='app'></div>"
 
 
 @pytest.mark.parametrize(("path", "target"), [
@@ -86,13 +72,11 @@ def test_shell_answers_only_on_the_configured_hosts(host_client, host, served):
     ("/settings/notifications", "/notifications/settings"), ("/login", "/auth/login"),
     ("/forgot-password", "/auth/reset"),
 ])
-def test_shell_maps_addresses_the_server_links_to(host_client, path, target):
-    response = host_client.get(path + "?next=%2Fclips&t=3", headers={"Accept": "text/html", "Host": "v2.example.com"},
+def test_shell_maps_addresses_the_server_links_to(shell_client, path, target):
+    response = shell_client.get(path + "?next=%2Fclips&t=3", headers={"Accept": "text/html"},
                                follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"] == target + "?next=%2Fclips&t=3"
-    other = host_client.get(path, headers={"Accept": "text/html", "Host": "example.com"}, follow_redirects=False)
-    assert other.json() == {"path": path}
 
 
 @pytest.mark.parametrize(("path", "target"), [
@@ -102,36 +86,35 @@ def test_shell_maps_addresses_the_server_links_to(host_client, path, target):
     ("/share-links/created", "/clips"), ("/clips/12/comments/3/edit", "/clips/12#komentarze"),
     ("/matches/12/comments/3/edit", "/matches/12#komentarze"), ("/groups/new/", "/groups"),
 ])
-def test_shell_redirects_classic_only_pages_to_the_vue_page(host_client, path, target):
-    response = host_client.get(path, headers={"Accept": "text/html", "Host": "v2.example.com"}, follow_redirects=False)
+def test_shell_redirects_classic_only_pages_to_the_vue_page(shell_client, path, target):
+    response = shell_client.get(path, headers={"Accept": "text/html"}, follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"] == target
     assert response.headers["cache-control"] == "no-store"
-    assert host_client.head(path, headers={"Accept": "text/html", "Host": "v2.example.com"},
+    assert shell_client.head(path, headers={"Accept": "text/html"},
                             follow_redirects=False).headers["location"] == target
-    for headers in ({"Accept": "text/html", "Host": "example.com"}, {"Accept": "application/json", "Host": "v2.example.com"},
-                    {"Accept": "text/html", "Host": "v2.example.com", "HX-Request": "true"}):
-        assert host_client.get(path, headers=headers, follow_redirects=False).json() == {"path": path}
-    assert host_client.post(path, headers={"Accept": "text/html", "Host": "v2.example.com"},
-                            follow_redirects=False).json() == {"path": path}
+    for headers in ({"Accept": "application/json"}, {"Accept": "text/html", "HX-Request": "true"}):
+        assert shell_client.get(path, headers=headers, follow_redirects=False).json()["path"] == path
+    assert shell_client.post(path, headers={"Accept": "text/html"},
+                            follow_redirects=False).json()["path"] == path
 
 
-def test_shell_puts_the_query_before_the_fragment_and_keeps_the_classic_view(host_client):
-    headers = {"Accept": "text/html", "Host": "v2.example.com"}
-    response = host_client.get("/clips/12/comments/3/edit?x=1", headers=headers, follow_redirects=False)
+def test_shell_puts_the_query_before_the_fragment_and_keeps_the_classic_view(shell_client):
+    headers = {"Accept": "text/html"}
+    response = shell_client.get("/clips/12/comments/3/edit?x=1", headers=headers, follow_redirects=False)
     assert response.headers["location"] == "/clips/12?x=1#komentarze"
-    classic = host_client.get("/groups/new?view=classic", headers=headers, follow_redirects=False)
-    assert classic.json() == {"path": "/groups/new"}
+    classic = shell_client.get("/groups/new?view=classic", headers=headers, follow_redirects=False)
+    assert classic.json()["path"] == "/groups/new"
 
 
 @pytest.mark.parametrize("path", ["/videos/5/download", "/videos/5/stream", "/login/extra", "/sets/3/clips/4/download",
                                   "/matches/12/videos-panel", "/clips/12/comments", "/clips/12/comments/3"])
-def test_shell_leaves_the_other_classic_addresses_alone(host_client, path):
-    response = host_client.get(path, headers={"Accept": "text/html", "Host": "v2.example.com"}, follow_redirects=False)
-    assert response.json() == {"path": path}
+def test_shell_leaves_the_other_classic_addresses_alone(shell_client, path):
+    response = shell_client.get(path, headers={"Accept": "text/html"}, follow_redirects=False)
+    assert response.json()["path"] == path
 
 
-def test_shell_does_not_map_addresses_for_api_clients_or_the_classic_view(host_client):
+def test_shell_does_not_map_addresses_for_api_clients_or_the_classic_view(shell_client):
     for headers, path in (({"Accept": "application/json"}, "/sets/3"), ({"Accept": "text/html"}, "/sets/3?view=classic")):
-        response = host_client.get(path, headers={**headers, "Host": "v2.example.com"}, follow_redirects=False)
-        assert response.json() == {"path": "/sets/3"}
+        response = shell_client.get(path, headers=headers, follow_redirects=False)
+        assert response.json()["path"] == "/sets/3"

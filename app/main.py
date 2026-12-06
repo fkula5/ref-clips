@@ -23,7 +23,7 @@ from app.routers import (admin, auth, clips, clips_v2, describe, feedback, group
                          watch as watch_routes)
 from app.web import BASE, back_url, render, templates
 from app.routers import frontend
-from app.frontend_shell import VaryAccept, VueShell, request_host
+from app.frontend_shell import VaryAccept, VueShell
 
 
 logfilter.install()
@@ -53,11 +53,12 @@ app = FastAPI(title="ref-clips", lifespan=lifespan, docs_url=None, redoc_url=Non
 app.add_middleware(SessionRefreshMiddleware)
 app.add_middleware(SharePrivacyHeadersMiddleware)
 frontend_dist = config.FRONTEND_DIST
-if config.VUE_ALL_HOSTS or config.VUE_HOSTS:
+if not config.CLASSIC_UI:
     if not (frontend_dist / "index.html").is_file():
-        raise RuntimeError(f"REFCLIPS_VUE_HOSTS / REFCLIPS_VUE_FRONTEND needs the built frontend in {frontend_dist} "
-                           "(cd frontend && npm ci --ignore-scripts && npm run build, then copy dist/ there)")
-    app.add_middleware(VueShell, directory=frontend_dist, hosts=None if config.VUE_ALL_HOSTS else config.VUE_HOSTS)
+        raise RuntimeError(f"The built frontend is missing: {frontend_dist / 'index.html'} does not exist. Build it with "
+                           "`cd frontend && npm ci --ignore-scripts && npm run build` and copy dist/ there, or point "
+                           "REFCLIPS_FRONTEND_DIST at it (the Docker image already contains it).")
+    app.add_middleware(VueShell, directory=frontend_dist)
     app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
 app.add_middleware(VaryAccept)  # outside the Vue shell: it answers the same URLs as the JSON routes
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
@@ -111,14 +112,10 @@ ERROR_MESSAGES = {404: "Nie ma takiej strony lub została usunięta.",
                   422: "Przesłane dane są niepoprawne. Wróć i sprawdź formularz."}
 
 
-def _on_vue_host(request: Request) -> bool:
-    return config.VUE_ALL_HOSTS or request_host(dict(request.scope["headers"])) in config.VUE_HOSTS
-
-
 def error_page(request: Request, status_code: int, detail: str | None = None):
     generic = not detail or detail in ("Not Found", "Method Not Allowed")
     message = ERROR_MESSAGES.get(status_code, "Nie można wykonać operacji.") if generic else detail
-    if _on_vue_host(request):  # no classic menu, no session lookup: nothing here may lead into the classic UI
+    if not config.CLASSIC_UI:  # no classic menu, no session lookup: nothing here may lead into the classic UI
         return templates.TemplateResponse(
             request, "error_standalone.html", {"heading": ERROR_HEADINGS.get(status_code, "Nie można wykonać operacji"),
                                                "message": message},

@@ -1,8 +1,7 @@
 """Serve the compiled Vue shell on browser routes and keep FastAPI as the same-origin API.
 
-The shell answers only on the hosts in `REFCLIPS_VUE_HOSTS` (every host with `REFCLIPS_VUE_FRONTEND=1`) and
-only for the pages the Vue app implements. Everything else (file downloads, the watch room's classic page,
-...) stays with the server-rendered pages on the same host.
+The shell answers on every host, but only for the pages the Vue app implements. Everything else (file
+downloads, the watch room's classic page, ...) stays with the server-rendered pages.
 """
 import re
 from pathlib import Path
@@ -49,19 +48,10 @@ ALIASES = (
 SHELL_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
 
 
-def request_host(headers: dict[bytes, bytes]) -> str:
-    """The Host header without port and trailing dot, lower case (IPv6 literals keep their brackets)."""
-    host = headers.get(b"host", b"").decode("latin-1").strip().lower()
-    host = host[:host.index("]") + 1] if host.startswith("[") else host.partition(":")[0]
-    return host.rstrip(".")
-
-
 class VueShell:
-    def __init__(self, app, *, directory: Path, hosts: frozenset[str] | None = None):
-        """`hosts` None means every host."""
+    def __init__(self, app, *, directory: Path):
         self.app = app
         self.index = directory / "index.html"
-        self.hosts = hosts
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
@@ -69,8 +59,7 @@ class VueShell:
             return
         path = scope["path"]
         headers = dict(scope["headers"])
-        if (b"hx-request" not in headers and (path.startswith("/auth/") or b"text/html" in headers.get(b"accept", b""))
-                and (self.hosts is None or request_host(headers) in self.hosts)):
+        if b"hx-request" not in headers and (path.startswith("/auth/") or b"text/html" in headers.get(b"accept", b"")):
             query_string = scope["query_string"].decode("latin-1")
             query = parse_qs(query_string, keep_blank_values=True)
             normalized = path.rstrip("/") or "/"

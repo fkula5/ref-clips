@@ -1,4 +1,4 @@
-"""Clip tags and clips without a match on the Vue host (REFCLIPS_VUE_HOSTS=127.0.0.1): the dictionary tab, chips in
+"""Clip tags and clips without a match in the Vue interface: the dictionary tab, chips in
 the clip form, badges and filters, then adding a clip without a match with the upload and the conversion.
 """
 import json

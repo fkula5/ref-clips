@@ -78,7 +78,8 @@ class Server:
 
     def env(self) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if not k.startswith("REFCLIPS_") and k != "DATABASE_URL"}
-        env.update(REFCLIPS_DATA_DIR=str(self.data_dir), REFCLIPS_FFMPEG_NICE="0",
+        # The classic tests need the server-rendered pages (REFCLIPS_CLASSIC_UI is removed with them); VueServer drops it.
+        env.update(REFCLIPS_DATA_DIR=str(self.data_dir), REFCLIPS_FFMPEG_NICE="0", REFCLIPS_CLASSIC_UI="1",
                    REFCLIPS_TEST_UPLOAD_CHUNK_KB=str(CHUNK_KB), PYTHONUNBUFFERED="1",
                    # e-mail goes to DATA_DIR/outbox as .eml files instead of an SMTP server
                    REFCLIPS_MAIL_MODE="file", REFCLIPS_PUBLIC_URL=self.base_url)
@@ -400,7 +401,7 @@ class Server:
 
 
 class VueServer(Server):
-    """The same app, database and worker, but 127.0.0.1 gets the Vue interface (REFCLIPS_VUE_HOSTS), built into
+    """The same app, database and worker, but with the Vue interface (the default), built into
     `dist` beforehand with `npm run build` in frontend/.
     """
 
@@ -409,7 +410,9 @@ class VueServer(Server):
         self.dist = dist
 
     def env(self) -> dict[str, str]:
-        return {**super().env(), "REFCLIPS_VUE_HOSTS": "127.0.0.1", "REFCLIPS_FRONTEND_DIST": str(self.dist)}
+        env = {**super().env(), "REFCLIPS_FRONTEND_DIST": str(self.dist)}
+        del env["REFCLIPS_CLASSIC_UI"]
+        return env
 
     def add_upload(self, user: str, *, match_id: int | None = None, filename: str = "mecz.mp4", size: int = 10_000,
                    offset: int = 2500, silent_minutes: float = 0.0, upload_id: str | None = None) -> str:
