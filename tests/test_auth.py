@@ -83,18 +83,6 @@ def test_throttle_ignores_other_ip(db):
     assert accounts.is_throttled(db, "kto@example.com", "1.1.1.1")
 
 
-@pytest.mark.parametrize("target,expected", [
-    ("/ok?a=1", "/ok?a=1"), ("/", "/"), ("/clips?match_id=3&x=y", "/clips?match_id=3&x=y"),
-    ("/\t/evil.com", "/"), ("/\n/evil.com", "/"), ("/\r/evil.com", "/"), ("//evil.com", "/"),
-    ("/\\evil.com", "/"), ("https://evil.com", "/"), ("http:evil.com", "/"), (" /x", "/"),
-    ("/x ", "/"), ("\t/x", "/"), ("/\u00a0/evil.com", "/"), ("evil.com", "/"), ("", "/"),
-    ("/a\x00b", "/"),
-])
-def test_safe_next(target, expected):
-    from app.routers.auth import safe_next
-    assert safe_next(target) == expected
-
-
 def test_successful_login_clears_failure_counter_for_that_email(anon_client, db):
     make_user(db, email="jan@example.com")
     for _ in range(config.LOGIN_MAX_ATTEMPTS - 1):
@@ -168,7 +156,7 @@ def test_anonymous_requests_answer_401(anon_client):
 
 # Public clip and recording links (/s/<code>): no session, read only; tests/test_share.py checks them.
 # /unsubscribe/<token>: the token is the proof; tests/test_digest_web.py checks it.
-PUBLIC_PATHS = {"/login", "/forgot-password", "/set-password/{token}", "/health", "/s/{code}", "/s/{code}/clips/{position}/file",
+PUBLIC_PATHS = {"/forgot-password", "/set-password/{token}", "/health", "/s/{code}", "/s/{code}/clips/{position}/file",
                 "/s/{code}/clips/{position}/download", "/s/{code}/zip", "/s/{code}/video/file",
                 "/s/{code}/video/download", "/unsubscribe/{token}", "/api/frontend/csrf", "/api/frontend/login"}
 

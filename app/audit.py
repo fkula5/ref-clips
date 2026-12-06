@@ -29,7 +29,6 @@ MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 
 # (method, route template) -> (action, Polish label)
 LABELS: dict[tuple[str, str], tuple[str, str]] = {
-    ("POST", "/login"): ("auth.login_attempt", "Próba logowania"),
     ("POST", "/forgot-password"): ("auth.reset_request", "Prośba o reset hasła"),
     ("POST", "/set-password/{token}"): ("auth.password_set", "Ustawienie hasła"),
     ("POST", "/logout"): ("auth.logout", "Wylogowanie"),
