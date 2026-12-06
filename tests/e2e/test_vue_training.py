@@ -169,7 +169,7 @@ def test_coach_builds_a_set_from_the_clip_page_and_a_referee_views_it_with_names
     expect(main).not_to_contain_text("Tajemniczy")
     expect(main).not_to_contain_text("Jan")
     expect(referee.get_by_role("button", name="Zapisz notatkę")).to_have_count(0)
-    referee.wait_for_function("document.querySelector('video').readyState >= 1")
+    referee.wait_for_function("document.querySelector('video')?.readyState >= 1")
 
     referee.get_by_role("link", name="Następny klip").click()
     expect(referee.get_by_text("Klip 2 z 2")).to_be_visible()

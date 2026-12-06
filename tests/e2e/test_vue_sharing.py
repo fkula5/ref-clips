@@ -50,9 +50,9 @@ def test_single_clip_link_from_creation_to_revocation(vue_ui, vue_server, shared
     assert "III liga" in body, body
     assert not [secret for secret in SECRETS if secret in body], body
     expect(guest.get_by_role("link")).to_have_count(1)  # only the download
-    guest.wait_for_function("document.querySelector('video').readyState >= 1 && document.querySelector('video').duration > 0")
+    guest.wait_for_function("document.querySelector('video')?.readyState >= 1 && document.querySelector('video').duration > 0")
     guest.evaluate("document.querySelector('video').play()")
-    guest.wait_for_function("document.querySelector('video').currentTime > 0.5")
+    guest.wait_for_function("document.querySelector('video')?.currentTime > 0.5")
     with guest.expect_download() as download:
         guest.get_by_role("link", name="Pobierz MP4").click()
     assert download.value.suggested_filename == "III-liga_kroki.mp4"
