@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.25.0](https://github.com/fkula5/ref-clips/compare/v1.24.0...v1.25.0) (2026-12-06)
+
+
+### Features
+
+* **vue:** describe queue parity - delete marker, re-cut, queue list, done state and shortcuts ([#88](https://github.com/fkula5/ref-clips/issues/88)) ([8c00dca](https://github.com/fkula5/ref-clips/commit/8c00dca7751334ccfafc34b9e076ea00417e4cb7))
+* **vue:** guard long forms against lost text and print the sheet ([#83](https://github.com/fkula5/ref-clips/issues/83)) ([9701d41](https://github.com/fkula5/ref-clips/commit/9701d411d560f64201fab2e6ef6bc13444ffdac4))
+* **vue:** match page parity and clip selection across pages ([#87](https://github.com/fkula5/ref-clips/issues/87)) ([c4f160e](https://github.com/fkula5/ref-clips/commit/c4f160efd9beddf23a137bc9b4e424931fd09a95))
+* **vue:** remove fallbacks to the classic UI on Vue hosts ([#90](https://github.com/fkula5/ref-clips/issues/90)) ([dfd9405](https://github.com/fkula5/ref-clips/commit/dfd94057e7b336bc90bf7e4bc3479e9b8d2d5332))
+* **vue:** warn before leaving, cancel and preview notes in match upload ([#85](https://github.com/fkula5/ref-clips/issues/85)) ([782ba39](https://github.com/fkula5/ref-clips/commit/782ba3990b01f614251c690d3f9b7bff10a47b90))
+
+
+### Bug Fixes
+
+* **vue:** scroll restore, anchors, global 401, focus and small parity fixes ([#84](https://github.com/fkula5/ref-clips/issues/84)) ([259978c](https://github.com/fkula5/ref-clips/commit/259978c5092e266cfc3ec5203e3d9035a5230313))
+
 ## [1.24.0](https://github.com/fkula5/ref-clips/compare/v1.23.0...v1.24.0) (2026-12-03)
 
 
