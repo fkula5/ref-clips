@@ -47,6 +47,7 @@ def test_matches_filters_and_pagination(make_client, db):
     assert data["items"][0]["teams"] == "Legia – Wisła"
     assert data["items"][0]["officials"][0]["name"]
     assert data["items"][0]["state"]["label"]
+    assert data["items"][0]["has_scoresheet"] is False
     assert response.headers["Cache-Control"] == "no-store"
     assert client.get(BASE + "/matches?date_from=2027-01-01").json()["total"] == 0
     assert client.get(BASE + "/matches?level=Nieistniejąca").json()["total"] == 0
@@ -308,6 +309,7 @@ def test_notification_context_for_a_clip_without_a_match(db, make_client):
     assert db.scalar(select(Notification).where(Notification.recipient_id == referee_user.id)).clip_id == clip.id
     items = referee.get("/notifications", headers={"Accept": "application/json"}).json()["items"]
     assert items[0]["context"] == "klip bez meczu"
+    assert items[0]["moment"] == ""
 
 
 def test_match_detail_reports_recording_progress_expiry_missing_quarters_and_download(db, make_client):
