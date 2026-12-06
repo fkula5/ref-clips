@@ -82,8 +82,6 @@ def test_the_filters_narrow_the_list_and_the_address_without_a_reload(vue_ui):
     expect(page).to_have_url(re.compile(rf"/matches/{match_id}\??$"))
 
 
-@pytest.mark.xfail(strict=True, reason="MatchDetailView changes the filters with router.replace, so Back leaves the "
-                                       "page instead of restoring the previous filter")
 def test_back_restores_the_previous_filter(vue_ui):
     page, match_id, _ = open_tab(vue_ui)
     choose(page, "Kwarta", "Q2")
