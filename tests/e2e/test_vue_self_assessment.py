@@ -4,7 +4,7 @@ import re
 
 from playwright.sync_api import expect
 
-from tests.e2e.test_mobile import overflow
+from tests.e2e.support import overflow
 
 
 def test_a_referee_writes_a_sheet_for_a_match_outside_the_system_and_a_coach_reads_it(vue_ui, vue_server):

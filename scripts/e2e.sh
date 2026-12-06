@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Browser UI tests (Playwright + Chromium) against a real server and worker.
 # Usage: scripts/e2e.sh [pytest args, e.g. -k upload]   (E2E_KEEP=1 keeps the data directory)
-# The Vue tests need frontend/dist (`cd frontend && npm ci --ignore-scripts && npm run build`); they skip without it,
-# or fail when REQUIRE_VUE_E2E=1 (set in CI).
+# Needs frontend/dist (`cd frontend && npm ci --ignore-scripts && npm run build`); the run fails without it.
 # On failure screenshots, the console log and server logs go to /tmp/refclips-e2e-artifacts/.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -14,6 +13,10 @@ if [ ! -x "$PY" ]; then
 fi
 if ! "$PY" -c "import playwright" 2>/dev/null; then
   echo "Brak playwright — uruchom: .venv/bin/pip install -r requirements-dev.txt" >&2
+  exit 1
+fi
+if [ ! -f frontend/dist/index.html ]; then
+  echo "Brak kompilacji Vue — uruchom: cd frontend && npm ci --ignore-scripts && npm run build" >&2
   exit 1
 fi
 for tool in ffmpeg ffprobe; do

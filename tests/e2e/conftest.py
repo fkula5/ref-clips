@@ -1,6 +1,6 @@
 """Run with `pytest -m e2e` or `scripts/e2e.sh`; plain `pytest` skips these. Every test fails on a
 browser JavaScript error (`pageerror`, `console.error`) unless it allows it with
-`ui.allow("pattern")`. On failure a screenshot, the console log and the server logs are saved in a
+`vue_ui.allow("pattern")`. On failure a screenshot, the console log and the server logs are saved in a
 temp dir (path in the message).
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ pytest.importorskip("playwright", reason="brak playwright — pip install -r req
 
 from playwright.sync_api import Browser, BrowserContext, Page, expect  # noqa: E402
 
-from tests.e2e.support import PASSWORD, USERS, Server, VueServer, make_sample_video  # noqa: E402
+from tests.e2e.support import PASSWORD, USERS, Server, make_sample_video  # noqa: E402
 
 VUE_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 ARTIFACTS_ROOT = Path(tempfile.gettempdir()) / "refclips-e2e-artifacts"
@@ -38,34 +38,19 @@ def sample_video(tmp_path_factory) -> Path:
     return make_sample_video(tmp_path_factory.mktemp("e2e-video") / "mecz-probka.mp4")
 
 
-@pytest.fixture(scope="session")
-def server(sample_video):
-    workdir = Path(tempfile.mkdtemp(prefix="refclips-e2e-"))
-    srv = Server(workdir, sample_video)
-    try:
-        srv.start()
-        yield srv
-    finally:
-        srv.stop()
-        if not _keep_workdir():
-            shutil.rmtree(workdir, ignore_errors=True)
-
-
 def _keep_workdir() -> bool:
     return os.environ.get("E2E_KEEP") == "1"
 
 
 @pytest.fixture(scope="session")
 def vue_server(sample_video):
-    """A second server on which 127.0.0.1 answers with the Vue interface; skipped without a build of it
-    (a failure when REQUIRE_VUE_E2E=1, as in CI, so a missing build cannot silently drop these tests)."""
+    """The app with its worker and a temporary data directory, serving the built Vue interface. A missing
+    build is always a failure: without it the app does not start at all."""
     if not (VUE_DIST / "index.html").exists():
-        message = "brak kompilacji Vue — uruchom `npm ci --ignore-scripts && npm run build` w katalogu frontend/"
-        if os.environ.get("REQUIRE_VUE_E2E") == "1":
-            pytest.fail(message, pytrace=False)
-        pytest.skip(message)
-    workdir = Path(tempfile.mkdtemp(prefix="refclips-e2e-vue-"))
-    srv = VueServer(workdir, sample_video, VUE_DIST)
+        pytest.fail("brak kompilacji Vue — uruchom `npm ci --ignore-scripts && npm run build` w katalogu frontend/",
+                    pytrace=False)
+    workdir = Path(tempfile.mkdtemp(prefix="refclips-e2e-"))
+    srv = Server(workdir, sample_video, VUE_DIST)
     try:
         srv.start()
         yield srv
@@ -158,36 +143,6 @@ def vue_login(page: Page, email: str, password: str = PASSWORD) -> None:
     page.get_by_role("button", name="Zaloguj się").click()
 
 
-def login(page: Page, email: str, password: str = PASSWORD, next_path: str = "") -> None:
-    page.goto("/login" + (f"?next={next_path}" if next_path else ""))
-    page.get_by_label("E-mail").fill(email)
-    page.get_by_label("Hasło").fill(password)
-    page.get_by_role("button", name="Zaloguj").click()
-
-
-@pytest.fixture(scope="session")
-def role_states(browser: Browser, server: Server, tmp_path_factory) -> dict[str, Path]:
-    states = {}
-    folder = tmp_path_factory.mktemp("e2e-states")
-    for role, (email, _name, _roles) in USERS.items():
-        context = browser.new_context(base_url=server.base_url, locale="pl-PL")
-        page = context.new_page()
-        login(page, email)
-        page.wait_for_url("**/")
-        expect(page.locator(".who")).to_contain_text(USERS[role][1])
-        states[role] = folder / f"{role}.json"
-        context.storage_state(path=str(states[role]))
-        context.close()
-    return states
-
-
-@pytest.fixture()
-def ui(browser, server, role_states):
-    helper = UI(browser, server, role_states)
-    yield helper
-    helper.close()
-
-
 @pytest.fixture(scope="session")
 def vue_role_states(browser: Browser, vue_server: Server, tmp_path_factory) -> dict[str, Path]:
     states = {}
@@ -230,7 +185,7 @@ def save_artifacts(item, helper: UI) -> Path:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item):
-    helper: UI | None = item.funcargs.get("ui") or item.funcargs.get("vue_ui")
+    helper: UI | None = item.funcargs.get("vue_ui")
     try:
         result = yield
     except BaseException as exc:
