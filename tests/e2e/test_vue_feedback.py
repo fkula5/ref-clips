@@ -96,13 +96,13 @@ def test_a_rating_needs_a_verdict_and_too_long_text_keeps_what_was_typed(vue_ui,
     choose(page, "Ocena", "prawidłowa")
     page.get_by_label("Uzasadnienie oceny").fill(long_text)
     page.get_by_role("button", name="Zapisz ocenę").click()
-    expect(page.get_by_role("alert")).to_contain_text("najwyżej 5000 znaków")
+    expect(page.get_by_role("alert").filter(has_text="najwyżej 5000 znaków")).to_be_visible()
     expect(page.get_by_label("Uzasadnienie oceny")).to_have_value(long_text)
     expect(rating_items(page)).to_have_count(0)
 
     page.get_by_label("Dodaj komentarz").fill(long_text)
     page.get_by_role("button", name="Zapisz komentarz").click()
-    expect(page.get_by_role("alert")).to_contain_text("najwyżej 5000 znaków")
+    expect(page.get_by_role("alert").filter(has_text="najwyżej 5000 znaków")).to_be_visible()
     expect(page.get_by_label("Dodaj komentarz")).to_have_value(long_text)
     expect(comment_items(page)).to_have_count(0)
 

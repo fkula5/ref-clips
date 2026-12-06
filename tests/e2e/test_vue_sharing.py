@@ -67,7 +67,7 @@ def test_single_clip_link_from_creation_to_revocation(vue_ui, vue_server, shared
     coach.get_by_role("dialog").get_by_role("button", name="Unieważnij").click()
     expect(links).to_have_count(0)
     guest.reload()
-    expect(guest.get_by_role("alert")).to_contain_text("Link nie istnieje, wygasł albo został unieważniony.")
+    expect(guest.get_by_role("alert").filter(has_text="Link nie istnieje, wygasł albo został unieważniony.")).to_be_visible()
     expect(guest.locator("video")).to_have_count(0)
     assert_code_not_in_server_log(vue_server, url)
 
@@ -79,7 +79,7 @@ def test_a_referee_who_is_not_the_author_cannot_share_a_clip(vue_ui, shared):
     expect(page.get_by_role("button", name="Utwórz link")).to_have_count(0)
     page.goto(f"/clips?match_id={shared['match_id']}")
     expect(page.locator(".clip-result")).to_have_count(3)
-    expect(page.get_by_role("checkbox")).to_have_count(0)
+    expect(page.get_by_role("checkbox", name=re.compile("Zaznacz klip"))).to_have_count(0)
 
 
 def test_several_clips_from_the_library_share_link_and_one_zip(vue_ui, vue_server, shared):

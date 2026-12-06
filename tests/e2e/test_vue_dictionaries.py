@@ -39,10 +39,10 @@ def test_a_league_is_added_renamed_by_a_coach_and_the_match_form_offers_it(vue_u
     admin.goto("/admin/leagues")
     expect(admin.get_by_role("heading", name="Ligi", exact=True)).to_be_visible()
     add_entry(admin, "Liga Panelowa")
-    expect(admin.get_by_role("status")).to_contain_text("Dodano ligę „Liga Panelowa”")
+    expect(admin.get_by_role("status").filter(has_text="Dodano ligę „Liga Panelowa”")).to_be_visible()
     expect(entry(admin, "Liga Panelowa")).to_contain_text("Aktywna")
     add_entry(admin, "liga panelowa")
-    expect(admin.get_by_role("alert")).to_contain_text("już istnieje")
+    expect(admin.get_by_role("alert").filter(has_text="już istnieje")).to_be_visible()
 
     coach = vue_ui.page("coach")
     coach.goto("/admin/leagues")
@@ -50,7 +50,7 @@ def test_a_league_is_added_renamed_by_a_coach_and_the_match_form_offers_it(vue_u
     expect(coach.get_by_role("tab", name="Użytkownicy")).to_have_count(0)
     expect(coach.get_by_role("tab", name="Retencja i dysk")).to_have_count(0)
     rename(coach, "Liga Panelowa", "Liga Przemianowana")
-    expect(coach.get_by_role("status")).to_contain_text("Zapisano ligę „Liga Przemianowana”")
+    expect(coach.get_by_role("status").filter(has_text="Zapisano ligę „Liga Przemianowana”")).to_be_visible()
     expect(entry(coach, "Liga Panelowa")).to_have_count(0)
 
     referee = vue_ui.page("referee")
@@ -83,19 +83,19 @@ def test_renaming_a_league_to_another_one_needs_the_merge_and_moves_the_matches(
     admin.goto("/admin/leagues")
 
     rename(admin, "Liga Scalana A", "liga scalana b")  # without the confirmation nothing moves
-    expect(admin.get_by_role("alert")).to_contain_text("aby połączyć ligi, potwierdź scalenie")
+    expect(admin.get_by_role("alert").filter(has_text="aby połączyć ligi, potwierdź scalenie")).to_be_visible()
     assert vue_server.match_level(in_a) == "Liga Scalana A"
     expect(entry(admin, "Liga Scalana A")).to_have_count(1)
 
     admin.get_by_label("Połącz z istniejącą ligą o tej nazwie").check()
     admin.get_by_role("button", name="Zapisz", exact=True).click()
-    expect(admin.get_by_role("status")).to_contain_text("Połączono z ligą „Liga Scalana B” — przeniesiono mecze: 1")
+    expect(admin.get_by_role("status").filter(has_text="Połączono z ligą „Liga Scalana B” — przeniesiono mecze: 1")).to_be_visible()
     expect(entry(admin, "Liga Scalana A")).to_have_count(0)
     expect(entry(admin, "Liga Scalana B")).to_contain_text("Mecze: 2")
     assert vue_server.match_level(in_a) == vue_server.match_level(in_b) == "Liga Scalana B"
 
     rename(admin, "Liga Scalana B", "Liga Scalona")  # an ordinary rename needs no confirmation
-    expect(admin.get_by_role("status")).to_contain_text("Zapisano ligę „Liga Scalona” (zmieniono mecze: 2)")
+    expect(admin.get_by_role("status").filter(has_text="Zapisano ligę „Liga Scalona” (zmieniono mecze: 2)")).to_be_visible()
     assert vue_server.match_level(in_a) == "Liga Scalona"
 
 
@@ -140,11 +140,11 @@ def test_a_category_is_added_with_aliases_deactivated_and_the_describe_form_lose
     admin.goto("/admin/categories")
     expect(admin.get_by_role("heading", name="Kategorie klipów")).to_be_visible()
     add_entry(admin, "Faul w ataku", aliases="krok")  # an alias of another category is refused
-    expect(admin.get_by_role("alert")).to_contain_text("„krok” jest już używany przez kategorię „kroki”")
+    expect(admin.get_by_role("alert").filter(has_text="„krok” jest już używany przez kategorię „kroki”")).to_be_visible()
     expect(admin.get_by_label("Nazwa", exact=True)).to_have_value("Faul w ataku")
     admin.get_by_label("Aliasy (po przecinku)").fill("faul atakujacego")
     admin.get_by_role("button", name="Zapisz", exact=True).click()
-    expect(admin.get_by_role("status")).to_contain_text("Dodano kategorię „Faul w ataku”")
+    expect(admin.get_by_role("status").filter(has_text="Dodano kategorię „Faul w ataku”")).to_be_visible()
     expect(entry(admin, "Faul w ataku")).to_contain_text("Aktywna")
     expect(entry(admin, "Faul w ataku")).to_contain_text("faul atakujacego")
 
@@ -173,7 +173,7 @@ def test_a_category_is_added_with_aliases_deactivated_and_the_describe_form_lose
     add_entry(admin, "Tymczasowa")
     entry(admin, "Tymczasowa").get_by_role("button", name="Usuń").click()
     admin.get_by_role("dialog").get_by_role("button", name="Usuń").click()
-    expect(admin.get_by_role("status")).to_contain_text("Usunięto kategorię „Tymczasowa”")
+    expect(admin.get_by_role("status").filter(has_text="Usunięto kategorię „Tymczasowa”")).to_be_visible()
     expect(entry(admin, "Tymczasowa")).to_have_count(0)
     entry(admin, "Faul w ataku").get_by_role("button", name="Aktywuj").click()
     expect(entry(admin, "Faul w ataku")).to_contain_text("Aktywna")
@@ -188,11 +188,11 @@ def test_a_coach_edits_a_category_and_a_referee_has_no_administration(vue_ui):
     expect(coach.get_by_role("tab", name="Kategorie")).to_be_visible()
     expect(coach.get_by_role("tab", name="Elementy arkusza")).to_be_visible()
     add_entry(coach, "Faul trenera")
-    expect(coach.get_by_role("status")).to_contain_text("Dodano kategorię „Faul trenera”")
+    expect(coach.get_by_role("status").filter(has_text="Dodano kategorię „Faul trenera”")).to_be_visible()
     entry(coach, "Faul trenera").get_by_role("button", name="Edytuj").click()
     coach.get_by_label("Nazwa", exact=True).fill("Faul trenera 2")
     coach.get_by_role("button", name="Zapisz", exact=True).click()
-    expect(coach.get_by_role("status")).to_contain_text("Zapisano kategorię „Faul trenera 2”")
+    expect(coach.get_by_role("status").filter(has_text="Zapisano kategorię „Faul trenera 2”")).to_be_visible()
     expect(entry(coach, "Faul trenera 2")).to_have_count(1)
 
     referee = vue_ui.page("referee")

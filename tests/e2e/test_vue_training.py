@@ -43,19 +43,19 @@ def test_coach_builds_a_group_and_the_referee_sees_it_and_the_notification(vue_u
     coach.get_by_role("button", name="Dodaj sędziego").click()
     member = coach.get_by_role("listitem").filter(has_text="Roman Sędzia")
     expect(member).to_have_count(1)
-    expect(member).to_contain_text("Znaczniki 1")
+    expect(member).to_contain_text(re.compile(r"Znaczniki [1-9]"))  # the server is shared: other tests add markers too
     expect(member).to_contain_text("Ostatnia aktywność")
 
     choose(coach, "Okres (dni)", "7")
     expect(coach).to_have_url(re.compile(r"days=7"))
-    expect(coach.get_by_role("listitem").filter(has_text="Roman Sędzia")).to_contain_text("Znaczniki 1")
+    expect(coach.get_by_role("listitem").filter(has_text="Roman Sędzia")).to_contain_text(re.compile(r"Znaczniki [1-9]"))
 
     coach.goto("/clips")
     choose(coach, "Grupa szkoleniowa", "Grupa E2E")
     coach.get_by_role("button", name="Filtruj").click()
     expect(coach).to_have_url(re.compile(r"group=\d+"))
-    expect(coach.locator(".clip-result")).to_have_count(1)
-    expect(coach.locator(".clip-result")).to_contain_text("Klip grupowy")
+    expect(coach.locator(".clip-result").filter(has_text="Klip grupowy")).to_have_count(1)
+    expect(coach.locator(".clip-result").filter(has_text="Klip spoza grupy")).to_have_count(0)
     assert clip_out
 
     referee.goto("/notifications")
@@ -100,7 +100,7 @@ def test_coaches_of_a_group_are_added_removed_and_the_last_one_stays(vue_ui):
 
     coaches.get_by_role("listitem").filter(has_text="Cezary Trener").get_by_role("button", name="Usuń z grupy").click()
     coach.get_by_role("dialog").get_by_role("button", name="Usuń").click()
-    expect(coach.get_by_role("alert")).to_contain_text("musi zostać co najmniej jeden szkoleniowiec")
+    expect(coach.get_by_role("alert").filter(has_text="musi zostać co najmniej jeden szkoleniowiec")).to_be_visible()
     expect(coaches.get_by_role("listitem").filter(has_text="Cezary Trener")).to_have_count(1)
 
 

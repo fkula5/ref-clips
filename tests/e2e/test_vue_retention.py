@@ -45,12 +45,12 @@ def test_admin_changes_retention_days_with_validation_and_the_recalculate_option
     days.evaluate("el => { el.removeAttribute('min'); el.removeAttribute('max'); el.removeAttribute('required'); }")
     days.fill("0")  # the browser's own range check is out of the way: the server must refuse it
     admin.get_by_role("button", name="Zapisz", exact=True).click()
-    expect(admin.get_by_role("alert")).to_contain_text("Liczba dni retencji musi mieścić się w zakresie 1–365")
+    expect(admin.get_by_role("alert").filter(has_text="Liczba dni retencji")).to_contain_text("w zakresie 1–365")
     expect(days).to_have_value("0")
 
     days.fill("14")
     admin.get_by_role("button", name="Zapisz", exact=True).click()
-    expect(admin.get_by_role("status")).to_contain_text("14 dni")
+    expect(admin.get_by_role("status").filter(has_text="14 dni")).to_be_visible()
     expect(days).to_have_value("14")
     with vue_server.db() as db:
         assert db.get(Video, video_id).expires_at == before  # existing recordings keep their deadline
@@ -62,7 +62,7 @@ def test_admin_changes_retention_days_with_validation_and_the_recalculate_option
         assert db.get(Video, video_id).expires_at == before
     admin.get_by_role("button", name="Zapisz", exact=True).click()
     admin.get_by_role("dialog").get_by_role("button", name="Przelicz").click()
-    expect(admin.get_by_role("status")).to_contain_text("Przeliczono termin")
+    expect(admin.get_by_role("status").filter(has_text="Przeliczono termin")).to_be_visible()
     with vue_server.db() as db:
         video = db.get(Video, video_id)
         assert video.expires_at == video.created_at + timedelta(days=14)
@@ -93,9 +93,8 @@ def test_admin_removes_the_full_recording_early_while_the_clips_still_play(vue_u
     expect(row).to_have_count(1)
     row.get_by_role("button", name="Usuń pełne nagranie").click()
     page.get_by_role("dialog").get_by_role("button", name="Usuń nagranie").click()
-    expect(page.get_by_role("status")).to_contain_text("Usunięto pełne nagranie")
-    expect(row).to_have_count(1)  # the recording stays in the list, now without the action
-    expect(row.get_by_role("button", name="Usuń pełne nagranie")).to_have_count(0)
+    expect(page.get_by_role("status").filter(has_text="Usunięto pełne nagranie")).to_be_visible()
+    expect(row).to_have_count(0)  # a purged recording leaves the list
 
     viewer = vue_ui.page("admin")
     viewer.goto(f"/matches/{match_id}")

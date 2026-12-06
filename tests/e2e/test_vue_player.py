@@ -68,7 +68,7 @@ def test_q_sets_the_quarter_starts_in_order_and_refuses_a_wrong_order(vue_ui):
     expect(period_row(page, "Q1")).to_contain_text("0:12")
     seek_to(page, 40)
     period_row(page, "Q1").get_by_role("button", name="Przestaw").click()
-    expect(page.get_by_role("alert")).to_contain_text("Q1 nie może zaczynać się po Q2")
+    expect(page.get_by_role("alert").filter(has_text="Q1 nie może zaczynać się po Q2")).to_be_visible()
     expect(period_row(page, "Q1")).to_contain_text("0:12")
 
     period_row(page, "Q1").get_by_role("button", name=re.compile("Przewiń do początku Q1")).click()
@@ -105,7 +105,7 @@ def test_z_marks_during_playback_a_double_press_is_one_marker_and_backspace_undo
     page.keyboard.press("Backspace")
     expect(marker_heading(page, 0)).to_be_visible()
     page.keyboard.press("Backspace")
-    expect(page.get_by_role("alert")).to_contain_text("Nie masz nieopisanego znacznika")
+    expect(page.get_by_role("alert").filter(has_text="Nie masz nieopisanego znacznika")).to_be_visible()
     assert vue_server_clips(vue_ui, video_id) == []
 
 
