@@ -4,7 +4,6 @@ Posted form fields that are missing are left untouched, so a stale form can neve
 """
 from __future__ import annotations
 
-from collections.abc import Iterator
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -60,21 +59,6 @@ def form_values(sheet: Sheet) -> dict[str, str]:
         for column, cell in zip(sheet.columns, cells):
             values[cell_key(row, column)] = cell.text
     return values
-
-
-def texts(sheet: Sheet) -> Iterator[str]:
-    for row, cells in grid(sheet):
-        for cell in cells:
-            yield cell.text
-    for column in sheet.columns:
-        yield column.overall
-        yield column.recommendation
-    yield sheet.crew_note
-
-
-def empty_count(sheet: Sheet) -> tuple[int, int]:
-    all_texts = list(texts(sheet))
-    return sum(1 for t in all_texts if not t.strip()), len(all_texts)
 
 
 def _crew(match: Match) -> list[tuple[str, str]]:

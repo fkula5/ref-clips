@@ -102,7 +102,7 @@ ERROR_MESSAGES = {404: "Nie ma takiej strony lub została usunięta.",
 def error_page(request: Request, status_code: int, detail: str | None = None):
     generic = not detail or detail in ("Not Found", "Method Not Allowed")
     message = ERROR_MESSAGES.get(status_code, "Nie można wykonać operacji.") if generic else detail
-    return templates.TemplateResponse(  # no classic menu, no session lookup: nothing here may lead into the classic UI
+    return templates.TemplateResponse(  # no menu and no session lookup
         request, "error_standalone.html", {"heading": ERROR_HEADINGS.get(status_code, "Nie można wykonać operacji"),
                                            "message": message},
         status_code=status_code, headers={"Cache-Control": "no-store"})

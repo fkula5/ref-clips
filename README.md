@@ -246,7 +246,7 @@ them on the server side (`auth.require(...)`); the interface only hides unavaila
 Security: passwords hashed with argon2; session in an `HttpOnly`, `SameSite=Lax` cookie
 (`Secure` via `REFCLIPS_COOKIE_SECURE`), valid for 30 days with renewal, only the token hash in the database;
 limit of 5 failed login attempts per 15 minutes, separately per account and per IP address (password reset below); a CSRF token
-in every form and in the `X-CSRF-Token` header of HTMX/fetch requests. Every page except login
+in the `X-CSRF-Token` header of every state-changing request. Every page except login
 and setting a password requires logging in (pages redirect to `/login`, the API returns 401).
 
 ### Password reset by e-mail
@@ -716,6 +716,6 @@ scripts/docker-smoke.sh                  test dymny Dockera
 .github/workflows/, release-please-config.json   CI (testy), wydania i wdrożenie; docs/ci-cd.md
 scripts/e2e.sh, tests/e2e/               testy interfejsu w przeglądarce (Playwright)
 app/services.py        obsada, kwarty, granice klipów, nazwy plików, kolejka
-app/templates, static  interfejs (Jinja2, HTMX 2.0.4 w static/vendor, czysty JS)
+app/templates          e-maile, PDF samooceny i proste strony błędów (Jinja2); interfejs: frontend/ (Vue)
 tests/                 pytest (testy jednostkowe i API; interfejs: tests/e2e)
 ```
