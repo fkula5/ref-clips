@@ -5,8 +5,12 @@ import tempfile
 # Test data in a temp dir: must be set before the app is imported.
 _TMP = tempfile.mkdtemp(prefix="refclips-test-")
 os.environ["REFCLIPS_DATA_DIR"] = _TMP
-# The unit tests assert the classic pages; this also keeps them independent of a frontend build. Removed with them.
-os.environ["REFCLIPS_CLASSIC_UI"] = "1"
+# The app refuses to start without a built frontend; the unit tests only need its shell file, not a real build.
+_DIST = os.path.join(_TMP, "frontend-dist")
+os.makedirs(os.path.join(_DIST, "assets"))
+with open(os.path.join(_DIST, "index.html"), "w", encoding="utf-8") as _shell:
+    _shell.write("<!doctype html><div id='app'></div>")
+os.environ["REFCLIPS_FRONTEND_DIST"] = _DIST
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

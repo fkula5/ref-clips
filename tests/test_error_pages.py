@@ -1,17 +1,9 @@
 from datetime import timedelta
 
-import pytest
-
 from app import config
 from app.timeutil import utcnow
 
 HTML = {"Accept": "text/html"}
-
-
-@pytest.fixture(autouse=True)
-def standalone_errors(monkeypatch):
-    """Error pages as they are once the classic UI is gone: `error_standalone.html`, no menu, no session lookup."""
-    monkeypatch.setattr(config, "CLASSIC_UI", False)
 
 
 def test_unknown_route_answers_a_plain_page_without_the_users_name_or_menu(make_client):
@@ -53,8 +45,8 @@ def test_json_clients_keep_getting_json_errors(client):
 
 def test_share_links_stay_the_same_plain_page_for_everyone(make_client, anon_client):
     client, _ = make_client("coach", name="Cezary Trener")
-    logged_in = client.get("/s/nieistniejacy-kod", headers=HTML)
-    anonymous = anon_client.get("/s/nieistniejacy-kod", headers=HTML)
+    logged_in = client.get("/s/nieistniejacy-kod/zip", headers=HTML)
+    anonymous = anon_client.get("/s/nieistniejacy-kod/zip", headers=HTML)
     assert logged_in.status_code == anonymous.status_code == 404
     assert logged_in.text == anonymous.text and "Cezary Trener" not in logged_in.text
     assert "set-cookie" not in logged_in.headers

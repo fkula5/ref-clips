@@ -3,10 +3,10 @@ import re
 from app.web import asset
 
 
-def test_asset_urls_carry_a_content_hash(client):
+def test_asset_urls_carry_a_content_hash(anon_client):
     url = asset("app.css")
     assert re.fullmatch(r"/static/app\.css\?v=[0-9a-f]{12}", url)
-    page = client.get("/").text
+    page = anon_client.get("/s/no-such-link").text  # the plain page of an unavailable public link
     assert url in page and 'href="/static/app.css"' not in page
 
 

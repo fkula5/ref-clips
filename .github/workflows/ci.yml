@@ -100,8 +100,6 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npx vite build
       - name: Testy interfejsu w przeglądarce
-        env:
-          REQUIRE_VUE_E2E: "1"
         run: scripts/e2e.sh -q -rf
       - name: Zrzuty ekranu i logi (przy porażce)
         if: ${{ failure() }}

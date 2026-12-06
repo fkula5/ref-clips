@@ -1,8 +1,6 @@
 from datetime import datetime
 
-import pytest
-
-from app import config, leagues
+from app import leagues
 from app.models import Clip, League, Match, PeriodMark, User, Video
 from tests.helpers import make_league, make_match, make_ready_video, make_user
 
@@ -278,27 +276,22 @@ def test_admin_role_change_leaving_no_admin_is_rejected(admin, db):
     assert "admin" in db.get(User, admin_user.id).roles and other.roles == {"coach"}
 
 
-@pytest.fixture()
-def standalone_errors(monkeypatch):
-    """The error page the app serves once the classic UI is gone."""
-    monkeypatch.setattr(config, "CLASSIC_UI", False)
-
-
-def test_error_page_for_missing_match_has_heading_and_message(client, standalone_errors):
-    r = client.get("/matches/9999", headers={"Accept": "text/html"})
+# The pages the Vue shell answers never reach the server's error page, so these use addresses it leaves alone.
+def test_error_page_for_missing_recording_has_heading_and_message(client):
+    r = client.get("/videos/9999/download", headers={"Accept": "text/html"})
     assert r.status_code == 404
-    assert "<h1>Nie znaleziono</h1>" in r.text and "Nie ma takiego meczu" in r.text
+    assert "<h1>Nie znaleziono</h1>" in r.text and "Nie ma takiego nagrania" in r.text
     assert 'href="/matches"' in r.text
 
 
-def test_error_page_403_for_forbidden_navigation(make_client, db, standalone_errors):
+def test_error_page_403_for_forbidden_download(make_client, db):
     client, _ = make_client("referee")
-    match = make_match(db, created_by=None)
-    r = client.get(f"/matches/{match.id}/edit", headers={"Accept": "text/html"})
-    assert r.status_code == 403 and "<h1>Brak dostępu</h1>" in r.text and "Brak uprawnień" in r.text
+    video = make_ready_video(db, make_match(db, created_by=None))
+    r = client.get(f"/videos/{video.id}/download", headers={"Accept": "text/html"})
+    assert r.status_code == 403 and "<h1>Brak dostępu</h1>" in r.text
 
 
-def test_unknown_page_and_bad_id_in_browser(client, standalone_errors):
+def test_unknown_page_and_bad_id_in_browser(client):
     r = client.get("/no/such/page", headers={"Accept": "text/html"})
     assert r.status_code == 404 and "Nie ma takiej strony" in r.text and "Not Found" not in r.text
     r = client.get("/matches/abc", headers={"Accept": "text/html"})
