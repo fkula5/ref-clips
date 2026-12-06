@@ -44,20 +44,24 @@ $DC ps --status running --services | grep -qx worker-cut
 $DC logs worker | grep -q "Worker uruchomiony"
 $DC logs worker-cut | grep -q "Worker uruchomiony"
 
-step "Strona logowania bez sesji"
-test "$(curl -s -o /dev/null -w '%{http_code}' "$URL/login")" = 200
-test "$(curl -s -o /dev/null -w '%{http_code}' "$URL/")" = 303
+# Logs in like the Vue app: an anonymous CSRF token, then the JSON login with it in the header.
+login() {
+  local csrf
+  csrf="$(curl -s -c "$COOKIES" "$URL/api/frontend/csrf" | sed -n 's/.*"csrf_token": *"\([^"]*\)".*/\1/p')"
+  test -n "$csrf"
+  test "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -c "$COOKIES" -H "X-CSRF-Token: $csrf" \
+    --data-urlencode "email=$EMAIL" --data-urlencode "password=$PASSWORD" "$URL/api/frontend/login")" = 200
+}
+
+step "Interfejs Vue i API bez sesji"
+curl -s -H 'Accept: text/html' "$URL/auth/login" | grep -q 'id="app"'
+test "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/frontend/session")" = 401
 
 step "Założenie administratora (z argumentami)"
 $DC run --rm -T app python -m app.create_admin --email "$EMAIL" --name "Smoke Test" --password "$PASSWORD"
 
-step "Logowanie curl-em (z CSRF) i strona główna"
-CSRF="$(curl -s -c "$COOKIES" "$URL/login" | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' | head -1)"
-test -n "$CSRF"
-test "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -c "$COOKIES" \
-  --data-urlencode "email=$EMAIL" --data-urlencode "password=$PASSWORD" \
-  --data-urlencode "csrf_token=$CSRF" "$URL/login")" = 303
-test "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" "$URL/")" = 200
+step "Logowanie curl-em (z CSRF) przez API"
+login
 
 step "Wgranie wideo (tus) i konwersja przez workera"
 $DC exec -T app ffmpeg -loglevel error -f lavfi -i testsrc=duration=5:size=640x360:rate=25 \
@@ -67,10 +71,7 @@ $DC exec -T app python - "$EMAIL" "$PASSWORD" /tmp/smoke.mp4 < scripts/docker_sm
 step "Restart kontenerów — dane zostają"
 $DC restart app worker worker-cut
 $DC up -d --wait --wait-timeout 120
-CSRF="$(curl -s -c "$COOKIES" "$URL/login" | sed -n 's/.*name="csrf_token" value="\([^"]*\)".*/\1/p' | head -1)"
-test "$(curl -s -o /dev/null -w '%{http_code}' -b "$COOKIES" -c "$COOKIES" \
-  --data-urlencode "email=$EMAIL" --data-urlencode "password=$PASSWORD" \
-  --data-urlencode "csrf_token=$CSRF" "$URL/login")" = 303
-curl -s -b "$COOKIES" "$URL/" | grep -q "A – B"
+login
+curl -s -b "$COOKIES" -H 'Accept: application/json' "$URL/api/frontend/matches" | grep -q 'A – B'
 
 echo "==> SMOKE TEST: OK"

@@ -1,7 +1,7 @@
 """Usage (in the app container): python - EMAIL PASSWORD VIDEO_FILE < scripts/docker_smoke_upload.py"""
 import base64
 import http.cookiejar
-import re
+import json
 import sqlite3
 import sys
 import time
@@ -35,27 +35,24 @@ def call(method, path, data=None, headers=None, follow=True):
         raise
 
 
-def csrf_from(html: str) -> str:
-    tag = re.search(r'<input[^>]*name="csrf_token"[^>]*>', html).group(0)
-    return re.search(r'value="([^"]+)"', tag).group(1)
+def post(path, fields, token):
+    body = urllib.parse.urlencode(fields).encode()
+    return call("POST", path, body, {"Content-Type": "application/x-www-form-urlencoded",
+                                     "Accept": "application/json", "X-CSRF-Token": token}, follow=False)
 
 
-def form(path, fields, token):
-    body = urllib.parse.urlencode({**fields, "csrf_token": token}).encode()
-    return call("POST", path, body, {"Content-Type": "application/x-www-form-urlencoded"}, follow=False)
-
-
-page = call("GET", "/login").read().decode()
-r = form("/login", {"email": email, "password": password}, csrf_from(page))
-assert r.status == 303 or r.code == 303, f"logowanie: {r}"
-home = call("GET", "/").read().decode()
-token = re.search(r'name="csrf-token" content="([^"]+)"', home).group(1)
+anon = json.load(call("GET", "/api/frontend/csrf"))["csrf_token"]
+r = post("/api/frontend/login", {"email": email, "password": password}, anon)
+assert r.status == 200, f"logowanie: {r.status}"
+token = json.load(r)["csrf_token"]
+assert json.load(call("GET", "/api/frontend/session"))["user"]["email"] == email
 print("OK logowanie")
 
-r = form("/matches", {"date": "2026-10-28", "level": "Test", "team_a_name": "A", "team_a_color": "białe",
+r = post("/matches", {"date": "2026-10-28", "level": "Test", "team_a_name": "A", "team_a_color": "białe",
                       "team_b_name": "B", "team_b_color": "ciemne", "cc_name": "Jan Test", "u1_name": "Ewa Test"},
          token)
-match_id = int(r.headers["Location"].rsplit("/", 1)[1])
+assert r.status == 201, f"mecz: {r.status}"
+match_id = json.load(r)["id"]
 print("OK mecz", match_id)
 
 data = video_path.read_bytes()

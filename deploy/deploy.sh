@@ -232,14 +232,14 @@ if [ "$URL_FROM_ENV" = 1 ]; then
   [ -n "$URL" ] || echo "UWAGA: nie udało się odczytać REFCLIPS_PUBLIC_URL z .env na serwerze — pomijam sprawdzenie adresu." >&2
 fi
 if [ -n "$URL" ]; then
-  echo "==> Sprawdzanie $URL/login"
+  echo "==> Sprawdzanie $URL/auth/login"
   code=000
   for _ in $(seq 1 20); do
-    code="$(curl -sS ${CURL_OPTS[@]+"${CURL_OPTS[@]}"} -o /dev/null -w '%{http_code}' --max-time 10 "$URL/login" 2>/dev/null || true)"
+    code="$(curl -sS ${CURL_OPTS[@]+"${CURL_OPTS[@]}"} -H 'Accept: text/html' -o /dev/null -w '%{http_code}' --max-time 10 "$URL/auth/login" 2>/dev/null || true)"
     [ "$code" = 200 ] && break
     sleep 3  # first start: the edge Caddy is still obtaining the certificate
   done
-  [ "$code" = 200 ] || die "$URL/login odpowiada kodem $code (logi: ssh ... 'docker logs --tail 50 edge-caddy'; docker compose logs app)"
+  [ "$code" = 200 ] || die "$URL/auth/login odpowiada kodem $code (logi: ssh ... 'docker logs --tail 50 edge-caddy'; docker compose logs app)"
   # /health: DB, worker (the heartbeat renews every 30 s, so after a restart it may take a moment) and
   # disk.
   echo "==> Sprawdzanie $URL/health"

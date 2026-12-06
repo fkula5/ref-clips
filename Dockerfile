@@ -60,8 +60,8 @@ VOLUME /data
 USER app
 EXPOSE 8000
 
-# /login is public and leaks nothing; it checks that the server answers and templates render.
+# The Vue login page is public and leaks nothing; it checks that the server answers and serves the built frontend.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
-    CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/login', timeout=4).status == 200 else 1)"]
+    CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8000/auth/login', headers={'Accept': 'text/html'}), timeout=4).status == 200 else 1)"]
 
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
