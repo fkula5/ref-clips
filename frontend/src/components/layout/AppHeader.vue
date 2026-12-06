@@ -21,12 +21,26 @@ async function updateUnread() {
 
 const removeHook = router.afterEach(() => { void updateUnread() })
 let timer: ReturnType<typeof setInterval> | undefined
+
+function onVisibility() {
+  if (document.visibilityState === 'visible') void updateUnread()
+}
+
+// A page restored from the back-forward cache keeps its old state without any navigation.
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) void updateUnread()
+}
+
 onMounted(() => {
   void updateUnread()
   timer = setInterval(updateUnread, 60_000)
+  document.addEventListener('visibilitychange', onVisibility)
+  window.addEventListener('pageshow', onPageShow)
 })
 onUnmounted(() => {
   removeHook()
+  document.removeEventListener('visibilitychange', onVisibility)
+  window.removeEventListener('pageshow', onPageShow)
   clearInterval(timer)
 })
 </script>
