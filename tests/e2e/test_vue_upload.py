@@ -242,8 +242,8 @@ def test_two_files_chosen_at_once_are_sent_one_after_another_with_separate_decla
 
     items = page.locator(".recording-row")
     expect(items).to_have_count(2, timeout=60_000)
-    expect(items.filter(has_text="zawiera: Q1")).to_have_count(1)
-    expect(items.filter(has_text="zawiera: Q2")).to_have_count(1)
+    expect(items.filter(has_text=re.compile("zawiera: .*Q1"))).to_have_count(1)
+    expect(items.filter(has_text=re.compile("zawiera: .*Q2"))).to_have_count(1)
     # a one-quarter file gets its start marker (0:00) at once, so there is nothing left to mark
     expect(page.get_by_text("Ustaw początki kwart")).to_have_count(0)
     expect(page.get_by_text("Konwersja:")).to_have_count(0, timeout=120_000)
