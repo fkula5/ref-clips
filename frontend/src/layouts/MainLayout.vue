@@ -42,9 +42,10 @@ async function logout() {
     <AppSidebar v-if="!$q.screen.lt.md" :logging-out="loggingOut" @logout="logout" />
     <q-page-container>
       <q-banner v-if="error" class="error-banner q-ma-md" role="alert">{{ error }}</q-banner>
-      <main id="main-content" tabindex="-1">
+      <!-- Not <main>: each page's q-page already renders the main landmark. -->
+      <div id="main-content" tabindex="-1">
         <RouterView />
-      </main>
+      </div>
     </q-page-container>
   </q-layout>
 </template>
