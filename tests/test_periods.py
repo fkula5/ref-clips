@@ -1,13 +1,9 @@
-import json
-import re
-
 import pytest
 from sqlalchemy import select
 
 from app import services
 from app.models import PeriodMark, Video
 from tests.helpers import make_match, make_ready_video
-from tests.test_markers import init_state
 
 
 def pm(period, t):
@@ -142,20 +138,22 @@ def test_state_lists_periods_with_marks(client, db):
     assert state["content_label"] == "kwarty Q1, Q2"
 
 
-def test_banner_on_match_page_until_marks_are_set(client, db):
+def missing_on_match_page(client, match):
+    videos = client.get(f"/api/frontend/matches/{match.id}").json()["videos"]
+    return {video["id"]: video["missing_periods"] for video in videos}
+
+
+def test_match_detail_lists_missing_quarter_marks_until_they_are_set(client, db):
     match = make_match(db)
     video = ready(db, "Q1,Q2", match=match)
-    page = client.get(f"/matches/{match.id}").text
-    assert 'id="marks-banner"' in page and "Ustaw początki kwart, żeby klipy miały kwartę i czas" in page
-    assert f'href="/videos/{video.id}#poczatki-kwart"' in page and "brakuje: Q1, Q2" in page
-    assert "brakuje: Q1, Q2" in client.get(f"/matches/{match.id}/videos-panel").text
+    assert missing_on_match_page(client, match) == {video.id: ["Q1", "Q2"]}
     set_mark(client, video, 10, "Q1")
-    assert "brakuje: Q2" in client.get(f"/matches/{match.id}").text
+    assert missing_on_match_page(client, match) == {video.id: ["Q2"]}
     set_mark(client, video, 900, "Q2")
-    assert 'id="marks-banner"' not in client.get(f"/matches/{match.id}").text
+    assert missing_on_match_page(client, match) == {video.id: []}
 
 
-def test_no_banner_for_single_quarter_converting_or_purged_video(client, db):
+def test_no_missing_marks_for_single_quarter_converting_or_purged_video(client, db):
     match = make_match(db)
     single = ready(db, "Q2", match=match)
     converting = ready(db, "full", match=match)
@@ -163,21 +161,22 @@ def test_no_banner_for_single_quarter_converting_or_purged_video(client, db):
     purged = ready(db, "full", match=match)
     purged.proxy_path, purged.purged_at = None, services.utcnow()
     db.commit()
-    assert single.id and 'id="marks-banner"' not in client.get(f"/matches/{match.id}").text
+    assert missing_on_match_page(client, match) == {single.id: [], converting.id: [], purged.id: []}
 
 
-def test_banner_data_in_player(client, db):
+def test_player_state_reports_missing_marks_until_they_are_set(client, db):
     video = ready(db, "Q1,Q2")
-    page = client.get(f"/videos/{video.id}").text
-    assert "Ustaw początki kwart, żeby klipy miały kwartę i czas" in page
-    assert init_state(page)["missing_periods"] == ["Q1", "Q2"]
+    assert client.get(f"/api/videos/{video.id}/state").json()["missing_periods"] == ["Q1", "Q2"]
     set_mark(client, video, 10, "Q1")
     set_mark(client, video, 500, "Q2")
-    assert init_state(client.get(f"/videos/{video.id}").text)["missing_periods"] == []
+    assert client.get(f"/api/videos/{video.id}/state").json()["missing_periods"] == []
+
+
+JSON = {"Accept": "application/json"}
 
 
 def edit(client, video, **form):
-    return client.post(f"/videos/{video.id}/update", data=form, follow_redirects=False)
+    return client.post(f"/videos/{video.id}/update", data=form, headers=JSON)
 
 
 def marked_video(db):
@@ -197,50 +196,57 @@ def test_changing_declaration_warns_before_removing_marks(client, db):
     video = marked_video(db)
     r = edit(client, video, content_kind="multi", periods=["Q1", "Q2"])
     assert r.status_code == 200
-    assert "zmieni znaczniki" in r.text
-    assert "Q3 (początek w 30:00)" in r.text and "Q4 (początek w 45:00)" in r.text and "Q1 (początek" not in r.text
+    warnings = r.json()["warnings"]
+    assert len(warnings) == 2
+    assert "Q3 (początek w 30:00)" in warnings[0] and "Q4 (początek w 45:00)" in warnings[1]
     assert periods_of(db, video) == ["Q1", "Q2", "Q3", "Q4"]
     assert db.get(Video, video.id).content == "full"
-    token = re.search(r'name="confirm_marks" value="([^"]*)"', r.text).group(1)
-    assert edit(client, video, content_kind="multi", periods=["Q1", "Q2", "Q3"], confirm_marks=token).status_code == 200
+    token = r.json()["confirm"]
+    wrong = edit(client, video, content_kind="multi", periods=["Q1", "Q2", "Q3"], confirm_marks=token)
+    assert wrong.status_code == 200 and "confirm" in wrong.json()
     assert periods_of(db, video) == ["Q1", "Q2", "Q3", "Q4"]
     r = edit(client, video, content_kind="multi", periods=["Q1", "Q2"], confirm_marks=token)
-    assert r.status_code == 303
+    assert r.status_code == 200 and r.json() == {"match_id": video.match_id}
     assert periods_of(db, video) == ["Q1", "Q2"] and db.get(Video, video.id).content == "Q1,Q2"
 
 
 def test_confirmation_cannot_be_forged_without_the_warning(client, db):
     video = marked_video(db)
-    assert edit(client, video, content_kind="multi", periods=["Q1", "Q2"], confirm_marks="1").status_code == 200
+    r = edit(client, video, content_kind="multi", periods=["Q1", "Q2"], confirm_marks="1")
+    assert r.status_code == 200 and "confirm" in r.json()
     assert periods_of(db, video) == ["Q1", "Q2", "Q3", "Q4"]
 
 
 def test_switching_to_one_quarter_warns_about_the_other_marks(client, db):
     video = marked_video(db)
     r = edit(client, video, content_kind="Q2")
-    assert r.status_code == 200 and "Q1 (początek w 0:10)" in r.text and "Q4 (początek" in r.text
-    assert "Q2 (początek" not in r.text
-    token = re.search(r'name="confirm_marks" value="([^"]*)"', r.text).group(1)
-    assert edit(client, video, content_kind="Q2", confirm_marks=token).status_code == 303
+    assert r.status_code == 200
+    warnings = r.json()["warnings"]
+    assert len(warnings) == 3
+    assert "Q1 (początek w 0:10)" in warnings[0] and "Q4 (początek" in warnings[2]
+    assert not any(w.startswith("Q2") for w in warnings)
+    token = r.json()["confirm"]
+    assert edit(client, video, content_kind="Q2", confirm_marks=token).json() == {"match_id": video.match_id}
     db.expire_all()
     assert [(m.period, m.time_sec) for m in db.get(Video, video.id).marks] == [("Q2", 900)]
 
 
 def test_no_warning_when_nothing_is_removed(client, db):
     video = marked_video(db)
-    assert edit(client, video, content_kind="full", label="Zmieniona").status_code == 303
+    assert edit(client, video, content_kind="full", label="Zmieniona").json() == {"match_id": video.match_id}
     assert periods_of(db, video) == ["Q1", "Q2", "Q3", "Q4"]
     single = ready(db, "full")
-    assert edit(client, single, content_kind="Q2").status_code == 303
-    assert edit(client, single, content_kind="multi", periods=["Q3", "Q4"]).status_code == 303
+    assert "confirm" not in edit(client, single, content_kind="Q2").json()
+    assert "confirm" not in edit(client, single, content_kind="multi", periods=["Q3", "Q4"]).json()
     assert periods_of(db, single) == []
 
 
-def test_edit_form_keeps_choices_while_warning(client, db):
-    video = marked_video(db)
-    r = edit(client, video, content_kind="multi", periods=["Q1", "Q2"], label="Etykieta X")
-    assert 'value="Etykieta X"' in r.text and 'value="Q1" checked' in r.text and 'value="Q3" checked' not in r.text
-    assert "Potwierdzam" in r.text
+def test_edit_form_reports_the_current_declaration(client, db):
+    video = ready(db, "Q1,Q2")
+    video.label = "Etykieta X"
+    db.commit()
+    form = client.get(f"/videos/{video.id}/edit", headers=JSON).json()
+    assert form["label"] == "Etykieta X" and form["kind"] == "multi" and form["checked"] == ["Q1", "Q2"]
 
 
 def test_plan_content_change_unit(db):

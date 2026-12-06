@@ -7,7 +7,7 @@ from app import config
 from app.models import Clip, Job
 from app.storage import storage
 from app.timeutil import utcnow
-from tests.helpers import make_match, make_ready_video, make_user
+from tests.helpers import make_match, make_ready_video
 
 
 @pytest.fixture()
