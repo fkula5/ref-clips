@@ -8,7 +8,7 @@ from app import config, services, video as vid, worker
 from app.models import Job, Video
 from app.storage import storage
 from tests.conftest import needs_ffmpeg
-from tests.helpers import make_match, make_ready_video, tus_upload
+from tests.helpers import JSON, make_match, make_ready_video, tus_upload
 from tests.test_video import _make_source
 
 
@@ -201,11 +201,11 @@ def test_mismatched_result_keeps_original_and_retry_works(client, db, short_sour
     assert video.status == "error" and "Oryginał zostaje" in video.error
     assert video.original_path == original and storage.exists(original)
     assert video.proxy_path is None and not storage.exists(f"proxies/{video.id}.mp4")
-    assert "Ponów konwersję" in client.get(f"/matches/{match.id}").text
+    assert client.get(f"/api/frontend/matches/{match.id}").json()["videos"][0]["can_retry"] is True
 
     monkeypatch.setattr(vid, "transcode_to_proxy", real)
-    r = client.post(f"/videos/{video.id}/retry", follow_redirects=False)
-    assert r.status_code == 303
+    r = client.post(f"/videos/{video.id}/retry", headers=JSON)
+    assert r.status_code == 204
     assert worker.run_once() is True
     db.expire_all()
     video = db.get(Video, video.id)
@@ -227,19 +227,17 @@ def test_retry_without_original_is_refused_with_clear_message(client, db):
     match = make_match(db)
     video = new_video(db, match, status="error", error="coś poszło nie tak", original_path=None)
     db.commit()
-    r = client.post(f"/videos/{video.id}/retry", follow_redirects=False)
-    assert r.status_code == 409 and "Oryginał został już usunięty" in r.json()["detail"]
-    page = client.get(f"/matches/{match.id}").text
-    assert "ponowna konwersja jest niemożliwa" in page and "Ponów konwersję" not in page
-    r = client.post(f"/videos/{video.id}/retry", headers={"Accept": "text/html"}, follow_redirects=False)
-    assert r.status_code == 409 and "Oryginał został już usunięty" in r.text
+    r = client.post(f"/videos/{video.id}/retry", headers=JSON)
+    assert r.status_code == 409 and "ponowna konwersja jest niemożliwa" in r.json()["detail"]
+    assert "Oryginał został już usunięty" in r.json()["detail"]
+    assert client.get(f"/api/frontend/matches/{match.id}").json()["videos"][0]["can_retry"] is False
 
 
 def test_retry_only_after_error(client, db):
     match = make_match(db)
     video = new_video(db, match, status="queued", original_path="uploads/x.mp4")
     db.commit()
-    assert client.post(f"/videos/{video.id}/retry", follow_redirects=False).status_code == 409
+    assert client.post(f"/videos/{video.id}/retry", headers=JSON).status_code == 409
     assert db.scalar(select(Job)) is None
 
 
@@ -247,4 +245,4 @@ def test_retry_with_missing_original_file_is_refused(client, db):
     match = make_match(db)
     video = new_video(db, match, status="error", original_path="uploads/zniknal.mp4")
     db.commit()
-    assert client.post(f"/videos/{video.id}/retry", follow_redirects=False).status_code == 409
+    assert client.post(f"/videos/{video.id}/retry", headers=JSON).status_code == 409
