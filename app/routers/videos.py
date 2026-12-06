@@ -3,12 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, FiniteFloat
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import config, permissions, services, share, watch
+from app import config, permissions, services, watch
 from app.auth import require, via_match
 from app.db import get_db
 from app.loaders import get_clip, get_mark, get_match, get_video
@@ -16,7 +16,7 @@ from app.models import PERIODS, Category, Clip, Match, PeriodMark, User, Video
 from app.notes_parser import parse_notes, parse_time
 from app.storage import storage
 from app.textutil import format_clock
-from app.web import clip_json, file_response, mark_json, render
+from app.web import clip_json, file_response, mark_json
 
 router = APIRouter()
 v2_router = APIRouter()  # arbitrary clip ranges: mounted only with REFCLIPS_V2_FEATURES (see app/main.py)
@@ -24,14 +24,6 @@ v2_router = APIRouter()  # arbitrary clip ranges: mounted only with REFCLIPS_V2_
 can_upload_video = via_match(permissions.can_upload_to_match)
 can_download_recording = via_match(permissions.can_download_recording)
 can_manage_video_clips = via_match(permissions.can_manage_clips)
-
-
-@router.get("/matches/{match_id}/videos-panel")
-def videos_panel(request: Request, match: Match = Depends(get_match), db: Session = Depends(get_db),
-                 user: User = require(permissions.can_view)):
-    busy = any(v.status in ("uploading", "queued", "processing") for v in match.videos)
-    return render(request, "_videos_panel.html", match=match, busy=busy,
-                  video_shares=share.video_shares(db, user, match.videos))
 
 
 @router.get("/videos/{video_id}/stream")
@@ -54,7 +46,7 @@ def _proxy_file(video: Video) -> Path:
 
 
 @router.post("/videos/{video_id}/retry")
-def retry_video(request: Request, db: Session = Depends(get_db), video: Video = Depends(get_video),
+def retry_video(db: Session = Depends(get_db), video: Video = Depends(get_video),
                 user: User = require(can_upload_video, get_video)):
     """only while the original exists (it is deleted after a successful conversion)"""
     if video.status != "error":
@@ -64,27 +56,21 @@ def retry_video(request: Request, db: Session = Depends(get_db), video: Video = 
                                  "Wgraj plik jeszcze raz.")
     services.queue_transcode(db, video)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return Response(status_code=204)
-    return RedirectResponse(f"/matches/{video.match_id}", status_code=303)
+    return Response(status_code=204)
 
 
 @router.get("/videos/{video_id}/edit")
-def edit_video_form(request: Request, video: Video = Depends(get_video),
-                    user: User = require(can_upload_video, get_video)):
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({
-            "id": video.id, "name": video.display_name, "label": video.label or "",
-            "match_id": video.match_id, "purged": video.purged_at is not None,
-            "kind": _content_kind(video.content), "checked": services.declared_periods(video.content) or [],
-            "periods": PERIODS,
-        }, headers={"Cache-Control": "no-store"})
-    return render(request, "video_edit.html", video=video, match=video.match, error=None, warnings=None,
-                  kind=_content_kind(video.content), checked=services.declared_periods(video.content) or [])
+def edit_video_form(video: Video = Depends(get_video), user: User = require(can_upload_video, get_video)):
+    return JSONResponse({
+        "id": video.id, "name": video.display_name, "label": video.label or "",
+        "match_id": video.match_id, "purged": video.purged_at is not None,
+        "kind": _content_kind(video.content), "checked": services.declared_periods(video.content) or [],
+        "periods": PERIODS,
+    }, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/videos/{video_id}/update")
-def update_video(request: Request, label: str = Form(""), content_kind: str = Form("full"),
+def update_video(label: str = Form(""), content_kind: str = Form("full"),
                  periods: list[str] = Form([]), confirm_marks: str = Form(""),
                  db: Session = Depends(get_db), video: Video = Depends(get_video),
                  user: User = require(can_upload_video, get_video)):
@@ -94,30 +80,19 @@ def update_video(request: Request, label: str = Form(""), content_kind: str = Fo
     if video.purged_at is not None:
         video.label = label.strip()[:100]
         db.commit()
-        if request.headers.get("accept") == "application/json":
-            return JSONResponse({"match_id": video.match_id})
-        return RedirectResponse(f"/matches/{video.match_id}", status_code=303)
+        return JSONResponse({"match_id": video.match_id})
     try:
         content = services.content_from_form(content_kind, periods)
     except services.MatchFormError as exc:
-        if request.headers.get("accept") == "application/json":
-            raise HTTPException(422, str(exc)) from exc
-        return render(request, "video_edit.html", status_code=422, video=video, match=video.match,
-                      error=str(exc), warnings=None, kind=content_kind, checked=periods)
+        raise HTTPException(422, str(exc)) from exc
     change = services.plan_content_change(video, content)
     if change.needs_confirmation and confirm_marks != change.token:
-        if request.headers.get("accept") == "application/json":
-            return JSONResponse({"match_id": video.match_id, "warnings": change.warnings(), "confirm": change.token},
-                                headers={"Cache-Control": "no-store"})
-        return render(request, "video_edit.html", video=video, match=video.match, error=None,
-                      warnings=change.warnings(), confirm_token=change.token, label=label,
-                      kind=content_kind, checked=periods)
+        return JSONResponse({"match_id": video.match_id, "warnings": change.warnings(), "confirm": change.token},
+                            headers={"Cache-Control": "no-store"})
     video.label = label.strip()[:100]
     services.set_content(db, video, content)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"match_id": video.match_id})
-    return RedirectResponse(f"/matches/{video.match_id}", status_code=303)
+    return JSONResponse({"match_id": video.match_id})
 
 
 def _content_kind(content: str | None) -> str:
@@ -126,15 +101,12 @@ def _content_kind(content: str | None) -> str:
 
 
 @router.post("/videos/{video_id}/delete")
-def delete_video(request: Request, db: Session = Depends(get_db), video: Video = Depends(get_video),
+def delete_video(db: Session = Depends(get_db), video: Video = Depends(get_video),
                  user: User = require(permissions.can_delete_video, get_video)):
-    match_id = video.match_id
     services.remove_video_files(video)
     db.delete(video)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return Response(status_code=204)
-    return RedirectResponse(f"/matches/{match_id}", status_code=303)
+    return Response(status_code=204)
 
 
 def _playable(video: Video) -> bool:
@@ -183,13 +155,6 @@ def _state(video: Video, user: User) -> dict:
 def _can_delete_marker(user: User, clip: Clip) -> bool:
     return (not clip.match.standalone and permissions.can_delete_clip(user, clip)
             and permissions.can_manage_clips(user, clip.match))
-
-
-@router.get("/videos/{video_id}")
-def player(request: Request, t: float = 0, video: Video = Depends(get_video),
-           user: User = require(permissions.can_view)):
-    state = _state(video, user) if _playable(video) else None
-    return render(request, "player.html", video=video, match=video.match, state=state, start_at=t)
 
 
 @router.get("/api/videos/{video_id}/state")
@@ -367,27 +332,6 @@ def _rows_json(rows) -> list[dict]:
     ]
 
 
-@router.get("/videos/{video_id}/notes")
-def notes_form(request: Request, video: Video = Depends(get_video),
-               user: User = require(can_manage_video_clips, get_video)):
-    _require_playable(video)
-    return render(request, "notes.html", video=video, match=video.match, text="", rows=None)
-
-
-@router.post("/videos/{video_id}/notes/preview")
-def notes_preview(request: Request, text: str = Form(""), db: Session = Depends(get_db),
-                  video: Video = Depends(get_video),
-                  user: User = require(can_manage_video_clips, get_video)):
-    _require_playable(video)
-    _notes_limit(text)
-    rows = services.parse_for_match(db, video.match, text)
-    for row in rows:
-        if row.ok and video.duration and row.time_sec > video.duration:
-            row.warnings.append(f"Czas poza nagraniem (max {format_clock(video.duration)})")
-    return render(request, "notes.html", video=video, match=video.match, text=text, rows=rows,
-                  categories=services.active_categories(db))
-
-
 @router.post("/api/videos/{video_id}/notes/parse")
 def notes_parse_api(payload: dict, db: Session = Depends(get_db), video: Video = Depends(get_video),
                     user: User = require(can_manage_video_clips, get_video)):
@@ -455,9 +399,6 @@ async def notes_commit(request: Request, db: Session = Depends(get_db),
                              category_id=category_id, description=str(form.get(f"desc_{i}", "")).strip())
         created += 1
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        if created:
-            watch.notify_markers_changed(video.id)
-        return JSONResponse({"created": created, "skipped": skipped})
-    return RedirectResponse(f"/clips?video_id={video.id}&created={created}&skipped={skipped}",
-                            status_code=303)
+    if created:
+        watch.notify_markers_changed(video.id)
+    return JSONResponse({"created": created, "skipped": skipped})

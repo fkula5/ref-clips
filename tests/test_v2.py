@@ -38,8 +38,8 @@ def make_clip(db, video, time_sec=100):
 
 def test_adjust_clip_requeues_cut(v2_client, db):
     clip = make_clip(db, make_ready_video(db, make_match(db)))
-    r = v2_client.post(f"/clips/{clip.id}/adjust", data={"start": "1:30", "end": "1:50"}, follow_redirects=False)
-    assert r.status_code == 303
+    r = v2_client.post(f"/clips/{clip.id}/adjust", data={"start": "1:30", "end": "1:50"})
+    assert r.status_code == 204
     db.refresh(clip)
     assert (clip.margin_before, clip.margin_after) == (10, 10)
     v2_client.post(f"/clips/{clip.id}/adjust", data={"start": "85", "end": "2:00"})

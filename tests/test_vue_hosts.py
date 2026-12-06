@@ -62,7 +62,6 @@ def test_pages_without_a_vue_screen_and_the_classic_view_stay_classic(hosts_run)
         for path in ("/admin/activity?view=classic", "/admin/audit?view=classic"):
             page = seen["user"][path]
             assert page["status"] == 200 and page["text"] != SHELL and "<html" in page["text"].lower(), path
-        assert seen["anon"]["/clips?view=classic"]["location"] == "/login?next=/clips%3Fview%3Dclassic"
         assert seen["user"]["/admin/retention?view=classic"]["text"] != SHELL
         for path in ("/s/abc/zip", "/s/abc/clips/1/file"):
             assert not is_shell(seen["anon"][path]), path

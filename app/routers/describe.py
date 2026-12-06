@@ -1,6 +1,4 @@
-"""Saving a description is `POST /clips/{id}/update?context=describe` (app/routers/clips.py), which
-returns here via `render_screen`.
-"""
+"""The queue of undescribed clips; a description is saved with `POST /clips/{id}/update` (app/routers/clips.py)."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
@@ -14,7 +12,6 @@ from app.loaders import get_match
 from app.models import CLIP_STATUSES, Clip, Match, User
 from app.storage import storage
 from app.textutil import format_clock
-from app.web import render
 
 router = APIRouter()
 
@@ -66,7 +63,7 @@ def editor_data(db: Session, clip: Clip, user: User) -> dict:
 
 
 def preview_of(clip: Clip) -> dict:
-    """While the clip is queued, previews the draft from start to clip end (describe.js stops it at the
+    """While the clip is queued, previews the draft from start to clip end (the client stops it at the
     end).
     """
     if clip.status == "cut" and clip.clip_path and storage.exists(clip.clip_path):
@@ -104,9 +101,8 @@ def cut_problem(clip: Clip) -> dict | None:
     return {"message": f"Nie udało się wyciąć klipu: {clip.error or 'nieznany błąd'}", "can_recut": True}
 
 
-def render_screen(request: Request, db: Session, match: Match, *, clip_id: int | None = None,
-                  video_id: int | None = None, values: dict | None = None, error: str | None = None,
-                  status_code: int = 200):
+def describe_data(request: Request, db: Session, match: Match, *, clip_id: int | None = None,
+                  video_id: int | None = None):
     video = scope_video(match, video_id)
     queue = services.undescribed_queue(db, match.id, video.id if video else None)
     current = next((c for c in queue if c.id == clip_id), None)
@@ -118,40 +114,28 @@ def render_screen(request: Request, db: Session, match: Match, *, clip_id: int |
     in_queue = current is not None and any(c.id == current.id for c in queue)
     position = [c.id for c in queue].index(current.id) + 1 if in_queue else None
     next_clip = services.next_in_queue(queue, current) if current is not None else None
-    if request.headers.get("accept") == "application/json":
-        many_videos = len(match.videos) > 1
-        return JSONResponse({
-            "match": {"id": match.id, "title": match.title}, "length": len(queue), "position": position,
-            "next_id": next_clip.id if next_clip else None,
-            "recordings": [{"value": str(v.id), "label": v.display_name} for v in match.videos],
-            "players": [{"value": str(v.id), "label": v.display_name} for v in match.videos
-                        if v.status == "ready" and v.purged_at is None],
-            "scope": {"id": video.id, "label": video.display_name} if video else None,
-            "queue": [queue_item(c, many_videos) for c in queue],
-            "current": {
-                "id": current.id, "time": format_clock(current.time_sec), "editor": editor_data(db, current, request.state.user),
-                "video_id": current.video_id, "video": current.video.display_name if many_videos else None,
-                "period": None if current.match.standalone else services.period_label(current.video.marks, current.time_sec),
-                "can_delete": permissions.can_delete_clip(request.state.user, current),
-                "preview": preview_of(current), "problem": cut_problem(current),
-                "proposal": PROPOSAL_NOTE if services.is_proposal(current) else "",
-            } if current else None,
-        }, headers={"Cache-Control": "no-store"})
-    return render(
-        request, "describe.html", status_code=status_code, match=match, scope=video,
-        scope_q=f"&video_id={video.id}" if video else "", queue=queue, current=current,
-        position=position, next_clip=next_clip, preview=preview_of(current) if current else None,
-        problem=cut_problem(current) if current else None,
-        blocker=services.describe_block(current) if current else None,
-        proposal=services.is_proposal(current) if current else False, proposal_note=PROPOSAL_NOTE,
-        values=values if values is not None else (form_values(current) if current else {}),
-        error=error, categories=services.categories_for(db, current) if current else [],
-        tag_choices=tags.ordered(db) if current and permissions.can_tag_clip(request.state.user, current) else [],
-        many_videos=len(match.videos) > 1)
+    many_videos = len(match.videos) > 1
+    return JSONResponse({
+        "match": {"id": match.id, "title": match.title}, "length": len(queue), "position": position,
+        "next_id": next_clip.id if next_clip else None,
+        "recordings": [{"value": str(v.id), "label": v.display_name} for v in match.videos],
+        "players": [{"value": str(v.id), "label": v.display_name} for v in match.videos
+                    if v.status == "ready" and v.purged_at is None],
+        "scope": {"id": video.id, "label": video.display_name} if video else None,
+        "queue": [queue_item(c, many_videos) for c in queue],
+        "current": {
+            "id": current.id, "time": format_clock(current.time_sec), "editor": editor_data(db, current, request.state.user),
+            "video_id": current.video_id, "video": current.video.display_name if many_videos else None,
+            "period": None if current.match.standalone else services.period_label(current.video.marks, current.time_sec),
+            "can_delete": permissions.can_delete_clip(request.state.user, current),
+            "preview": preview_of(current), "problem": cut_problem(current),
+            "proposal": PROPOSAL_NOTE if services.is_proposal(current) else "",
+        } if current else None,
+    }, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/matches/{match_id}/describe")
 def describe_screen(request: Request, clip: int | None = None, video_id: int | None = None,
                     match: Match = Depends(get_match), db: Session = Depends(get_db),
                     user: User = require(permissions.can_manage_clips, get_match)):
-    return render_screen(request, db, match, clip_id=clip, video_id=video_id)
+    return describe_data(request, db, match, clip_id=clip, video_id=video_id)

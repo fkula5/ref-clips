@@ -159,7 +159,7 @@ def test_deactivated_user_loses_session(make_client, admin, db):
 
 def test_anonymous_requests_answer_401(anon_client):
     for path in ("/api/frontend/session", "/api/frontend/matches", "/api/status", "/api/videos/1/state", "/matches/new",
-                 "/clips?match_id=3"):
+                 "/clips/new"):
         r = anon_client.get(path, headers=JSON, follow_redirects=False)
         assert r.status_code == 401 and r.json()["detail"], path
     r = anon_client.post("/matches", data={"date": "2026-10-28"}, headers=JSON, follow_redirects=False)

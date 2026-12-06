@@ -9,18 +9,16 @@ from starlette.datastructures import UploadFile
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
-from app import flash, permissions, scoresheets
+from app import permissions, scoresheets
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match, get_scoresheet
 from app.models import Match, MatchScoresheet, User
-from app.routers.matches import render_match
 from app.scoresheets import Incoming, ScoresheetError
 from app.storage import storage
 
 router = APIRouter()
 
-SECTION = "#protokol"
 # `no-cache`, not `no-store`: the ETag keeps repeated page views cheap, but a changed permission or a
 # deleted file is noticed on the next request.
 FILE_HEADERS = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-cache"}
@@ -34,18 +32,13 @@ async def posted_files(request: Request) -> list[Incoming]:
 
 
 @router.post("/matches/{match_id}/scoresheets")
-def upload_scoresheets(request: Request, db: Session = Depends(get_db), match: Match = Depends(get_match),
+def upload_scoresheets(db: Session = Depends(get_db), match: Match = Depends(get_match),
                        user: User = manager, incoming: list[Incoming] = Depends(posted_files)):
     try:
-        added = scoresheets.add_files(db, user, match, incoming)
+        scoresheets.add_files(db, user, match, incoming)
     except ScoresheetError as exc:
-        if request.headers.get("accept") == "application/json":
-            raise HTTPException(exc.status_code, str(exc)) from exc
-        return render_match(request, db, match, status_code=exc.status_code, scoresheet_error=str(exc))
-    if request.headers.get("accept") == "application/json":
-        return Response(status_code=204)
-    return flash.redirect_with_page_notice(
-        f"/matches/{match.id}{SECTION}", f"Dodano do protokołu: {scoresheets.plural_files(len(added))}.")
+        raise HTTPException(exc.status_code, str(exc)) from exc
+    return Response(status_code=204)
 
 
 def _serve(scoresheet: MatchScoresheet, disposition: str):
@@ -69,9 +62,7 @@ def scoresheet_download(scoresheet: MatchScoresheet = Depends(get_scoresheet),
 
 
 @router.post("/matches/{match_id}/scoresheets/{scoresheet_id}/delete")
-def delete_scoresheet(request: Request, db: Session = Depends(get_db), match: Match = Depends(get_match),
-                      scoresheet: MatchScoresheet = Depends(get_scoresheet), user: User = manager):
+def delete_scoresheet(db: Session = Depends(get_db), scoresheet: MatchScoresheet = Depends(get_scoresheet),
+                      user: User = manager):
     scoresheets.remove(db, scoresheet)
-    if request.headers.get("accept") == "application/json":
-        return Response(status_code=204)
-    return flash.redirect_with_page_notice(f"/matches/{match.id}{SECTION}", "Usunięto plik protokołu.")
+    return Response(status_code=204)

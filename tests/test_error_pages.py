@@ -22,7 +22,7 @@ def test_the_error_page_is_the_same_for_a_visitor_and_a_logged_in_user(make_clie
 
 def test_validation_errors_raised_before_auth_answer_the_same_plain_page(make_client):
     client, _ = make_client("coach", name="Cezary Trener")
-    r = client.get("/matches/abc", headers=HTML)
+    r = client.get("/matches/abc/edit", headers=HTML)
     assert r.status_code == 422 and "Nieprawidłowe dane" in r.text and "Cezary Trener" not in r.text
 
 

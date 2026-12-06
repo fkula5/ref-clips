@@ -4,18 +4,18 @@ from datetime import date as date_type
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import case, func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
-from app import clip_list, groups, leagues, match_list, permissions, self_assessments, services, share, sheets, tags, uploads
+from app import clip_list, leagues, permissions, self_assessments, services, share, sheets, tags, uploads
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match
 from app.models import OFFICIAL_FUNCTIONS, Clip, Match, UploadSession, User
 from app.storage import storage
 from app.timeutil import local_tz
-from app.web import comment_context, mark_seen, render
+from app.web import comment_context, render
 
 router = APIRouter()
 
@@ -52,20 +52,17 @@ def _form_values(match: Match | None, user: User | None = None) -> dict:
     return values
 
 
-def _render_form(request: Request, db: Session, user: User, match: Match | None, values: dict,
-                 error: str | None = None, status_code: int = 200):
+def _form_response(db: Session, user: User, match: Match | None, values: dict,
+                   error: str | None = None, status_code: int = 200):
     levels, extra_level = leagues.match_form_choices(db, match.level if match else "")
     referees = services.referee_candidates(db)
-    if request.headers.get("accept") == "application/json":
-        if error is not None:
-            raise HTTPException(status_code, error)
-        return JSONResponse({
-            "values": values, "levels": levels, "extra_level": extra_level,
-            "can_manage_leagues": permissions.can_manage_leagues(user),
-            "referees": [{"value": str(referee.id), "label": referee.name} for referee in referees],
-        }, headers={"Cache-Control": "no-store"})
-    return render(request, "match_form.html", status_code=status_code, match=match, values=values,
-                  error=error, referees=referees, levels=levels, extra_level=extra_level)
+    if error is not None:
+        raise HTTPException(status_code, error)
+    return JSONResponse({
+        "values": values, "levels": levels, "extra_level": extra_level,
+        "can_manage_leagues": permissions.can_manage_leagues(user),
+        "referees": [{"value": str(referee.id), "label": referee.name} for referee in referees],
+    }, headers={"Cache-Control": "no-store"})
 
 
 FIELD_LIMITS = {"level": ("Liga", 100), "team_a_name": ("Nazwa drużyny A", 100),
@@ -94,36 +91,23 @@ def _save(db: Session, user: User, match: Match, form: dict[str, str]) -> None:
     services.set_officials(db, match, officials)
 
 
-@router.get("/")
-def index(request: Request, db: Session = Depends(get_db),
-          user: User = require(permissions.can_view)):
-    filters = match_list.parse_filters(request.query_params)
-    result = match_list.list_matches(db, filters, user.id)
-    return render(request, "index.html", f=filters, result=result, levels=leagues.filter_levels(db),
-                  people=services.people(db), groups=groups.all_groups(db))
-
-
 @router.get("/matches/new")
-def new_match(request: Request, db: Session = Depends(get_db),
-              user: User = require(permissions.can_create_match)):
-    return _render_form(request, db, user, None, _form_values(None, user))
+def new_match(db: Session = Depends(get_db), user: User = require(permissions.can_create_match)):
+    return _form_response(db, user, None, _form_values(None, user))
 
 
 @router.post("/matches")
-def create_match(request: Request, db: Session = Depends(get_db),
-                 user: User = require(permissions.can_create_match),
+def create_match(db: Session = Depends(get_db), user: User = require(permissions.can_create_match),
                  form: dict[str, str] = Depends(match_form)):
     match = Match(created_by=user.id)
     try:
         _save(db, user, match, form)
     except services.MatchFormError as exc:
         db.rollback()
-        return _render_form(request, db, user, None, form, str(exc), exc.status_code)
+        return _form_response(db, user, None, form, str(exc), exc.status_code)
     db.add(match)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"id": match.id}, status_code=201)
-    return RedirectResponse(f"/matches/{match.id}", status_code=303)
+    return JSONResponse({"id": match.id}, status_code=201)
 
 
 def render_match(request: Request, db: Session, match: Match, *, status_code: int = 200, **extra):
@@ -154,17 +138,10 @@ def render_match(request: Request, db: Session, match: Match, *, status_code: in
                   **comment_context(request, db, match_id=match.id), **extra)
 
 
-@router.get("/matches/{match_id}")
-def match_detail(request: Request, match: Match = Depends(get_match),
-                 db: Session = Depends(get_db), user: User = require(permissions.can_view)):
-    mark_seen(request, db, match_id=match.id)
-    return render_match(request, db, match)
-
-
 @router.get("/matches/{match_id}/edit")
-def edit_match(request: Request, db: Session = Depends(get_db), match: Match = Depends(get_match),
+def edit_match(db: Session = Depends(get_db), match: Match = Depends(get_match),
                user: User = require(permissions.can_edit_match, get_match)):
-    return _render_form(request, db, user, match, _form_values(match))
+    return _form_response(db, user, match, _form_values(match))
 
 
 @router.post("/matches/{match_id}")
@@ -175,24 +152,9 @@ def update_match(request: Request, db: Session = Depends(get_db), match: Match =
         _save(db, user, match, form)
     except services.MatchFormError as exc:
         db.rollback()
-        return _render_form(request, db, user, match, form, str(exc), exc.status_code)
+        return _form_response(db, user, match, form, str(exc), exc.status_code)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"id": match.id})
-    return RedirectResponse(f"/matches/{match.id}", status_code=303)
-
-
-@router.get("/matches/{match_id}/delete")
-def confirm_delete_match(request: Request, match: Match = Depends(get_match),
-                         user: User = require(permissions.can_delete_match, get_match)):
-    clips = len(match.clips)
-    return render(request, "match_delete.html", match=match, videos=len(match.videos), clips=clips,
-                  scoresheet_files=len(match.scoresheets),
-                  # others' drafts must stay hidden, so a non-admin only counts the sheets they can see
-                  sheets=len(match.sheets if permissions.can_manage_users(user) else sheets.visible_to(user, match)),
-                  self_assessments=len(match.self_assessments if permissions.can_manage_users(user)
-                                       else self_assessments.visible_to(user, match)),
-                  undescribed=sum(1 for c in match.clips if not c.is_described))
+    return JSONResponse({"id": match.id})
 
 
 @router.post("/matches/{match_id}/delete")
@@ -207,6 +169,4 @@ def delete_match(request: Request, db: Session = Depends(get_db), match: Match =
     db.commit()
     for key in scoresheet_files:
         storage.delete(key)
-    if request.headers.get("accept") == "application/json":
-        return Response(status_code=204)
-    return RedirectResponse("/", status_code=303)
+    return Response(status_code=204)
