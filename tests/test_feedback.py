@@ -1,16 +1,14 @@
-import re
-
 import pytest
 from sqlalchemy import event, select
 from sqlalchemy.exc import IntegrityError
 
-from app import config, feedback
+from app import clip_list, config, feedback
 from app.db import engine
 from app.models import Clip, Comment, Match, Rating, User
 from tests.conftest import login_client
 from tests.helpers import make_match, make_ready_video, make_user
 
-HTMX = {"HX-Request": "true"}
+JSON = {"Accept": "application/json"}
 
 
 @pytest.fixture()
@@ -39,7 +37,13 @@ def world(db, make_client):
 
 def rate(client, clip, verdict="correct", comment="", **kw):
     return client.post(f"/clips/{clip.id}/rating", data={"verdict": verdict, "comment": comment},
-                       follow_redirects=False, **kw)
+                       headers=JSON, **kw)
+
+
+def clip_json(client, clip):
+    r = client.get(f"/api/frontend/clips/{clip.id}")
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def add_rating(db, clip, coach, verdict="correct", comment=""):
@@ -67,7 +71,7 @@ def add_comment(db, author, body="Komentarz", *, clip=None, match=None):
 ])
 def test_rating_permission_per_role(world, db, who, allowed):
     r = rate(world["clients"][who], world["clip"], "incorrect", "Nie było kontaktu")
-    assert r.status_code == (303 if allowed else 403), who
+    assert r.status_code == (204 if allowed else 403), who
     rows = db.scalars(select(Rating)).all()
     if allowed:
         assert len(rows) == 1 and rows[0].coach_id == world["users"][who].id and rows[0].verdict == "incorrect"
@@ -76,12 +80,13 @@ def test_rating_permission_per_role(world, db, who, allowed):
 
 
 def test_rating_requires_login_and_csrf(world, db, anon_client):
-    assert anon_client.post(f"/clips/{world['clip'].id}/rating", data={"verdict": "correct"}).status_code == 401
+    url = f"/clips/{world['clip'].id}/rating"
+    assert anon_client.post(url, data={"verdict": "correct"}, headers=JSON).status_code == 401
     client = world["clients"]["coach"]
     client.headers.pop("X-CSRF-Token")
-    assert client.post(f"/clips/{world['clip'].id}/rating", data={"verdict": "correct"}).status_code == 403
+    assert client.post(url, data={"verdict": "correct"}, headers=JSON).status_code == 403
     client.headers["X-CSRF-Token"] = "zly-token"
-    assert client.post(f"/clips/{world['clip'].id}/rating", data={"verdict": "correct"}).status_code == 403
+    assert client.post(url, data={"verdict": "correct"}, headers=JSON).status_code == 403
     assert db.scalar(select(Rating)) is None
 
 
@@ -91,16 +96,16 @@ def test_rating_for_missing_clip_is_404(world):
 
 def test_rating_is_upsert_one_per_coach_and_clip(world, db):
     coach, clip = world["clients"]["coach"], world["clip"]
-    assert rate(coach, clip, "correct", "Pierwsza").status_code == 303
+    assert rate(coach, clip, "correct", "Pierwsza").status_code == 204
     rating = db.scalar(select(Rating))
     assert rating.updated_at == rating.created_at and not feedback.is_edited(rating)
-    assert rate(coach, clip, "debatable", "Po namyśle").status_code == 303
+    assert rate(coach, clip, "debatable", "Po namyśle").status_code == 204
     db.expire_all()
     rows = db.scalars(select(Rating)).all()
     assert len(rows) == 1 and rows[0].verdict == "debatable" and rows[0].comment == "Po namyśle"
     assert feedback.is_edited(rows[0])
-    assert rate(world["clients"]["coach2"], clip, "incorrect").status_code == 303
-    assert rate(coach, world["clip2"], "correct").status_code == 303
+    assert rate(world["clients"]["coach2"], clip, "incorrect").status_code == 204
+    assert rate(coach, world["clip2"], "correct").status_code == 204
     assert db.query(Rating).count() == 3
 
 
@@ -128,7 +133,7 @@ def test_rating_race_on_unique_pair_updates_instead_of_failing(world, db, monkey
 
     monkeypatch.setattr(feedback, "_own_rating", stale)
     r = rate(world["clients"]["coach"], clip, "incorrect", "Z drugiego żądania")
-    assert r.status_code == 303 and len(calls) == 2
+    assert r.status_code == 204 and len(calls) == 2
     db.expire_all()
     rows = db.scalars(select(Rating)).all()
     assert len(rows) == 1 and rows[0].verdict == "incorrect" and rows[0].comment == "Z drugiego żądania"
@@ -141,29 +146,29 @@ def test_rating_edit_and_delete_rules(world, db):
     delete = f"/clips/{clip.id}/ratings/{rating.id}/delete"
     data = {"verdict": "incorrect", "comment": "Zmiana"}
     for who in ("coach2", "referee", "referee_coach", "norole"):
-        assert c[who].post(edit, data=data).status_code == 403, who
-        assert c[who].post(delete).status_code == 403, who
+        assert c[who].post(edit, data=data, headers=JSON).status_code == 403, who
+        assert c[who].post(delete, headers=JSON).status_code == 403, who
     db.expire_all()
     assert db.get(Rating, rating.id).verdict == "correct"
-    assert c["coach"].post(edit, data=data, follow_redirects=False).status_code == 303
+    assert c["coach"].post(edit, data=data, headers=JSON).status_code == 204
     db.expire_all()
     assert db.get(Rating, rating.id).verdict == "incorrect"
-    assert c["admin"].post(edit, data={"verdict": "debatable", "comment": "Admin"}, follow_redirects=False).status_code == 303
+    assert c["admin"].post(edit, data={"verdict": "debatable", "comment": "Admin"}, headers=JSON).status_code == 204
     db.expire_all()
     changed = db.get(Rating, rating.id)
     assert changed.verdict == "debatable" and changed.comment == "Admin"
     assert changed.coach_id == world["users"]["coach"].id and feedback.is_edited(changed)
-    assert c["admin_coach"].post(edit, data=data, follow_redirects=False).status_code == 303
+    assert c["admin_coach"].post(edit, data=data, headers=JSON).status_code == 204
     db.expire_all()
     assert db.get(Rating, rating.id).coach_id == world["users"]["coach"].id
-    assert c["coach"].post(delete, follow_redirects=False).status_code == 303
+    assert c["coach"].post(delete, headers=JSON).status_code == 204
     assert db.scalar(select(Rating)) is None
 
 
 def test_admin_deletes_someone_elses_rating(world, db):
     rating = add_rating(db, world["clip"], world["users"]["coach"])
-    r = world["clients"]["admin"].post(f"/clips/{world['clip'].id}/ratings/{rating.id}/delete", follow_redirects=False)
-    assert r.status_code == 303 and db.scalar(select(Rating)) is None
+    r = world["clients"]["admin"].post(f"/clips/{world['clip'].id}/ratings/{rating.id}/delete", headers=JSON)
+    assert r.status_code == 204 and db.scalar(select(Rating)) is None
 
 
 def test_rating_must_belong_to_clip_from_url(world, db):
@@ -172,9 +177,9 @@ def test_rating_must_belong_to_clip_from_url(world, db):
     for who in ("coach", "admin"):
         client = world["clients"][who]
         assert client.post(f"/clips/{wrong.id}/ratings/{rating.id}/edit",
-                           data={"verdict": "incorrect"}).status_code == 404
-        assert client.post(f"/clips/{wrong.id}/ratings/{rating.id}/delete").status_code == 404
-    assert client.post(f"/clips/{world['clip'].id}/ratings/99999/delete").status_code == 404
+                           data={"verdict": "incorrect"}, headers=JSON).status_code == 404
+        assert client.post(f"/clips/{wrong.id}/ratings/{rating.id}/delete", headers=JSON).status_code == 404
+    assert client.post(f"/clips/{world['clip'].id}/ratings/99999/delete", headers=JSON).status_code == 404
     db.expire_all()
     assert db.get(Rating, rating.id).verdict == "correct"
 
@@ -183,26 +188,24 @@ def test_rating_write_routes_need_login_and_csrf(world, db, anon_client):
     rating = add_rating(db, world["clip"], world["users"]["coach"])
     base = f"/clips/{world['clip'].id}/ratings/{rating.id}"
     for suffix in ("/edit", "/delete"):
-        assert anon_client.post(base + suffix, data={"verdict": "correct"}).status_code == 401
+        assert anon_client.post(base + suffix, data={"verdict": "correct"}, headers=JSON).status_code == 401
         client = world["clients"]["admin"]
         token = client.headers.pop("X-CSRF-Token")
-        assert client.post(base + suffix, data={"verdict": "correct"}).status_code == 403
+        assert client.post(base + suffix, data={"verdict": "correct"}, headers=JSON).status_code == 403
         client.headers["X-CSRF-Token"] = token
     assert db.get(Rating, rating.id) is not None
 
 
-def test_rating_validation_errors_keep_the_typed_text(world, db):
+def test_rating_validation_errors(world, db):
     coach, clip = world["clients"]["coach"], world["clip"]
     r = rate(coach, clip, "swietna", "Mój komentarz")
-    assert r.status_code == 422 and "Ocena: wybierz" in r.text and "Mój komentarz" in r.text
+    assert r.status_code == 422 and "Ocena: wybierz" in r.json()["detail"]
     r = rate(coach, clip, "")
     assert r.status_code == 422
     r = rate(coach, clip, "correct", "x" * 5001)
-    assert r.status_code == 422 and "najwyżej 5000 znaków" in r.text
+    assert r.status_code == 422 and "najwyżej 5000 znaków" in r.json()["detail"]
     assert db.scalar(select(Rating)) is None
-    r = rate(coach, clip, "swietna", "abc", headers=HTMX)
-    assert r.status_code == 422 and 'id="oceny"' in r.text and "<html" not in r.text and "Ocena: wybierz" in r.text
-    assert rate(coach, clip, "correct", "x" * 5000).status_code == 303
+    assert rate(coach, clip, "correct", "x" * 5000).status_code == 204
 
 
 def test_rating_comment_is_optional_and_trimmed(world, db):
@@ -210,51 +213,46 @@ def test_rating_comment_is_optional_and_trimmed(world, db):
     assert db.scalar(select(Rating)).comment == ""
 
 
-def test_clip_page_shows_all_ratings_with_author_and_change_info(world, db):
+def test_clip_detail_lists_all_ratings_with_author_and_change_info(world, db):
     clip = world["clip"]
     rate(world["clients"]["coach"], clip, "correct", "Zgadzam się <b>z</b> decyzją")
     rate(world["clients"]["coach2"], clip, "incorrect")
     rate(world["clients"]["coach"], clip, "debatable", "Jednak dyskusyjna")
-    page = world["clients"]["referee"].get(f"/clips/{clip.id}").text
-    card = page.split('id="oceny"')[1].split("</aside>")[0]
-    assert "Osoba coach" in card and "Osoba coach2" in card
-    assert "dyskusyjna" in card and "nieprawidłowa" in card and "zmieniona" in card
-    assert "Zgadzam się" not in card and "Jednak dyskusyjna" in card
-    assert 'id="rating-form"' not in card and "Zmień" not in card and "Usuń" not in card
+    ratings = clip_json(world["clients"]["referee"], clip)["ratings"]
+    assert [(r["author"], r["verdict"], r["text"]) for r in ratings] == [
+        ("Osoba coach", "dyskusyjna", "Jednak dyskusyjna"), ("Osoba coach2", "nieprawidłowa", "")]
+    assert not any(r["mine"] or r["can_edit"] or r["can_delete"] for r in ratings)
+    db.expire_all()
+    edited = {r.coach_id: feedback.is_edited(r) for r in db.scalars(select(Rating))}
+    assert edited == {world["users"]["coach"].id: True, world["users"]["coach2"].id: False}
 
 
 def test_rating_form_only_for_coaches_and_prefilled(world, db):
     clip, c = world["clip"], world["clients"]
     for who in ("admin", "referee", "norole"):
-        assert 'id="rating-form"' not in c[who].get(f"/clips/{clip.id}").text, who
+        assert clip_json(c[who], clip)["can_rate"] is False, who
     for who in ("coach", "admin_coach", "referee_coach"):
-        assert 'id="rating-form"' in c[who].get(f"/clips/{clip.id}").text, who
+        assert clip_json(c[who], clip)["can_rate"] is True, who
     rate(c["coach"], clip, "debatable", "Wstępnie")
-    form = c["coach"].get(f"/clips/{clip.id}").text.split('id="rating-form"')[1].split("</form>")[0]
-    assert re.search(r'value="debatable"\s+checked', form) and "Wstępnie" in form and "Zmień swoją ocenę" in form
+    mine = [r for r in clip_json(c["coach"], clip)["ratings"] if r["mine"]]
+    assert [(r["verdict_key"], r["text"]) for r in mine] == [("debatable", "Wstępnie")]
 
 
 def test_admin_sees_change_and_delete_on_foreign_ratings(world, db):
-    rating = add_rating(db, world["clip"], world["users"]["coach"], "correct", "Ocena trenera")
-    admin_page = world["clients"]["admin"].get(f"/clips/{world['clip'].id}").text
-    assert f"/ratings/{rating.id}/edit" in admin_page and f"/ratings/{rating.id}/delete" in admin_page
-    other = world["clients"]["coach2"].get(f"/clips/{world['clip'].id}").text
-    assert f"/ratings/{rating.id}/edit" not in other and f"/ratings/{rating.id}/delete" not in other
-    own = world["clients"]["coach"].get(f"/clips/{world['clip'].id}").text
-    assert f"/ratings/{rating.id}/edit" not in own
-    assert f"/ratings/{rating.id}/delete" in own
+    add_rating(db, world["clip"], world["users"]["coach"], "correct", "Ocena trenera")
+
+    def flags(who):
+        (rating,) = clip_json(world["clients"][who], world["clip"])["ratings"]
+        return rating["can_edit"], rating["can_delete"]
+
+    assert flags("admin") == (True, True)
+    assert flags("coach2") == (False, False)
+    assert flags("coach") == (True, True)
 
 
-def test_rating_htmx_returns_the_card_fragment(world, db):
-    r = rate(world["clients"]["coach"], world["clip"], "correct", "Ok", headers=HTMX)
-    assert r.status_code == 200 and r.text.lstrip().startswith("<") and 'id="oceny"' in r.text and "<html" not in r.text
-    assert "prawidłowa" in r.text and "Osoba coach" in r.text
-
-
-def test_table_shows_rating_summary_and_filters_by_rating(world, db):
-    m, clip, clip2, clip3 = world["match"], world["clip"], world["clip2"], None
-    v = clip.video
-    clip3 = Clip(match_id=m.id, video_id=v.id, time_sec=300)
+def test_lists_show_rating_summary_and_filter_by_rating(world, db):
+    m, clip, clip2 = world["match"], world["clip"], world["clip2"]
+    clip3 = Clip(match_id=m.id, video_id=clip.video.id, time_sec=300)
     db.add(clip3)
     db.commit()
     for who, verdict in (("coach", "correct"), ("coach2", "correct"), ("admin_coach", "debatable")):
@@ -262,23 +260,26 @@ def test_table_shows_rating_summary_and_filters_by_rating(world, db):
     add_rating(db, clip2, world["users"]["coach"], "incorrect")
     client = world["clients"]["referee"]
 
-    page = client.get(f"/matches/{m.id}").text
-    assert "2× prawidłowa" in page and "1× dyskusyjna" in page and "1× nieprawidłowa" in page
+    stats = clip_list.clip_stats(db, [clip, clip2, clip3])
+    assert stats[clip.id].ratings == [("correct", 2), ("debatable", 1)] and stats[clip2.id].ratings == [("incorrect", 1)]
+    assert stats[clip3.id].ratings == []
+    library = {item["id"]: item["ratings"] for item in client.get("/api/frontend/clips", params={"match_id": m.id}).json()["items"]}
+    assert library == {clip.id: 3, clip2.id: 1, clip3.id: 0}
 
     def listed(**params):
-        html = client.get("/clips", params={"match_id": m.id, **params}).text
-        return [c.id for c in (clip, clip2, clip3) if f'href="/clips/{c.id}' in html]
+        items = client.get("/api/frontend/clips", params={"match_id": m.id, **params}).json()["items"]
+        return {item["id"] for item in items}
 
-    assert listed() == sorted([clip.id, clip2.id, clip3.id])
-    assert listed(rating="correct") == [clip.id]
-    assert listed(rating="debatable") == [clip.id]
-    assert listed(rating="incorrect") == [clip2.id]
-    assert listed(rating="any") == [clip.id, clip2.id]
-    assert listed(rating="none") == [clip3.id]
-    assert listed(rating="bzdura") == sorted([clip.id, clip2.id, clip3.id])
-    tab = client.get(f"/matches/{m.id}", params={"rating": "none"}).text
-    assert f'href="/clips/{clip3.id}?rating=none"' in tab and f'href="/clips/{clip.id}' not in tab
-    assert '<option value="none" selected>' in tab
+    everything = {clip.id, clip2.id, clip3.id}
+    assert listed() == everything
+    assert listed(rating="correct") == {clip.id}
+    assert listed(rating="debatable") == {clip.id}
+    assert listed(rating="incorrect") == {clip2.id}
+    assert listed(rating="any") == {clip.id, clip2.id}
+    assert listed(rating="none") == {clip3.id}
+    assert listed(rating="bzdura") == everything
+    tab = client.get(f"/api/frontend/matches/{m.id}", params={"rating": "none"}).json()["clips"]
+    assert [item["id"] for item in tab["items"]] == [clip3.id] and tab["filters"]["rating"] == "none"
 
 
 def test_clip_lists_do_not_run_per_clip_queries_for_ratings_and_comments(world, db):
@@ -302,10 +303,11 @@ def test_clip_lists_do_not_run_per_clip_queries_for_ratings_and_comments(world, 
             event.remove(engine, "before_cursor_execute", listener)
         return len(statements)
 
+    urls = ("/api/frontend/clips", f"/api/frontend/matches/{m.id}")
     populate(2)
-    small = {u: count_queries(u) for u in ("/clips", f"/matches/{m.id}")}
+    small = {u: count_queries(u) for u in urls}
     populate(15)
-    large = {u: count_queries(u) for u in ("/clips", f"/matches/{m.id}")}
+    large = {u: count_queries(u) for u in urls}
     assert large == small
 
 
@@ -321,11 +323,17 @@ def comment_of(db, scope, world, author, body="Treść"):
     return add_comment(db, author, body, **({"clip": world["clip"]} if scope == "clip" else {"match": world["match"]}))
 
 
+def listed_comments(client, world, scope, **params):
+    r = client.get(comment_url(world, scope), params=params, headers=JSON)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 @pytest.mark.parametrize("scope", SCOPES)
 @pytest.mark.parametrize("who", ["admin", "coach", "referee", "admin_coach", "referee_coach", "norole"])
 def test_everyone_logged_in_comments(world, db, scope, who):
-    r = world["clients"][who].post(comment_url(world, scope), data={"body": "Mój głos"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith(comment_url(world, scope).split("/comments")[0] + "#comment-")
+    r = world["clients"][who].post(comment_url(world, scope), data={"body": "Mój głos"}, headers=JSON)
+    assert r.status_code == 204
     comment = db.scalar(select(Comment))
     assert comment.author_id == world["users"][who].id and comment.body == "Mój głos"
     assert (comment.clip_id is not None) == (scope == "clip") and (comment.match_id is not None) == (scope == "match")
@@ -334,14 +342,12 @@ def test_everyone_logged_in_comments(world, db, scope, who):
 @pytest.mark.parametrize("scope", SCOPES)
 def test_comment_routes_need_login_and_csrf(world, db, anon_client, scope):
     comment = comment_of(db, scope, world, world["users"]["coach"])
-    for method, suffix, data in (("post", "", {"body": "x"}), ("post", f"/{comment.id}/edit", {"body": "x"}),
-                                 ("post", f"/{comment.id}/delete", {}), ("get", f"/{comment.id}/edit", None)):
-        kw = {"data": data} if data is not None else {}
-        assert getattr(anon_client, method)(comment_url(world, scope, suffix), follow_redirects=False, **kw).status_code in (303, 401), suffix
+    for suffix in ("", f"/{comment.id}/edit", f"/{comment.id}/delete"):
+        assert anon_client.post(comment_url(world, scope, suffix), data={"body": "x"}, headers=JSON).status_code == 401, suffix
     for suffix in ("", f"/{comment.id}/edit", f"/{comment.id}/delete"):
         client = world["clients"]["coach"]
         token = client.headers.pop("X-CSRF-Token")
-        assert client.post(comment_url(world, scope, suffix), data={"body": "x"}).status_code == 403, suffix
+        assert client.post(comment_url(world, scope, suffix), data={"body": "x"}, headers=JSON).status_code == 403, suffix
         client.headers["X-CSRF-Token"] = token
     db.expire_all()
     assert db.query(Comment).count() == 1 and db.get(Comment, comment.id).body == "Treść"
@@ -349,8 +355,9 @@ def test_comment_routes_need_login_and_csrf(world, db, anon_client, scope):
 
 @pytest.mark.parametrize("scope", SCOPES)
 def test_anonymous_cannot_comment(world, db, anon_client, scope):
-    r = anon_client.post(comment_url(world, scope), data={"body": "x"})
+    r = anon_client.post(comment_url(world, scope), data={"body": "x"}, headers=JSON)
     assert r.status_code == 401 and db.scalar(select(Comment)) is None
+    assert anon_client.get(comment_url(world, scope), headers=JSON).status_code == 401
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -365,12 +372,13 @@ def test_anonymous_cannot_comment(world, db, anon_client, scope):
 def test_only_the_author_edits_a_comment(world, db, scope, who, allowed):
     comment = comment_of(db, scope, world, world["users"]["coach"], "Pierwotny")
     client = world["clients"][who]
-    r = client.post(comment_url(world, scope, f"/{comment.id}/edit"), data={"body": "Zmieniony"}, follow_redirects=False)
-    assert r.status_code == (303 if allowed else 403), who
-    assert client.get(comment_url(world, scope, f"/{comment.id}/edit")).status_code == (200 if allowed else 403)
+    r = client.post(comment_url(world, scope, f"/{comment.id}/edit"), data={"body": "Zmieniony"}, headers=JSON)
+    assert r.status_code == (204 if allowed else 403), who
     db.expire_all()
     stored = db.get(Comment, comment.id)
     assert (stored.body, stored.edited_at is not None) == (("Zmieniony", True) if allowed else ("Pierwotny", False))
+    (shown,) = listed_comments(client, world, scope)["items"]
+    assert shown["can_edit"] is allowed and shown["text"] == stored.body
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -380,8 +388,10 @@ def test_only_the_author_edits_a_comment(world, db, scope, who, allowed):
 ])
 def test_author_or_admin_deletes_a_comment(world, db, scope, who, allowed):
     comment_id = comment_of(db, scope, world, world["users"]["coach"]).id
-    r = world["clients"][who].post(comment_url(world, scope, f"/{comment_id}/delete"), follow_redirects=False)
-    assert r.status_code == (303 if allowed else 403), who
+    (shown,) = listed_comments(world["clients"][who], world, scope)["items"]
+    assert shown["can_delete"] is allowed
+    r = world["clients"][who].post(comment_url(world, scope, f"/{comment_id}/delete"), headers=JSON)
+    assert r.status_code == (204 if allowed else 403), who
     db.expire_all()
     assert (db.scalar(select(Comment).where(Comment.id == comment_id)) is None) == allowed
 
@@ -400,30 +410,27 @@ def test_comment_must_belong_to_the_clip_or_match_from_url(world, db):
     for base, comment in wrong:
         cid = comment.id if comment else 99999
         for client in (coach, admin):
-            assert client.post(f"{base}/comments/{cid}/edit", data={"body": "Podmiana"}).status_code == 404, (base, cid)
-            assert client.post(f"{base}/comments/{cid}/delete").status_code == 404, (base, cid)
-        assert coach.get(f"{base}/comments/{cid}/edit").status_code == 404
-        assert coach.get(f"{base}/comments/{cid}").status_code == 404
+            assert client.post(f"{base}/comments/{cid}/edit", data={"body": "Podmiana"}, headers=JSON).status_code == 404, (base, cid)
+            assert client.post(f"{base}/comments/{cid}/delete", headers=JSON).status_code == 404, (base, cid)
     db.expire_all()
     assert db.query(Comment).count() == 3
     assert {c.body for c in db.scalars(select(Comment))} == {"Pod klipem", "Pod meczem", "Inny klip"}
-    assert coach.post("/clips/99999/comments", data={"body": "x"}).status_code == 404
-    assert coach.post("/matches/99999/comments", data={"body": "x"}).status_code == 404
+    assert coach.post("/clips/99999/comments", data={"body": "x"}, headers=JSON).status_code == 404
+    assert coach.post("/matches/99999/comments", data={"body": "x"}, headers=JSON).status_code == 404
 
 
 @pytest.mark.parametrize("scope", SCOPES)
 def test_comment_body_validation(world, db, scope):
     client = world["clients"]["coach"]
     for body in ("", "   ", "\n\t \r\n"):
-        r = client.post(comment_url(world, scope), data={"body": body})
-        assert r.status_code == 422 and "wpisz treść" in r.text, repr(body)
-    r = client.post(comment_url(world, scope), data={"body": "z" * 5001})
-    assert r.status_code == 422 and "najwyżej 5000 znaków" in r.text
-    assert "z" * 5001 in r.text
+        r = client.post(comment_url(world, scope), data={"body": body}, headers=JSON)
+        assert r.status_code == 422 and "wpisz treść" in r.json()["detail"], repr(body)
+    r = client.post(comment_url(world, scope), data={"body": "z" * 5001}, headers=JSON)
+    assert r.status_code == 422 and "najwyżej 5000 znaków" in r.json()["detail"]
     assert db.scalar(select(Comment)) is None
-    assert client.post(comment_url(world, scope), data={"body": "z" * 5000}, follow_redirects=False).status_code == 303
+    assert client.post(comment_url(world, scope), data={"body": "z" * 5000}, headers=JSON).status_code == 204
     # the limit is counted after normalising line endings (the browser sends CRLF)
-    assert client.post(comment_url(world, scope), data={"body": "a\r\n" * 2499 + "b"}, follow_redirects=False).status_code == 303
+    assert client.post(comment_url(world, scope), data={"body": "a\r\n" * 2499 + "b"}, headers=JSON).status_code == 204
     assert db.query(Comment).count() == 2
 
 
@@ -432,31 +439,24 @@ def test_comment_edit_validation_keeps_comment_and_shows_error(world, db, scope)
     comment = comment_of(db, scope, world, world["users"]["coach"], "Pierwotny")
     client = world["clients"]["coach"]
     url = comment_url(world, scope, f"/{comment.id}/edit")
-    r = client.post(url, data={"body": "  "})
-    assert r.status_code == 422 and "wpisz treść" in r.text
-    r = client.post(url, data={"body": "y" * 5001})
-    assert r.status_code == 422 and "najwyżej 5000 znaków" in r.text
-    r = client.post(url, data={"body": "y" * 5001}, headers=HTMX)
-    assert r.status_code == 422 and "<html" not in r.text and "najwyżej 5000 znaków" in r.text
+    r = client.post(url, data={"body": "  "}, headers=JSON)
+    assert r.status_code == 422 and "wpisz treść" in r.json()["detail"]
+    r = client.post(url, data={"body": "y" * 5001}, headers=JSON)
+    assert r.status_code == 422 and "najwyżej 5000 znaków" in r.json()["detail"]
     db.expire_all()
     stored = db.get(Comment, comment.id)
     assert stored.body == "Pierwotny" and stored.edited_at is None
 
 
 @pytest.mark.parametrize("scope", SCOPES)
-def test_comment_is_trimmed_escaped_and_keeps_line_breaks(world, db, scope):
+def test_comment_is_trimmed_and_keeps_line_breaks_and_markup_verbatim(world, db, scope):
+    """The API returns the text as stored; escaping is the client's job (Vue interpolation)."""
     client = world["clients"]["coach"]
     body = '  <script>alert(1)</script> & "cytat"\r\ndruga linia\n\n\ntrzecia  '
-    client.post(comment_url(world, scope), data={"body": body})
-    stored = db.scalar(select(Comment)).body
-    assert stored == '<script>alert(1)</script> & "cytat"\ndruga linia\n\n\ntrzecia'
-    page = client.get(comment_url(world, scope).split("/comments")[0]).text
-    section = page.split('id="komentarze"')[1]
-    assert "<script>alert(1)</script>" not in section
-    assert "&lt;script&gt;alert(1)&lt;/script&gt; &amp; &#34;cytat&#34;\ndruga linia\n\n\ntrzecia" in section
-    assert "|safe" not in open("app/templates/_comment_item.html", encoding="utf-8").read()
-    css = open("app/static/app.css", encoding="utf-8").read()
-    assert re.search(r"\.comment \.body[^{]*\{[^}]*white-space: pre-wrap", css)
+    client.post(comment_url(world, scope), data={"body": body}, headers=JSON)
+    expected = '<script>alert(1)</script> & "cytat"\ndruga linia\n\n\ntrzecia'
+    assert db.scalar(select(Comment)).body == expected
+    assert [item["text"] for item in listed_comments(client, world, scope)["items"]] == [expected]
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -464,93 +464,29 @@ def test_comment_edit_sets_edited_marker_only_on_real_change(world, db, scope):
     comment = comment_of(db, scope, world, world["users"]["coach"], "Pierwotny")
     client = world["clients"]["coach"]
     url = comment_url(world, scope, f"/{comment.id}/edit")
-    client.post(url, data={"body": "Pierwotny  "})
+    client.post(url, data={"body": "Pierwotny  "}, headers=JSON)
     db.expire_all()
     assert db.get(Comment, comment.id).edited_at is None
-    client.post(url, data={"body": "Poprawiony"})
+    client.post(url, data={"body": "Poprawiony"}, headers=JSON)
     db.expire_all()
     assert db.get(Comment, comment.id).edited_at is not None
-    page = client.get(comment_url(world, scope).split("/comments")[0]).text
-    assert "edytowano" in page and "Poprawiony" in page
+    assert [item["text"] for item in listed_comments(client, world, scope)["items"]] == ["Poprawiony"]
 
 
-@pytest.mark.parametrize("scope", SCOPES)
-def test_comment_htmx_fragments(world, db, scope):
-    client = world["clients"]["coach"]
-    r = client.post(comment_url(world, scope), data={"body": "Nowy"}, headers=HTMX)
-    assert r.status_code == 200 and "<html" not in r.text
-    assert 'class="comment"' in r.text and "Nowy" in r.text
-    assert 'id="no-comments"' in r.text and 'hx-swap-oob="true"' in r.text and 'id="comment-form"' in r.text
-    comment = db.scalar(select(Comment))
-    edit = client.get(comment_url(world, scope, f"/{comment.id}/edit"), headers=HTMX)
-    assert edit.status_code == 200 and "<textarea" in edit.text and "Anuluj" in edit.text and "<html" not in edit.text
-    cancel = client.get(comment_url(world, scope, f"/{comment.id}"), headers=HTMX)
-    assert cancel.status_code == 200 and "Nowy" in cancel.text and "<textarea" not in cancel.text
-    page = client.get(comment_url(world, scope, f"/{comment.id}/edit"))
-    assert page.status_code == 200 and "<html" in page.text and "Edycja komentarza" in page.text
-    back = client.get(comment_url(world, scope, f"/{comment.id}"), follow_redirects=False)
-    assert back.status_code == 303 and back.headers["location"].endswith(f"#comment-{comment.id}")
-    bad = client.post(comment_url(world, scope), data={"body": " "}, headers=HTMX)
-    assert bad.status_code == 422 and bad.headers["HX-Retarget"] == "#comment-form" and bad.headers["HX-Reswap"] == "outerHTML"
-    gone = client.post(comment_url(world, scope, f"/{comment.id}/delete"), headers=HTMX)
-    assert gone.status_code == 200 and "Brak komentarzy." in gone.text and db.scalar(select(Comment)) is None
-    db.expunge_all()
-    comment = comment_of(db, scope, world, world["users"]["coach"])
-    comment_of(db, scope, world, world["users"]["coach"], "Drugi")
-    gone = client.post(comment_url(world, scope, f"/{comment.id}/delete"), headers=HTMX)
-    assert "Brak komentarzy." not in gone.text
-
-
-def test_pages_list_comments_with_authors_in_order(world, db):
+def test_comment_lists_are_scoped_and_ordered_with_authors(world, db):
     add_comment(db, world["users"]["coach"], "Pierwszy", match=world["match"])
     add_comment(db, world["users"]["admin"], "Drugi", match=world["match"])
     add_comment(db, world["users"]["coach"], "Do klipu", clip=world["clip"])
-    match_page = world["clients"]["referee"].get(f"/matches/{world['match'].id}").text
-    assert match_page.index("Pierwszy") < match_page.index("Drugi") and "Osoba coach" in match_page
-    assert "Do klipu" not in match_page
-    clip_page = world["clients"]["referee"].get(f"/clips/{world['clip'].id}").text
-    assert "Do klipu" in clip_page and "Pierwszy" not in clip_page
+    referee = world["clients"]["referee"]
+    match_items = listed_comments(referee, world, "match")["items"]
+    assert [(i["text"], i["author"]) for i in match_items] == [("Pierwszy", "Osoba coach"), ("Drugi", "Osoba admin")]
+    assert [i["text"] for i in listed_comments(referee, world, "clip")["items"]] == ["Do klipu"]
+    assert [i["text"] for i in clip_json(referee, world["clip"])["comments"]] == ["Do klipu"]
     mine = add_comment(db, world["member"][1], "Mój", match=world["match"])
-    page = world["member"][0].get(f"/matches/{world['match'].id}").text
-    assert f"/comments/{mine.id}/edit" in page and f"/comments/{mine.id}/delete" in page
-    foreign = [c.id for c in db.scalars(select(Comment)) if c.id != mine.id and c.match_id]
-    assert foreign and all(f"/comments/{i}/edit" not in page and f"/comments/{i}/delete" not in page for i in foreign)
-
-
-def test_htmx_refresh_of_match_page_does_not_render_comments(world, db):
-    add_comment(db, world["users"]["coach"], "Widoczny tylko na pełnej stronie", match=world["match"])
-    client = world["clients"]["coach"]
-    full = client.get(f"/matches/{world['match'].id}").text
-    partial = client.get(f"/matches/{world['match'].id}", headers=HTMX).text
-    assert 'id="komentarze"' in full and 'id="komentarze"' not in partial
-    # the comments section is outside the refreshed elements: #videos-panel, #clips-head, #clips-list,
-    # #match-state
-    refreshed = re.search(r'<div id="videos-panel".*?<h3>|<section id="clips-section">.*?</section>', full, re.S)
-    assert refreshed and 'id="komentarze"' not in refreshed.group(0)
-    clip_full = client.get(f"/clips/{world['clip'].id}").text
-    clip_partial = client.get(f"/clips/{world['clip'].id}", headers=HTMX).text
-    assert 'id="komentarze"' in clip_full and 'id="oceny"' in clip_full
-    assert 'id="komentarze"' not in clip_partial and 'id="oceny"' not in clip_partial
-
-
-def test_htmx_history_restore_renders_comments_and_ratings(world, db):
-    """Back with no HTMX cache copy: the request has HX-Request but swaps the whole body, so the page
-    must have comments and ratings as with plain navigation.
-    """
-    add_comment(db, world["users"]["coach"], "Komentarz po powrocie", match=world["match"])
-    client = world["clients"]["coach"]
-    restore = {**HTMX, "HX-History-Restore-Request": "true"}
-    assert "Komentarz po powrocie" in client.get(f"/matches/{world['match'].id}", headers=restore).text
-    clip_page = client.get(f"/clips/{world['clip'].id}", headers=restore).text
-    assert 'id="komentarze"' in clip_page and 'id="oceny"' in clip_page
-
-
-def test_failed_comment_on_page_without_js_rerenders_page_with_draft(world, db):
-    client = world["clients"]["coach"]
-    r = client.post(f"/matches/{world['match'].id}/comments", data={"body": "q" * 5001})
-    assert r.status_code == 422 and "<html" in r.text and "najwyżej 5000 znaków" in r.text and "Klipy (" in r.text
-    r = client.post(f"/clips/{world['clip'].id}/comments", data={"body": " "})
-    assert r.status_code == 422 and "<html" in r.text and "Opis klipu" in r.text
+    items = {i["id"]: i for i in listed_comments(world["member"][0], world, "match")["items"]}
+    assert items[mine.id]["can_edit"] and items[mine.id]["can_delete"]
+    foreign = [i for key, i in items.items() if key != mine.id]
+    assert foreign and not any(i["can_edit"] or i["can_delete"] for i in foreign)
 
 
 def test_deleting_a_clip_removes_its_comments_and_ratings(world, db):
@@ -559,8 +495,8 @@ def test_deleting_a_clip_removes_its_comments_and_ratings(world, db):
     add_rating(db, other, world["users"]["coach"])
     add_comment(db, world["users"]["coach"], "Do skasowania", clip=clip)
     keep = add_comment(db, world["users"]["coach"], "Zostaje", clip=other)
-    r = world["clients"]["admin"].post(f"/clips/{clip.id}/delete", follow_redirects=False)
-    assert r.status_code == 303
+    r = world["clients"]["admin"].post(f"/clips/{clip.id}/delete", headers=JSON)
+    assert r.status_code == 204
     db.expire_all()
     assert [c.body for c in db.scalars(select(Comment))] == ["Zostaje"] and db.get(Comment, keep.id)
     assert [r_.clip_id for r_ in db.scalars(select(Rating))] == [other.id]
@@ -572,8 +508,8 @@ def test_deleting_a_match_removes_match_and_clip_comments_and_ratings(world, db)
     add_comment(db, world["users"]["coach"], "Mecz", match=world["match"])
     add_comment(db, world["users"]["coach"], "Klip", clip=world["clip"])
     keep = add_comment(db, world["users"]["coach"], "Inny mecz", match=world["other_match"])
-    r = world["clients"]["admin"].post(f"/matches/{world['match'].id}/delete", follow_redirects=False)
-    assert r.status_code == 303
+    r = world["clients"]["admin"].post(f"/matches/{world['match'].id}/delete", headers=JSON)
+    assert r.status_code == 204
     db.expire_all()
     assert [c.id for c in db.scalars(select(Comment))] == [keep.id]
     assert [r_.clip_id for r_ in db.scalars(select(Rating))] == [world["other_clip"].id]
@@ -614,22 +550,20 @@ def test_only_the_newest_comments_load_and_older_ones_come_on_request(world, db,
     monkeypatch.setattr(config, "COMMENT_PAGE_SIZE", 3)
     coach = world["users"]["coach"]
     ids = [comment_of(db, scope, world, coach, f"Treść {n}").id for n in range(1, 8)]
-    client, base = world["clients"]["coach"], comment_url(world, scope).removesuffix("/comments")
+    client = world["clients"]["coach"]
 
-    def bodies(html):
-        return re.findall(r"Treść \d", html)
+    def bodies(page):
+        return [item["text"] for item in page["items"]]
 
-    page = client.get(base).text
-    assert bodies(page) == ["Treść 5", "Treść 6", "Treść 7"] and f'hx-get="{base}/comments?before={ids[4]}"' in page
-    older = client.get(f"{base}/comments?before={ids[4]}", headers=HTMX)
-    assert "<html" not in older.text and bodies(older.text) == ["Treść 2", "Treść 3", "Treść 4"]
-    assert f"comments?before={ids[1]}" in older.text  # one more batch is left
-    last = client.get(f"{base}/comments?before={ids[1]}", headers=HTMX).text
-    assert bodies(last) == ["Treść 1"] and "Pokaż starsze" not in last
-    everything = client.get(base, params={"comments": "all"}).text
-    assert len(bodies(everything)) == 7 and "Pokaż starsze" not in everything
-    fallback = client.get(f"{base}/comments?before={ids[4]}", follow_redirects=False)  # no JavaScript
-    assert fallback.status_code == 303 and fallback.headers["location"] == f"{base}?comments=all#komentarze"
+    newest = listed_comments(client, world, scope)
+    assert bodies(newest) == ["Treść 5", "Treść 6", "Treść 7"] and newest["older_before"] == ids[4]
+    if scope == "clip":
+        detail = clip_json(client, world["clip"])
+        assert [c["text"] for c in detail["comments"]] == bodies(newest) and detail["older_before"] == ids[4]
+    older = listed_comments(client, world, scope, before=ids[4])
+    assert bodies(older) == ["Treść 2", "Treść 3", "Treść 4"] and older["older_before"] == ids[1]  # one more batch is left
+    last = listed_comments(client, world, scope, before=ids[1])
+    assert bodies(last) == ["Treść 1"] and last["older_before"] is None
 
 
 @pytest.mark.parametrize("scope", SCOPES)
@@ -638,7 +572,9 @@ def test_adding_and_deleting_still_work_with_older_comments_hidden(world, db, sc
     coach = world["users"]["coach"]
     first = [comment_of(db, scope, world, coach, f"Stary {n}") for n in range(2)]
     client = world["clients"]["coach"]
-    added = client.post(comment_url(world, scope), data={"body": "Nowy"}, headers=HTMX)
-    assert added.status_code == 200 and "Nowy" in added.text
-    gone = client.post(comment_url(world, scope, f"/{first[1].id}/delete"), headers=HTMX)
-    assert gone.status_code == 200 and "Brak komentarzy." not in gone.text  # others remain
+    assert client.post(comment_url(world, scope), data={"body": "Nowy"}, headers=JSON).status_code == 204
+    shown = listed_comments(client, world, scope)
+    assert [i["text"] for i in shown["items"]] == ["Stary 1", "Nowy"] and shown["older_before"] == first[1].id
+    assert client.post(comment_url(world, scope, f"/{first[1].id}/delete"), headers=JSON).status_code == 204
+    shown = listed_comments(client, world, scope)
+    assert [i["text"] for i in shown["items"]] == ["Stary 0", "Nowy"] and shown["older_before"] is None
