@@ -14,7 +14,7 @@ from app.models import Clip, Comment, Rating, ShareLink
 from app.security import hash_token
 from app.storage import storage
 from app.timeutil import utcnow
-from tests.helpers import category_named, make_match, make_ready_video, mark_periods
+from tests.helpers import JSON, category_named, make_match, make_ready_video, mark_periods
 
 SECRETS = ["Kowalski", "Żółć", "Legia", "Wisła", "SEKRET-OPIS", "SEKRET-KOMENTARZ", "SEKRET-OCENA",
            "Trener Jan", "Sędzia Autor", "2026-10-28", "28.10.2026"]
@@ -65,8 +65,8 @@ def test_page_file_range_download_and_zip_work_without_login(world, anon_client)
     _, single = link_to(world, one)
     _, multi = link_to(world, one, two)
     for client in (anon_client, world.admin):
-        page = client.get(f"/s/{single}")
-        assert page.status_code == 200 and "<video" in page.text and f"/s/{single}/clips/1/file" in page.text
+        page = client.get(f"/s/{single}", headers=JSON)
+        assert page.status_code == 200 and page.json()["single"] is True and page.json()["clips"][0]["position"] == 1
         assert "set-cookie" not in page.headers and world.admin_user.name not in page.text
         full = client.get(f"/s/{single}/clips/1/file")
         assert full.status_code == 200 and full.content == storage.local_path(one.clip_path).read_bytes()
@@ -81,7 +81,7 @@ def test_page_file_range_download_and_zip_work_without_login(world, anon_client)
         archive = zipfile.ZipFile(io.BytesIO(client.get(f"/s/{multi}/zip").content))
         assert archive.namelist() == ["II-liga_kroki.mp4", "II-liga_kroki_2.mp4"]
         assert archive.read("II-liga_kroki_2.mp4") == storage.local_path(two.clip_path).read_bytes()
-    assert anon_client.head(f"/s/{single}").status_code == 200
+    assert anon_client.head(f"/s/{single}", headers=JSON).status_code == 200
 
 
 @pytest.mark.parametrize("state", ["expired", "revoked", "no_clips", "bad_format"])
@@ -113,7 +113,7 @@ def test_other_requests_under_s_get_the_same_plain_404_without_cookies(world, an
     assert snapshot(r)[1:] == snapshot(anon_client.get("/s/" + "A" * 43))[1:] or method == "head"
 
 
-def test_public_html_and_filenames_hide_names_teams_description_comments(world, anon_client):
+def test_public_page_and_filenames_hide_names_teams_description_comments(world, anon_client):
     clip = world.clip(author=world.ref_user, t=10)
     world.db.add_all([Comment(clip_id=clip.id, author_id=world.coach_user.id, body="SEKRET-KOMENTARZ"),
                       Rating(clip_id=clip.id, coach_id=world.coach_user.id, verdict="correct", comment="SEKRET-OCENA")])
@@ -123,11 +123,11 @@ def test_public_html_and_filenames_hide_names_teams_description_comments(world, 
     _, two = link_to(world, clip, second)
     seen = []
     for code in (one, two):
-        page = anon_client.get(f"/s/{code}")
+        page = anon_client.get(f"/s/{code}", headers=JSON)
         seen += [page.text, str(page.headers)]
-        assert "II liga" in page.text and "kroki" in page.text
-        assert not re.search(r'<a [^>]*href="(?!/s/)', page.text) and "<nav" not in page.text and "csrf" not in page.text.lower()
-        assert 'name="robots" content="noindex, nofollow"' in page.text and "/login" not in page.text
+        assert {(c["level"], c["category"]) for c in page.json()["clips"]} == {("II liga", "kroki")}
+        assert page.headers["x-robots-tag"] == "noindex, nofollow" and "csrf" not in page.text.lower()
+        assert "/login" not in page.text
     seen.append(str(anon_client.get(f"/s/{one}/clips/1/download").headers))
     archive = zipfile.ZipFile(io.BytesIO(anon_client.get(f"/s/{two}/zip").content))
     seen += archive.namelist() + [str(i.date_time) for i in archive.infolist()]
@@ -140,7 +140,7 @@ def test_public_html_and_filenames_hide_names_teams_description_comments(world, 
 def test_custom_category_text_is_public_and_in_the_filename(world, anon_client):
     """Known risk: text typed as a "custom" category is visible on the page and in the file name."""
     _, code = link_to(world, world.clip(category="własna", custom="Sytuacja przy ławce"))
-    assert "Sytuacja przy ławce" in anon_client.get(f"/s/{code}").text
+    assert anon_client.get(f"/s/{code}", headers=JSON).json()["clips"][0]["category"] == "Sytuacja przy ławce"
     assert 'filename="II-liga_Sytuacja-przy-lawce.mp4"' in anon_client.get(f"/s/{code}/clips/1/download").headers["content-disposition"]
 
 
@@ -160,14 +160,14 @@ def test_positions_are_stable_and_missing_files_are_skipped(world, anon_client):
     world.db.delete(b)  # clip deleted
     a.status = "queued"  # clip being re-cut
     world.db.commit()
-    page = anon_client.get(f"/s/{code}")
-    assert page.status_code == 200 and page.text.count("<video") == 1 and f"/s/{code}/clips/3/file" in page.text
+    page = anon_client.get(f"/s/{code}", headers=JSON)
+    assert page.status_code == 200 and [c["position"] for c in page.json()["clips"]] == [3]
     assert anon_client.get(f"/s/{code}/clips/3/file").status_code == 200
     assert [anon_client.get(f"/s/{code}/clips/{n}/file").status_code for n in (1, 2, 9)] == [404, 404, 404]
     assert snapshot(anon_client.get(f"/s/{code}/clips/9/file")) == snapshot(anon_client.get(f"/s/{'A' * 43}/clips/9/file"))
     c.status = "queued"
     world.db.commit()
-    assert anon_client.get(f"/s/{code}").status_code == 404
+    assert anon_client.get(f"/s/{code}", headers=JSON).status_code == 404
 
 
 @pytest.mark.parametrize("dead", [False, True])
@@ -175,7 +175,7 @@ def test_positions_are_stable_and_missing_files_are_skipped(world, anon_client):
 def test_privacy_headers_on_every_public_response(world, anon_client, suffix, dead):
     one, two = world.clip(t=1), world.clip(t=2)
     _, code = link_to(world, one, two)
-    r = anon_client.get(f"/s/{'A' * 43 if dead else code}{suffix}")
+    r = anon_client.get(f"/s/{'A' * 43 if dead else code}{suffix}", headers=JSON)
     assert r.status_code == (404 if dead or suffix == "/clips/1/download" else 200)
     assert r.headers["x-robots-tag"] == "noindex, nofollow" and r.headers["referrer-policy"] == "no-referrer"
     assert r.headers["cache-control"] == ("private, no-store" if suffix.endswith("/file") and not dead else "no-store")
@@ -191,22 +191,22 @@ def test_view_count_grows_only_on_page_get(world, anon_client):
         world.db.refresh(link)
         return link.view_count
 
-    anon_client.get(f"/s/{code}")
-    anon_client.get(f"/s/{code}")
+    anon_client.get(f"/s/{code}", headers=JSON)
+    anon_client.get(f"/s/{code}", headers=JSON)
     assert views(single) == 2
-    anon_client.head(f"/s/{code}")
+    anon_client.head(f"/s/{code}", headers=JSON)
     anon_client.get(f"/s/{code}/clips/1/file")
     anon_client.get(f"/s/{code}/clips/1/file", headers={"Range": "bytes=0-9"})
     anon_client.get(f"/s/{code}/clips/1/download")
     anon_client.get(f"/s/{multi_code}/zip")
-    anon_client.get(f"/s/{'A' * 43}")
+    anon_client.get(f"/s/{'A' * 43}", headers=JSON)
     assert views(single) == 2 and views(multi) == 0
-    anon_client.get(f"/s/{multi_code}")
+    anon_client.get(f"/s/{multi_code}", headers=JSON)
     assert views(multi) == 1
 
 
 def post_share(client, ids, days="7", **kw):
-    return client.post("/share-links", data={"clip_ids": ids, "days": days}, follow_redirects=False, **kw)
+    return client.post("/share-links", data={"clip_ids": ids, "days": days}, headers=JSON, **kw)
 
 
 @pytest.mark.parametrize("case,status,fragment", [
@@ -243,34 +243,29 @@ def test_creation_validates_expiry_and_who_may_share(world):
     for days in (1, 7, 30):
         link, _ = link_to(world, own, days=str(days))
         assert abs((link.expires_at - utcnow()) - timedelta(days=days)) < timedelta(minutes=1)
-    assert post_share(world.ref, [own.id]).status_code == 303
+    assert post_share(world.ref, [own.id]).status_code == 201
     assert post_share(world.ref, [own.id, foreign.id]).status_code == 403
-    assert post_share(world.admin, [own.id, foreign.id, own.id]).status_code == 303
+    assert post_share(world.admin, [own.id, foreign.id, own.id]).status_code == 201
     newest = world.db.scalars(select(ShareLink).order_by(ShareLink.id.desc())).first()
     assert [i.clip_id for i in newest.items] == [own.id, foreign.id] and [i.position for i in newest.items] == [1, 2]
 
 
-def test_code_is_shown_once_and_never_in_the_redirect_url(world, anon_client):
+def test_code_is_returned_once_in_the_response_and_never_in_a_url_or_cookie(world, anon_client):
     clip = world.clip()
     r = post_share(world.coach, [clip.id], "30")
-    assert r.status_code == 303 and r.headers["location"] == "/share-links/created"
-    cookie = r.headers["set-cookie"]
-    assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Path=/share-links" in cookie
-    assert r.headers["cache-control"] == "no-store"
-    page = world.coach.get("/share-links/created")
-    code = re.search(r'value="http://testserver/s/([A-Za-z0-9_-]{43})"', page.text).group(1)
-    assert page.headers["cache-control"] == "no-store" and "pobranych plików" in page.text
-    assert "Max-Age=0" in page.headers["set-cookie"] and anon_client.get(f"/s/{code}").status_code == 200
-    again = world.coach.get("/share-links/created")
-    assert code not in again.text and "tylko raz" in again.text
-    world.other.cookies.set("refclips_share", f"{world.db.scalar(select(ShareLink.id))}.{code}", path="/share-links")
-    assert code not in world.other.get("/share-links/created").text
+    assert r.status_code == 201 and "location" not in r.headers and "set-cookie" not in r.headers
+    assert r.headers["cache-control"] == "no-store" and r.headers["referrer-policy"] == "no-referrer"
+    match = re.fullmatch(r"http://testserver/s/([A-Za-z0-9_-]{43})", r.json()["url"])
+    code = match.group(1)
+    assert anon_client.get(f"/s/{code}", headers=JSON).status_code == 200
+    link = world.db.scalar(select(ShareLink))
+    assert link.token_hash == hash_token(code)
 
 
 def test_public_url_uses_configured_address(world, monkeypatch):
     monkeypatch.setattr(config, "PUBLIC_URL", "https://klipy.example.pl")
-    post_share(world.coach, [world.clip().id])
-    assert re.search(r'value="https://klipy\.example\.pl/s/[A-Za-z0-9_-]{43}"', world.coach.get("/share-links/created").text)
+    url = post_share(world.coach, [world.clip().id]).json()["url"]
+    assert re.fullmatch(r"https://klipy\.example\.pl/s/[A-Za-z0-9_-]{43}", url)
 
 
 def test_revoke_rules_and_clip_page_lists_active_links(world, anon_client):
@@ -279,36 +274,45 @@ def test_revoke_rules_and_clip_page_lists_active_links(world, anon_client):
     by_ref, ref_code = link_to(world, clip, user=world.ref_user)
     expired, _ = link_to(world, clip)
     expired.expires_at = utcnow() - timedelta(days=1)
-    anon_client.get(f"/s/{code}")
+    anon_client.get(f"/s/{code}", headers=JSON)
     world.db.commit()
-    page = world.coach.get(f"/clips/{clip.id}").text
-    assert page.count("Unieważnij") == 1 and "Aktywne linki (2)" in page and "wejść: <strong>1</strong>" in page
-    assert f"/share-links/{mine.id}/revoke" in page and f"/share-links/{by_ref.id}/revoke" not in page
-    assert f"/share-links/{by_ref.id}/revoke" in world.admin.get(f"/clips/{clip.id}").text
-    assert code not in page and "Utwórz link" in page
-    assert world.other.post(f"/share-links/{mine.id}/revoke").status_code == 403
-    assert world.ref.post(f"/share-links/{mine.id}/revoke").status_code == 403
-    assert anon_client.post(f"/share-links/{mine.id}/revoke").status_code == 401
-    assert anon_client.get(f"/s/{code}").status_code == 200
-    r = world.coach.post(f"/share-links/{mine.id}/revoke", data={"clip_id": str(clip.id)}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == f"/clips/{clip.id}"
-    assert world.admin.post(f"/share-links/{by_ref.id}/revoke", follow_redirects=False).headers["location"] == "/clips"
-    assert [anon_client.get(f"/s/{c}").status_code for c in (code, ref_code)] == [404, 404]
-    assert "Brak aktywnych linków" in world.coach.get(f"/clips/{clip.id}").text
-    assert world.coach.post(f"/share-links/{mine.id}/revoke", follow_redirects=False).status_code == 303
+
+    def sharing(client):
+        r = client.get(f"/api/frontend/clips/{clip.id}")
+        return r, r.json()["sharing"]
+
+    r, listed = sharing(world.coach)
+    assert {(link["id"], link["views"], link["can_revoke"]) for link in listed["links"]} == {
+        (mine.id, 1, True), (by_ref.id, 0, False)}
+    assert listed["can_create"] is True and code not in r.text and ref_code not in r.text
+    assert {(link["id"], link["can_revoke"]) for link in sharing(world.admin)[1]["links"]} == {
+        (mine.id, True), (by_ref.id, True)}
+    assert world.other.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 403
+    assert world.ref.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 403
+    assert anon_client.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 401
+    assert anon_client.get(f"/s/{code}", headers=JSON).status_code == 200
+    assert world.coach.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 204
+    assert world.admin.post(f"/share-links/{by_ref.id}/revoke", headers=JSON).status_code == 204
+    assert [anon_client.get(f"/s/{c}", headers=JSON).status_code for c in (code, ref_code)] == [404, 404]
+    assert sharing(world.coach)[1]["links"] == []
+    assert world.coach.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 204
 
 
 def test_share_controls_appear_only_where_the_user_may_share(world):
     own, foreign = world.clip(author=world.ref_user, t=1), world.clip(author=world.coach_user, t=2)
     pending = world.clip(author=world.ref_user, status="queued", file=False, t=3)
-    assert 'id="clip-share"' in world.ref.get(f"/clips/{own.id}").text
-    assert 'id="clip-share"' not in world.ref.get(f"/clips/{foreign.id}").text
-    assert "Link można utworzyć po wycięciu" in world.ref.get(f"/clips/{pending.id}").text
-    for url in ("/clips", f"/matches/{world.match.id}"):
-        ref_page, coach_page = world.ref.get(url).text, world.coach.get(url).text
-        assert ref_page.count('class="share-check"') == 1 and f'value="{own.id}"' in ref_page
-        assert coach_page.count('class="share-check"') == 2 and "Udostępnij zaznaczone" in coach_page
-    assert 'id="share-form"' in world.ref.get("/clips").text
+    detail = lambda client, clip: client.get(f"/api/frontend/clips/{clip.id}").json()["sharing"]  # noqa: E731
+    assert detail(world.ref, own)["can_create"] is True
+    assert detail(world.ref, foreign) is None
+    assert detail(world.ref, pending)["can_create"] is False  # the link can be created after the cut
+    lists = {
+        "/api/frontend/clips": lambda data: data["items"],
+        f"/api/frontend/matches/{world.match.id}": lambda data: data["clips"]["items"],
+    }
+    for url, items in lists.items():
+        ref_ids = {c["id"] for c in items(world.ref.get(url).json()) if c["shareable"]}
+        coach_ids = {c["id"] for c in items(world.coach.get(url).json()) if c["shareable"]}
+        assert ref_ids == {own.id} and coach_ids == {own.id, foreign.id}, url
 
 
 def tmp_files():
