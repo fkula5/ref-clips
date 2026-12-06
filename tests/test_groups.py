@@ -7,7 +7,7 @@ from sqlalchemy import event, select
 
 from app import config, groups, match_list, notify
 from app.db import engine
-from app.models import Clip, GroupMember, Match, Notification, Rating, TrainingGroup, User, Video
+from app.models import Clip, GroupMember, Notification, Rating, TrainingGroup, User, Video
 from tests.helpers import JSON, make_match, make_ready_video, make_user
 
 NOW = datetime(2026, 11, 11, 12, 0)
