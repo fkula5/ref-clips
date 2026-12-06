@@ -54,6 +54,33 @@ def test_target_of_a_created_object_comes_from_the_redirect_location():
     assert audit._target("/matches/{match_id}", {"match_id": "3"}, "/matches/9") == "match 3"
 
 
+JSON = {"Accept": "application/json"}
+MATCH_FORM = {"date": "2026-10-28", "level": "II liga", "team_a_name": "Legia", "team_b_name": "Wisła",
+              "cc_name": "Anna Nowak", "u1_name": "Ewa Nowak"}
+
+
+@pytest.mark.parametrize("roles, path, data, action, kind", [
+    (("coach",), "/matches", MATCH_FORM, "match.create", "match"),
+    (("coach",), "/groups", {"name": "Grupa A"}, "group.create", "group"),
+    (("coach",), "/sets", {"name": "Zestaw A"}, "set.create", "set"),
+    (("referee",), "/self-assessments/new", {}, "self_assessment.create_external", "self_assessment"),
+])
+def test_json_create_gives_the_audit_the_new_object(make_client, db, roles, path, data, action, kind):
+    user_client, _ = make_client(*roles)
+    r = user_client.post(path, data=data, headers=JSON)
+    assert r.is_success
+    (event,) = events(db, action=action)
+    assert event.target == f"{kind} {r.json()['id']}"
+
+
+def test_json_sheet_create_keeps_the_match_as_target(make_client, db):
+    coach, user = make_client("coach")
+    match = make_match(db, created_by=user)
+    assert coach.post(f"/matches/{match.id}/sheets", headers=JSON).is_success
+    (event,) = events(db, action="sheet.create")
+    assert event.target == f"match {match.id}"
+
+
 def test_unknown_mutating_route_falls_back_to_method_and_template(monkeypatch, client, db):
     monkeypatch.delitem(audit.LABELS, ("POST", "/matches/{match_id}/delete"))
     match = make_match(db)

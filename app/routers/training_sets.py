@@ -59,7 +59,9 @@ def create_set(db: Session = Depends(get_db), user: User = require(permissions.c
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from exc
     db.commit()
-    return _result(id=training_set.id)
+    response = _result(id=training_set.id)
+    response.headers["Location"] = f"/sets/{training_set.id}"  # the audit log takes the new set from it
+    return response
 
 
 @router.get("/sets/{set_id}")

@@ -106,7 +106,7 @@ def create_match(db: Session = Depends(get_db), user: User = require(permissions
         return _form_response(db, user, None, form, str(exc), exc.status_code)
     db.add(match)
     db.commit()
-    return JSONResponse({"id": match.id}, status_code=201)
+    return JSONResponse({"id": match.id}, status_code=201, headers={"Location": f"/matches/{match.id}"})
 
 
 @router.get("/matches/{match_id}/edit")
