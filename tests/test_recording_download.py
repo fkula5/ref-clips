@@ -4,7 +4,7 @@ import pytest
 
 from app import services
 from app.storage import storage
-from tests.helpers import make_match, make_ready_video
+from tests.helpers import JSON, make_match, make_ready_video
 
 CONTENT = b"fakevideo-bytes"
 
@@ -37,8 +37,8 @@ def test_who_may_download(world, who, status):
 
 
 def test_anonymous_is_refused(world, anon_client):
-    r = anon_client.get(url(world), follow_redirects=False)
-    assert r.status_code in (303, 401) and not r.content.startswith(CONTENT)
+    r = anon_client.get(url(world), headers=JSON, follow_redirects=False)
+    assert r.status_code == 401 and not r.content.startswith(CONTENT)
 
 
 def test_unknown_video_is_404(world):
@@ -91,41 +91,33 @@ def test_filename_has_no_referee_names_and_keeps_long_parts_short(world):
     assert len(name) < 100 and name.isascii()
 
 
-def panel(client, world):
-    r = client.get(f"/matches/{world.match.id}/videos-panel")
+def recording(client, world) -> dict:
+    r = client.get(f"/api/frontend/matches/{world.match.id}")
     assert r.status_code == 200
-    return r.text
+    (video,) = r.json()["videos"]
+    return video
 
 
-def test_link_is_shown_only_to_those_who_may_download(world):
-    link = f'href="/videos/{world.video.id}/download"'
+def test_download_is_offered_only_to_those_who_may_download(world):
     for who in ("crew", "coach", "admin"):
-        text = panel(getattr(world, who), world)
-        assert link in text and " download>" in text
-        assert "Pobierz nagranie" in text and "720p" in text and "15 B" in text
+        video = recording(getattr(world, who), world)
+        assert video["can_download"] is True and video["download_bytes"] == len(CONTENT)
     for who in ("outsider", "plain"):
-        text = panel(getattr(world, who), world)
-        assert link not in text and "Pobierz nagranie" not in text and "720p" not in text
+        assert recording(getattr(world, who), world)["can_download"] is False
 
 
-def test_link_is_also_on_the_match_page(world):
-    assert f'href="/videos/{world.video.id}/download"' in world.crew.get(f"/matches/{world.match.id}").text
-    assert f'href="/videos/{world.video.id}/download"' not in world.outsider.get(f"/matches/{world.match.id}").text
-
-
-def test_no_link_while_the_recording_is_not_downloadable(world):
-    link = f'href="/videos/{world.video.id}/download"'
+def test_no_download_while_the_recording_is_not_downloadable(world):
     world.video.status = "processing"
     world.db.commit()
-    assert link not in panel(world.coach, world)
+    assert recording(world.coach, world)["can_download"] is False
     world.video.status = "ready"
     world.video.purged_at = world.video.created_at
     world.db.commit()
-    assert link not in panel(world.coach, world)
+    assert recording(world.coach, world)["can_download"] is False
 
 
 def test_size_is_left_out_when_unknown(world):
     world.video.proxy_bytes = None
     world.db.commit()
-    text = panel(world.coach, world)
-    assert "Pobierz nagranie</a>" in text
+    video = recording(world.coach, world)
+    assert video["can_download"] is True and video["download_bytes"] is None
