@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ heading }} · refclips</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page-bg: #f8f2ef; --surface: #fffcfa; --surface-border: #e2d3cf;
+      --text-strong: #381e23; --text-body: #473034; --text-error: #912e36; --surface-error: #fcebed;
+      --action: #a83e0f; --action-text: #fff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page-bg: #1c1416; --surface: #2a1c21; --surface-border: #61454d;
+        --text-strong: #fff1ec; --text-body: #efdfda; --text-error: #ffc1c5; --surface-error: #4d2a2e;
+        --action: #ffac79; --action-text: #391b14;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
+      font: 16px/1.5 Inter, "Segoe UI", Arial, sans-serif; color: var(--text-body); background: var(--page-bg);
+    }
+    main {
+      width: min(100%, 480px); padding: 24px; border: 1px solid var(--surface-border);
+      border-radius: 16px; background: var(--surface);
+    }
+    .brand { margin: 0 0 16px; font-weight: 700; color: var(--text-strong); }
+    h1 { margin: 0 0 12px; font-size: 1.5rem; line-height: 1.25; color: var(--text-strong); }
+    .message { margin: 0 0 20px; padding: 10px 12px; border-radius: 8px; color: var(--text-error); background: var(--surface-error); }
+    .action {
+      display: inline-flex; align-items: center; min-height: 44px; padding: 0 20px; border-radius: 12px;
+      font-weight: 600; text-decoration: none; color: var(--action-text); background: var(--action);
+    }
+    .action:focus-visible { outline: 3px solid var(--text-strong); outline-offset: 2px; }
+  </style>
+</head>
+<body>
+<main>
+  <p class="brand">refclips</p>
+  <h1>{{ heading }}</h1>
+  <p class="message" role="alert">{{ message }}</p>
+  <a class="action" href="/matches">Wróć do aplikacji</a>
+</main>
+</body>
+</html>

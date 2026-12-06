@@ -195,3 +195,21 @@ def test_classic_only_pages_redirect_to_the_vue_pages_on_the_vue_host_only(hosts
     classic_page = seen["/groups/new?view=classic"]
     assert classic_page["status"] == 200 and "<form" in classic_page["text"]
     assert hosts_run[CLASSIC]["user"]["/groups/new"]["status"] == 200
+
+
+def test_error_pages_on_the_vue_host_are_standalone_and_lead_back_to_the_app(hosts_run):
+    for who in ("user", "anon", "form"):
+        page = hosts_run[V2]["errors"][who]
+        assert page["status"] == 404 and page["type"].startswith("text/html"), who
+        assert "Nie znaleziono" in page["text"] and 'href="/matches">Wróć do aplikacji</a>' in page["text"], who
+        assert "prefers-color-scheme: dark" in page["text"] and "<link" not in page["text"], who
+        assert "/static/" not in page["text"] and "view=classic" not in page["text"] and "/login" not in page["text"], who
+    assert hosts_run[V2]["errors"]["json"]["type"].startswith("application/json")
+
+
+def test_error_pages_on_the_classic_host_keep_the_classic_layout(hosts_run):
+    for who in ("user", "anon"):
+        page = hosts_run[CLASSIC]["errors"][who]
+        assert page["status"] == 404 and "Nie znaleziono" in page["text"], who
+        assert "Wróć do aplikacji" not in page["text"] and "/static/" in page["text"], who
+    assert "Lista meczów" in hosts_run[CLASSIC]["errors"]["user"]["text"]

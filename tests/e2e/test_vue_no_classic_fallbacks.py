@@ -40,3 +40,15 @@ def test_classic_only_addresses_land_on_the_vue_page(vue_ui, vue_server):
     expect(page).to_have_url(re.compile(rf"/matches/{match_id}$"))
     expect(page.get_by_role("heading", level=1)).to_be_visible()
     expect(page.locator("form[action$='/delete']")).to_have_count(0)
+
+
+def test_server_error_page_has_no_classic_menu_and_leads_back_to_the_app(vue_ui):
+    vue_ui.allow(r"status of 404")  # the document itself
+    page = vue_ui.page("admin", viewport={"width": 1280, "height": 800})
+    response = page.goto("/clips/999999/file")
+    assert response is not None and response.status == 404
+    expect(page.get_by_role("heading", level=1, name="Nie znaleziono")).to_be_visible()
+    assert page.locator("nav, a[href*='classic'], a[href='/']").count() == 0
+    page.get_by_role("link", name="Wróć do aplikacji").click()
+    expect(page).to_have_url(re.compile(r"/matches$"))
+    expect(page.get_by_role("heading", level=1, name="Mecze")).to_be_visible()

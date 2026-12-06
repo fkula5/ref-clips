@@ -58,6 +58,11 @@ def main():
                                       db.query(AuditEvent).filter(AuditEvent.action == "view.classic").order_by(AuditEvent.id)]
             db.query(AuditEvent).delete()
             db.commit()
+        seen["errors"] = {"user": snapshot(user.get("/no-such-page", headers=HTML, follow_redirects=False)),
+                          "anon": snapshot(anon.get("/no-such-page", headers=HTML, follow_redirects=False)),
+                          "json": snapshot(user.get("/no-such-page", headers={"Accept": "application/json"},
+                                                    follow_redirects=False)),
+                          "form": snapshot(user.post("/no-such-page", headers=HTML, follow_redirects=False))}
         seen["hx"] = snapshot(anon.get("/clips", headers={**HTML, "HX-Request": "true"}, follow_redirects=False))
         seen["json_session"] = snapshot(anon.get("/api/frontend/session", follow_redirects=False))
         seen["json_share"] = snapshot(anon.get("/s/abc", headers={"Accept": "application/json"}, follow_redirects=False))
