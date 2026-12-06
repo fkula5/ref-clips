@@ -194,7 +194,7 @@ def test_csrf_missing_or_wrong_token_is_rejected(make_client, db):
     url = f"/matches/{match.id}/delete"
     assert client.post(url, headers=JSON).status_code == 403
     assert client.post(url, headers={**JSON, "X-CSRF-Token": "zly-token"}).status_code == 403
-    assert client.post(url, headers=JSON, data={"csrf_token": "zly-token"}).status_code == 403
+    assert client.post(url, headers=JSON, data={"csrf_token": good}).status_code == 403  # only the header counts
     assert client.post("/api/videos/1/marks", json={"time_sec": 1}).status_code == 403
     assert db.get(type(match), match.id) is not None
     assert client.post(url, headers={**JSON, "X-CSRF-Token": good}).status_code == 204

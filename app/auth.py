@@ -11,7 +11,6 @@ from app.db import get_db
 from app.models import User
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
-FORM_TYPES = ("application/x-www-form-urlencoded", "multipart/form-data")
 
 
 def client_ip(request: Request) -> str:
@@ -93,21 +92,10 @@ def attach_user_if_missing(request: Request, db: Session) -> None:
         request.state.session = session
 
 
-async def _supplied_csrf(request: Request) -> str | None:
-    """The body is read only for forms, so raw file uploads must send the header."""
-    supplied = request.headers.get("x-csrf-token")
-    if supplied:
-        return supplied
-    if request.headers.get("content-type", "").startswith(FORM_TYPES):
-        value = (await request.form()).get("csrf_token")
-        return value if isinstance(value, str) else None
-    return None
-
-
 async def csrf_protect(request: Request, _user: User = Depends(current_user)) -> None:
     if request.method in SAFE_METHODS:
         return
-    supplied = await _supplied_csrf(request)
+    supplied = request.headers.get("x-csrf-token")
     if not supplied or not security.tokens_equal(supplied, request.state.session.csrf_token):
         raise HTTPException(403, "Nieprawidłowy token CSRF — odśwież stronę i spróbuj ponownie")
 
@@ -117,7 +105,7 @@ async def csrf_anonymous(request: Request) -> None:
     if request.method in SAFE_METHODS:
         return
     cookie = request.cookies.get(config.CSRF_COOKIE)
-    supplied = await _supplied_csrf(request)
+    supplied = request.headers.get("x-csrf-token")
     if not cookie or not supplied or not security.tokens_equal(supplied, cookie):
         raise HTTPException(403, "Nieprawidłowy token CSRF — odśwież stronę i spróbuj ponownie")
 

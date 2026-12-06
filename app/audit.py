@@ -31,7 +31,6 @@ MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 LABELS: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/forgot-password"): ("auth.reset_request", "Prośba o reset hasła"),
     ("POST", "/set-password/{token}"): ("auth.password_set", "Ustawienie hasła"),
-    ("POST", "/logout"): ("auth.logout", "Wylogowanie"),
     ("POST", "/api/frontend/login"): ("auth.login_attempt", "Próba logowania"),
     ("POST", "/api/frontend/logout"): ("auth.logout", "Wylogowanie"),
     ("POST", "/unsubscribe/{token}"): ("settings.unsubscribe", "Wypisanie z powiadomień e-mail"),

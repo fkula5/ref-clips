@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
 from app import accounts, audit, auth, config, password_reset
@@ -43,14 +43,6 @@ def forgot_password(request: Request, background: BackgroundTasks, db: Session =
     if pending is not None:
         background.add_task(password_reset.deliver, pending)
     return neutral
-
-
-@router.post("/logout")
-def logout(request: Request, db: Session = Depends(get_db)):
-    accounts.end_session(db, request.cookies.get(config.SESSION_COOKIE))
-    response = RedirectResponse("/login", status_code=303)
-    auth.clear_session_cookie(response)
-    return response
 
 
 def _token_page(**context):
