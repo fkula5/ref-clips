@@ -31,7 +31,8 @@ def test_an_api_response_carries_the_policy(client):
 
 
 def test_the_standalone_error_page_carries_the_policy(anon_client):
-    r = anon_client.get("/no/such/page", headers=HTML)
+    # A file-shaped path: other unknown paths get the Vue shell and its own not-found page.
+    r = anon_client.get("/no/such/file", headers=HTML)
     assert r.status_code == 404 and "Nie ma takiej strony" in r.text
     assert r.headers["content-security-policy"] == POLICY
     assert "<script" not in r.text
