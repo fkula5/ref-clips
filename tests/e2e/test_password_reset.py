@@ -8,7 +8,7 @@ from playwright.sync_api import expect
 
 from app import accounts
 from tests.e2e.conftest import login
-from tests.e2e.support import PASSWORD
+from tests.e2e.support import PASSWORD, wait_until
 
 NEUTRAL = "Jeśli konto o tym adresie istnieje, wysłaliśmy na nie link do ustawienia nowego hasła. Link jest ważny 60 minut."
 
@@ -49,6 +49,7 @@ def test_mailed_link_sets_a_new_password_and_it_works_once(ui):
     page.get_by_role("button", name="Wyślij link").click()
     expect(page.locator(".banner.ok")).to_have_text(NEUTRAL)
 
+    wait_until(page, lambda: len(ui.server.outbox()) > before, message="mail z linkiem nie dotarł")  # sent in the background
     files = ui.server.outbox()
     assert len(files) == before + 1
     message = message_from_bytes(files[-1].read_bytes(), policy=policy.default)
