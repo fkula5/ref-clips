@@ -192,3 +192,72 @@ def test_cancelling_the_current_upload_removes_it_from_the_server(vue_ui):
     expect(page.get_by_role("button", name="Prześlij nagranie")).to_be_enabled()
     assert video_of(vue_ui, match_id) is None
     assert not list((vue_ui.server.data_dir / "uploads").glob("tus-*.part"))
+
+
+def test_a_second_upload_by_the_same_user_is_refused_and_the_previous_one_can_be_cancelled(vue_ui, tmp_path):
+    vue_ui.allow(r"ERR_CONNECTION_RESET|status of 409")
+    first, match_id = open_match(vue_ui)
+    state = {"patches": 0, "block": False}
+    drop_after(first, state, 2)
+    choose_file(first, vue_ui)
+    first.get_by_role("button", name="Prześlij nagranie").click()
+    wait_until(first, lambda: state["block"], message="upload nie doszedł do zerwania")
+    assert uploads_left(vue_ui, match_id)
+
+    other_file = tmp_path / "inny-plik.mp4"
+    other_file.write_bytes(vue_ui.server.sample.read_bytes()[:700_000])
+    second = vue_ui.page("admin")
+    second.goto(f"/matches/{match_id}")
+    second.get_by_label("Pliki wideo").set_input_files(str(other_file))
+    second.get_by_role("button", name="Prześlij nagranie").click()
+    expect(second.get_by_role("alert")).to_contain_text("Masz niedokończone wgrywanie pliku")
+    cancel = second.get_by_role("button", name="Anuluj poprzednie przesyłanie")
+    cancel.click()
+    second.get_by_role("dialog").get_by_role("button", name="Anuluj przesyłanie").click()
+    expect(second.get_by_text("Poprzednie przesyłanie zostało anulowane.")).to_be_visible()
+    expect(cancel).to_have_count(0)
+    wait_until(second, lambda: not uploads_left(vue_ui, match_id), message="poprzednia sesja nie została usunięta")
+
+
+def test_two_files_chosen_at_once_are_sent_one_after_another_with_separate_declarations(vue_ui, tmp_path):
+    page, match_id = open_match(vue_ui)
+    second_file = tmp_path / "druga-kwarta.mp4"
+    second_file.write_bytes(vue_ui.server.sample.read_bytes())
+    page.get_by_label("Pliki wideo").set_input_files([str(vue_ui.server.sample), str(second_file)])
+    expect(page.get_by_text(f"Teraz przesyłasz {vue_ui.server.sample.name}.")).to_be_visible()
+
+    def declare(quarter: str) -> None:
+        page.get_by_label("Kwarty w pliku").click()
+        page.get_by_role("option", name=quarter, exact=True).click()
+        page.keyboard.press("Escape")
+
+    declare("Q1")
+    page.get_by_role("button", name="Prześlij nagranie").click()
+    expect(page.get_by_text(f"{vue_ui.server.sample.name}: nagranie przesłane")).to_be_visible(timeout=60_000)
+    expect(page.get_by_text(f"Teraz przesyłasz")).to_have_count(0)  # the second file is the only one left
+    expect(page.get_by_text("druga-kwarta.mp4")).to_be_visible()
+    declare("Q2")
+    page.get_by_role("button", name="Prześlij nagranie").click()
+    expect(page.get_by_text("druga-kwarta.mp4: nagranie przesłane")).to_be_visible(timeout=60_000)
+
+    items = page.locator(".recording-row")
+    expect(items).to_have_count(2, timeout=60_000)
+    expect(items.filter(has_text="zawiera: Q1")).to_have_count(1)
+    expect(items.filter(has_text="zawiera: Q2")).to_have_count(1)
+    # a one-quarter file gets its start marker (0:00) at once, so there is nothing left to mark
+    expect(page.get_by_text("Ustaw początki kwart")).to_have_count(0)
+    expect(page.get_by_text("Konwersja:")).to_have_count(0, timeout=120_000)
+
+
+def test_a_file_that_does_not_fit_now_is_flagged_before_sending(vue_ui):
+    page, match_id = open_match(vue_ui)
+    page.route("**/api/upload-space", lambda route: route.fulfill(json={
+        "max_bytes": 6 * 1024 ** 3, "acceptable_bytes": 1000, "acceptable_label": "0 GB",
+        "note": "Na serwerze brakuje teraz miejsca na nowe nagranie — spróbuj później.", "active": None}))
+    page.get_by_label("Pliki wideo").set_input_files(str(vue_ui.server.sample))
+    expect(page.get_by_role("status").filter(has_text="na serwerze zmieści się teraz plik do 0 GB")).to_be_visible()
+    page.get_by_role("button", name="Prześlij nagranie").click()
+    expect(page.get_by_role("alert")).to_contain_text("na serwerze zmieści się teraz plik do 0 GB")
+    expect(page.get_by_role("progressbar")).to_have_count(0)
+    assert not uploads_left(vue_ui, match_id)
+    assert video_of(vue_ui, match_id) is None
