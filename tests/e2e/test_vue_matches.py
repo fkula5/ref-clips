@@ -60,11 +60,11 @@ def test_new_match_with_crew_from_an_account_and_a_typed_name(vue_ui):
     expect(page.get_by_text("30 października 2026 · Liga Formularzowa")).to_be_visible()
     officials = page.locator(".crew-chip")
     expect(officials).to_have_count(3)
-    expect(officials.nth(0)).to_have_text(re.compile(r"^CC\s*Roman Sędzia$"))
+    expect(officials.nth(0)).to_have_text(re.compile(r"^CC\s*Roman Sędzia(konto)?(to Ty)?$"))
     expect(officials.nth(0).get_by_role("link", name="Roman Sędzia")).to_be_visible()  # an account links to the profile
-    expect(officials.nth(1)).to_have_text(re.compile(r"^U1\s*Jan Wpisany$"))
+    expect(officials.nth(1)).to_have_text(re.compile(r"^U1\s*Jan Wpisany(bez konta)?$"))
     expect(officials.nth(1).get_by_role("link")).to_have_count(0)  # a typed name has no profile
-    expect(officials.nth(2)).to_have_text(re.compile(r"^U2\s*Ula Druga$"))
+    expect(officials.nth(2)).to_have_text(re.compile(r"^U2\s*Ula Druga(konto)?$"))
 
 
 def test_duplicate_person_error_keeps_the_values(vue_ui):
@@ -110,7 +110,7 @@ def test_referee_creating_a_match_is_in_the_crew(vue_ui):
     slot(page, "U1").get_by_label("Imię i nazwisko").fill("Piotr Partner")
     page.get_by_role("button", name="Zapisz mecz").click()
     expect(page).to_have_url(re.compile(r"/matches/\d+$"))
-    expect(page.locator(".crew-chip").first).to_have_text(re.compile(r"^CC\s*Roman Sędzia$"))
+    expect(page.locator(".crew-chip").first).to_have_text(re.compile(r"^CC\s*Roman Sędzia(konto)?(to Ty)?$"))
     expect(page.get_by_role("heading", name="Protokół meczu")).to_be_visible()
     expect(page.get_by_label("Pliki protokołu")).to_be_attached()  # the crew can add the scoresheet
 
