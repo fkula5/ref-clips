@@ -6,13 +6,17 @@ import pytest
 from sqlalchemy import select
 
 from app import config, digest, groups, retention, standalone, uploads, worker
-from app.models import (AuditEvent, Clip, GroupMember, Job, Match, Notification, UploadRejection, UploadSession,
+from app.models import (AuditEvent, Clip, GroupMember, Job, League, Match, Notification, UploadRejection, UploadSession,
                         Video)
 from app.storage import storage
 from app.timeutil import utcnow
 from tests.conftest import needs_ffmpeg
 from tests.helpers import category_named, make_match, make_ready_video, make_standalone_clip, tus_create, tus_patch
 from tests.test_video import _make_source
+
+
+JSON = {"Accept": "application/json"}
+API = "/api/frontend"
 
 
 def meta(db, **over):
@@ -61,26 +65,28 @@ def users(world):
 @pytest.mark.parametrize("who,allowed", [("admin", True), ("coach", True), ("referee", True), ("plain", False)])
 def test_who_may_add_a_clip_without_a_match(world, db, who, allowed):
     client = world[who][0]
-    assert client.get("/clips/new").status_code == (200 if allowed else 403)
+    assert client.get("/clips/new", headers=JSON).status_code == (200 if allowed else 403)
     assert start(client, db).status_code == (201 if allowed else 403)
     assert (db.scalar(select(UploadSession)) is not None) is allowed
 
 
 def test_anonymous_cannot_add(anon_client, db):
-    assert anon_client.get("/clips/new", follow_redirects=False).status_code == 303
+    assert anon_client.get("/clips/new", headers=JSON).status_code == 401
     assert start(anon_client, db).status_code == 401
 
 
-def test_the_add_form_and_buttons(world, db):
-    page = world["referee"][0].get("/clips/new").text
-    assert "Dodaj klip bez meczu" in page and 'data-standalone="1"' in page and "II liga" in page
-    for label in ("CC (pierwszy)", "cała obsada", "Konto sędziego", "Kategoria", "Opis"):
-        assert label in page
-    # a referee is preselected as the referee in the clip
-    assert re.search(r'<option value="\d+" selected>Adam Sędzia', page)
-    assert 'id="add-standalone"' in world["coach"][0].get("/clips").text
-    assert "/clips/new" in world["coach"][0].get("/").text
-    assert 'id="add-standalone"' not in world["plain"][0].get("/clips").text
+def test_the_add_form_offers_the_function_labels_and_a_preselected_referee(world, db):
+    data = world["referee"][0].get("/clips/new", headers=JSON).json()
+    assert [f["label"] for f in data["functions"]] == ["CC (pierwszy)", "U1 (drugi)", "U2 (trzeci)", "cała obsada"]
+    assert data["levels"] == [{"value": "II liga", "label": "II liga"}]
+    assert data["values"]["referee_user"] == str(users(world)["referee"].id)
+    assert world["coach"][0].get("/clips/new", headers=JSON).json()["values"]["referee_user"] == ""
+
+
+def test_the_session_tells_who_may_add_a_clip_without_a_match(world):
+    for who, allowed in (("admin", True), ("coach", True), ("referee", True), ("plain", False)):
+        user = world[who][0].get(f"{API}/session").json()["user"]
+        assert user["can_add_standalone_clip"] is allowed, who
 
 
 # --- validation ------------------------------------------------------------------------------------------
@@ -241,8 +247,8 @@ def test_upload_conversion_and_clip_page(world, db, tmp_path):
     assert [t.code for t in clip.tags] == ["DW"] and clip.description.startswith("Trening")
     assert clip.official.function == "CC" and clip.official.user_id == ref_user.id and not clip.whole_team
     assert clip.match.level == "II liga" and clip.match.created_by == ref_user.id
-    page = referee.get(f"/clips/{clip.id}").text
-    assert "Trwa konwersja klipu" in page and "bez meczu" in page
+    data = referee.get(f"{API}/clips/{clip.id}").json()
+    assert data["pending"] is True and data["standalone"] is True and data["stream_url"] is None
     run_worker()
     db.expire_all()
     clip = db.get(Clip, clip.id)
@@ -253,12 +259,10 @@ def test_upload_conversion_and_clip_page(world, db, tmp_path):
     assert 3.5 < vid_duration(storage.local_path(clip.clip_path)) < 4.5
     state = referee.get(url + "/clip").json()
     assert state == {"state": "ready", "clip_id": clip.id, "clip_url": f"/clips/{clip.id}"}
-    page = referee.get(f"/clips/{clip.id}").text
-    assert "II liga" in page and 'id="clip-video"' in page and "Pobierz MP4" in page
-    assert "II-liga_Sędzia_kroki_DW.mp4".replace("ę", "e") in page
-    assert f"/matches/{clip.match_id}" not in page and "wszystkie klipy meczu" not in page
-    assert "Poprzedni klip" not in page and "Kwarta" not in page
-    assert "Adam Sędzia" in page and "/referees/" in page
+    data = referee.get(f"{API}/clips/{clip.id}").json()
+    assert data["league"] == "II liga" and data["stream_url"] == f"/clips/{clip.id}/file?v=1" and data["pending"] is False
+    assert data["previous"] is None and data["next"] is None and data["recording"] is None and data["adjust"] is None
+    assert data["official"] == "CC · Adam Sędzia" and [t["code"] for t in data["tags"]] == ["DW"]
     dl = referee.get(f"/clips/{clip.id}/download")
     assert dl.status_code == 200 and "II-liga_Sedzia_kroki_DW.mp4" in dl.headers["content-disposition"]
     assert db.get(UploadSession, up.id) is not None  # the session stays until cleanup, like for recordings
@@ -291,7 +295,7 @@ def test_state_endpoint_reports_waiting_error_and_removal(world, db):
     assert client.get(url + "/clip").json() == {"state": "error", "clip_id": clip.id, "clip_url": f"/clips/{clip.id}",
                                                 "message": "boom"}
     uploads_clip = clip.id
-    world["admin"][0].post(f"/clips/{uploads_clip}/delete")
+    assert world["admin"][0].post(f"/clips/{uploads_clip}/delete", headers=JSON).status_code == 204
     assert client.get(url + "/clip").status_code == 404
 
 
@@ -302,36 +306,29 @@ def test_whole_crew_clip_flow(world, db, tmp_path):
     clip = db.scalar(select(Clip))
     assert clip.whole_team and clip.official_id is None and clip.match.officials == []
     run_worker()
-    page = world["coach"][0].get(f"/clips/{clip.id}").text
-    assert "cała obsada" in page
+    assert world["coach"][0].get(f"{API}/clips/{clip.id}").json()["official"] == "cała obsada"
     assert "II-liga_obsada_kroki.mp4" in world["coach"][0].get(f"/clips/{clip.id}/download").headers["content-disposition"]
 
 
 # --- the carrier never shows as a match ------------------------------------------------------------------
-
-def leaks(text, clip):
-    return [token for token in ("Klip bez meczu · II liga", f"/matches/{clip.match_id}\"", f"/matches/{clip.match_id}?",
-                                f"/videos/{clip.video_id}") if token in text]
-
 
 def test_carrier_is_in_no_match_list_or_filter(world, db):
     ref = users(world)["referee"]
     real = make_match(db, created_by=ref)
     clip = make_standalone_clip(db, ref)
     admin = world["admin"][0]
-    for url in ("/", "/?level=II+liga", f"/?person=u{ref.id}", "/?mine=1", "/?date_from=2000-01-01",
-                "/clips?match_id=" + str(real.id)):
-        page = admin.get(url).text
-        assert f'href="/matches/{clip.match_id}"' not in page, url
-    index = admin.get("/").text
-    assert f'href="/matches/{real.id}"' in index and index.count('href="/matches/') >= 1
+    for query in ("", "?level=II+liga", f"?person=u{ref.id}", "?mine=1", "?date_from=2000-01-01"):
+        data = admin.get(f"{API}/matches{query}").json()
+        assert [item["id"] for item in data["items"]] in ([real.id], []), query
+        assert clip.match_id not in [item["id"] for item in data["items"]], query
+    assert [item["id"] for item in admin.get(f"{API}/matches").json()["items"]] == [real.id]
     from app import match_list
     result = match_list.list_matches(db, match_list.parse_filters({}), ref.id)
     assert result.total == 1 and [r.match.id for r in result.rows] == [real.id]
     assert match_list.list_matches(db, match_list.parse_filters({"mine": "1"}), ref.id).total == 1
-    clips_page = admin.get("/clips").text
-    select_html = clips_page.split('name="match_id"', 1)[1].split("</select>", 1)[0]
-    assert str(real.id) in select_html and "bez meczu" not in select_html and f'value="{clip.match_id}"' not in select_html
+    options = admin.get(f"{API}/clips").json()["options"]["match_id"]
+    assert [o["value"] for o in options] == [str(real.id)]
+    assert not any("bez meczu" in o["label"] for o in options)
 
 
 def test_carrier_and_its_video_have_no_pages(world, db):
@@ -377,13 +374,14 @@ def test_admin_screens_do_not_present_the_carrier_as_a_match(world, db):
     clip.video.expires_at = utcnow()
     db.commit()
     admin = world["admin"][0]
-    page = admin.get("/admin/retention").text
-    assert "Klip bez meczu · II liga" in page and f'/matches/{clip.match_id}"' not in page
-    leagues_page = admin.get("/admin/leagues").text
-    assert "Klipy bez meczu" in leagues_page
-    r = admin.post("/admin/leagues/1/delete")
-    assert r.status_code == 409 and "klipach bez meczu (1)" in r.text
-    assert admin.get("/admin/activity").status_code == 200
+    retention_rows = admin.get("/admin/retention", headers=JSON).json()["items"]
+    row = next(item for item in retention_rows if item["id"] == clip.video_id)
+    assert row["match"] == "Klip bez meczu · II liga" and row["match_id"] is None
+    leagues = {item["name"]: item for item in admin.get("/admin/leagues", headers=JSON).json()["items"]}
+    assert leagues["II liga"]["clips"] == 1 and leagues["II liga"]["used"] == 0
+    r = admin.post(f"/admin/leagues/{db.scalar(select(League.id).where(League.name == 'II liga'))}/delete", headers=JSON)
+    assert r.status_code == 409 and "klipach bez meczu (1)" in r.json()["detail"]
+    assert admin.get("/admin/activity", headers=JSON).status_code == 200
 
 
 def test_activity_panel_names_pending_uploads_and_jobs_without_a_match_link(world, db):
@@ -395,8 +393,9 @@ def test_activity_panel_names_pending_uploads_and_jobs_without_a_match_link(worl
     row = snapshot["upload_rows"][0]
     assert row.match_id is None and row.match_title == "klip bez meczu"
     assert all(j.match_id is None and j.match_title == "Klip bez meczu · II liga" for j in snapshot["waiting_jobs"])
-    page = world["admin"][0].get("/admin/activity").text
-    assert "klip bez meczu" in page and "/matches/" not in re.sub(r'href="/matches/new"', "", page)
+    data = world["admin"][0].get("/admin/activity", headers=JSON).json()
+    assert [(u["match_id"], u["match"]) for u in data["uploads"]] == [(None, "klip bez meczu")]
+    assert data["jobs"] and all(j["match_id"] is None and j["match"] == "Klip bez meczu · II liga" for j in data["jobs"])
 
 
 def test_notifications_and_digest_do_not_announce_a_match(world, db, mailbox):
@@ -409,11 +408,11 @@ def test_notifications_and_digest_do_not_announce_a_match(world, db, mailbox):
     clip.described_at = utcnow()
     db.commit()
     assert coach.post(f"/clips/{clip.id}/rating", data={"verdict": "incorrect", "comment": "x"},
-                      follow_redirects=False).status_code == 303
+                      headers=JSON).status_code == 204
     note = db.scalar(select(Notification).where(Notification.recipient_id == ref_user.id))
     assert note.kind == "rating" and note.clip_id == clip.id
-    page = referee.get("/notifications").text
-    assert "w klipie bez meczu" in page and "w meczu" not in page
+    items = referee.get("/notifications", headers=JSON).json()["items"]
+    assert items[0]["context"] == "klip bez meczu" and items[0]["moment"] == ""
     since, until = utcnow().replace(year=utcnow().year - 1), utcnow().replace(year=utcnow().year + 1)
     result = digest.collect(db, coach_user, None, since, until, "https://klipy.example.pl")
     titles = [s.title for s in result.sections]
@@ -454,11 +453,9 @@ def test_referee_profile_shows_the_clip_but_not_a_fake_match(world, db):
     real = make_match(db, officials=(("CC", ref_user), ("U1", "Ktoś")), created_by=ref_user)
     make_ready_video(db, real)
     clip = make_standalone_clip(db, users(world)["coach"], referee=ref_user, description="Szkolenie")
-    page = world["coach"][0].get(f"/referees/{ref_user.id}?period=all").text
-    assert f'href="/clips/{clip.id}' in page and "bez meczu" in page
-    assert f'href="/matches/{clip.match_id}"' not in page
-    assert f'href="/matches/{real.id}"' in page
-    assert re.search(r"Mecze: <strong>1</strong>", page)
+    data = world["coach"][0].get(f"/referees/{ref_user.id}", params={"range": "all"}, headers=JSON).json()
+    assert [c["id"] for c in data["clips"]] == [clip.id] and data["clips"][0]["match"] == "Klip bez meczu · II liga"
+    assert [m["id"] for m in data["matches"]] == [real.id] and data["match_count"] == 1
     from app import referee_profile
     profile = referee_profile.build(db, ref_user, ref_user, "all", 1)
     assert profile.match_count == 1 and [r.match.id for r in profile.matches] == [real.id]
@@ -468,13 +465,14 @@ def test_referee_profile_shows_the_clip_but_not_a_fake_match(world, db):
 def test_typed_name_equal_to_an_account_name_counts_for_that_account(world, db):
     ref_user = users(world)["referee"]
     clip = make_standalone_clip(db, users(world)["coach"], referee="Adam Sędzia")
-    assert world["admin"][0].get(f"/clips?person=u{ref_user.id}").text.count(f"/clips/{clip.id}") >= 1
+    items = world["admin"][0].get(f"{API}/clips", params={"person": f"u{ref_user.id}"}).json()["items"]
+    assert [item["id"] for item in items] == [clip.id]
 
 
 def test_search_people_and_filters_offer_the_typed_referee(world, db):
     make_standalone_clip(db, users(world)["coach"], referee="Zofia Wpisana")
-    page = world["admin"][0].get("/clips").text
-    assert "Zofia Wpisana" in page
+    options = world["admin"][0].get(f"{API}/clips").json()["options"]["person"]
+    assert "Zofia Wpisana" in [o["label"] for o in options]
 
 
 # --- the clip list ---------------------------------------------------------------------------------------
@@ -488,24 +486,25 @@ def test_list_marker_source_filter_and_paging(world, db, monkeypatch):
     db.commit()
     alone = make_standalone_clip(db, ref, league="II liga", description="bez meczu opis")
     admin = world["admin"][0]
-    page = admin.get("/clips").text
-    assert f'href="/clips/{own.id}' in page and f'href="/clips/{alone.id}' in page
-    assert 'class="chip" title="Klip dodany bez meczu">bez meczu' in page and 'name="source"' in page
-    only = admin.get("/clips?source=standalone").text
-    assert f'href="/clips/{alone.id}' in only and f'href="/clips/{own.id}' not in only
-    from_matches = admin.get("/clips?source=match").text
-    assert f'href="/clips/{own.id}' in from_matches and f'href="/clips/{alone.id}' not in from_matches
-    assert 'value="standalone" selected' in only
-    assert f'href="/clips/{alone.id}' in admin.get("/clips?source=bzdura").text
+
+    def listing(query=""):
+        return admin.get(f"{API}/clips?{query}").json()
+
+    items = {item["id"]: item for item in listing()["items"]}
+    assert set(items) == {own.id, alone.id}
+    assert items[alone.id]["standalone"] is True and items[alone.id]["league"] == "II liga"
+    assert items[own.id]["standalone"] is False and items[own.id]["league"] is None
+    assert [i["value"] for i in listing()["options"]["source"]] == ["match", "standalone"]
+    assert [i["id"] for i in listing("source=standalone")["items"]] == [alone.id]
+    assert [i["id"] for i in listing("source=match")["items"]] == [own.id]
+    assert {i["id"] for i in listing("source=bzdura")["items"]} == {own.id, alone.id}
     # other filters combine with the source and keep paging
-    assert f'href="/clips/{alone.id}' in admin.get(f"/clips?source=standalone&category_id={alone.category_id}").text
-    assert f'href="/clips/{alone.id}' not in admin.get("/clips?source=standalone&described=0").text
+    assert [i["id"] for i in listing(f"source=standalone&category_id={alone.category_id}")["items"]] == [alone.id]
+    assert listing("source=standalone&described=0")["items"] == []
     monkeypatch.setattr(config, "CLIP_PAGE_SIZE", 1)
-    first = admin.get("/clips").text
-    assert "source=" not in first and "page=2" in first
-    paged = admin.get("/clips?source=standalone&page=1").text
-    assert f'href="/clips/{alone.id}' in paged
-    assert "source=standalone" in admin.get("/clips?source=standalone&page=1").text
+    assert listing()["pages"] == 2
+    paged = listing("source=standalone&page=1")
+    assert [i["id"] for i in paged["items"]] == [alone.id] and paged["pages"] == 1
 
 
 def test_period_filters_leave_out_clips_without_a_match(world, db):
@@ -513,7 +512,7 @@ def test_period_filters_leave_out_clips_without_a_match(world, db):
     alone = make_standalone_clip(db, ref)
     admin = world["admin"][0]
     for query in ("period=none", "period=Q1"):
-        assert f'href="/clips/{alone.id}' not in admin.get(f"/clips?{query}").text
+        assert alone.id not in [i["id"] for i in admin.get(f"{API}/clips?{query}").json()["items"]]
     from app import clip_list
     assert clip_list.parse_filters({"source": "standalone", "page": "2"}).query(page=2) == "source=standalone&page=2"
     assert clip_list.parse_filters({"source": "standalone"}).active
@@ -524,8 +523,12 @@ def test_since_filter_uses_the_day_the_clip_was_added(world, db):
     ref = users(world)["referee"]
     alone = make_standalone_clip(db, ref)
     admin = world["admin"][0]
-    assert f'href="/clips/{alone.id}' in admin.get(f"/clips?since={date.today() - timedelta(days=1)}").text
-    assert f'href="/clips/{alone.id}' not in admin.get(f"/clips?since={date.today() + timedelta(days=2)}").text
+
+    def ids(since):
+        return [i["id"] for i in admin.get(f"{API}/clips", params={"since": str(since)}).json()["items"]]
+
+    assert ids(date.today() - timedelta(days=1)) == [alone.id]
+    assert ids(date.today() + timedelta(days=2)) == []
 
 
 # --- ratings, comments, sets, sharing, downloads ---------------------------------------------------------
@@ -535,14 +538,16 @@ def test_rating_and_commenting_work_like_for_any_clip(world, db):
     clip = make_standalone_clip(db, users(world)["coach"], referee=ref_user)
     coach, referee, admin = world["coach"][0], world["referee"][0], world["admin"][0]
     assert coach.post(f"/clips/{clip.id}/rating", data={"verdict": "correct", "comment": "Dobra decyzja"},
-                      follow_redirects=False).status_code == 303
-    assert referee.post(f"/clips/{clip.id}/rating", data={"verdict": "correct"}).status_code == 403
-    assert admin.post(f"/clips/{clip.id}/rating", data={"verdict": "correct"}).status_code == 403
-    r = referee.post(f"/clips/{clip.id}/comments", data={"body": "Dziękuję za uwagę"}, follow_redirects=False)
-    assert r.status_code == 303
-    page = coach.get(f"/clips/{clip.id}").text
-    assert "Dobra decyzja" in page and "Dziękuję za uwagę" in page
-    assert "prawidłowa" in admin.get("/clips?source=standalone").text
+                      headers=JSON).status_code == 204
+    assert referee.post(f"/clips/{clip.id}/rating", data={"verdict": "correct"}, headers=JSON).status_code == 403
+    assert admin.post(f"/clips/{clip.id}/rating", data={"verdict": "correct"}, headers=JSON).status_code == 403
+    r = referee.post(f"/clips/{clip.id}/comments", data={"body": "Dziękuję za uwagę"}, headers=JSON)
+    assert r.status_code == 204
+    data = coach.get(f"{API}/clips/{clip.id}").json()
+    assert [r["text"] for r in data["ratings"]] == ["Dobra decyzja"] and data["ratings"][0]["verdict"] == "prawidłowa"
+    assert [c["text"] for c in data["comments"]] == ["Dziękuję za uwagę"]
+    listed = {i["id"]: i for i in admin.get(f"{API}/clips?source=standalone").json()["items"]}
+    assert listed[clip.id]["ratings"] == 1 and listed[clip.id]["comments"] == 1
     kinds = {n.kind: n.recipient_id for n in db.scalars(select(Notification))}
     assert kinds["rating"] == ref_user.id
     assert kinds["clip_comment"] == users(world)["coach"].id
@@ -553,24 +558,26 @@ def test_sets_share_links_and_downloads(world, db):
     ref = users(world)["referee"]
     clip = make_standalone_clip(db, ref, tag_ids=[make_tag(db, "HD").id])
     coach, referee = world["coach"][0], world["referee"][0]
-    r = coach.post(f"/clips/{clip.id}/sets", data={"set_id": "", "new_name": "Szkolenie"}, follow_redirects=False)
-    assert r.status_code == 303
+    r = coach.post(f"/clips/{clip.id}/sets", data={"set_id": "", "new_name": "Szkolenie"}, headers=JSON)
+    assert r.status_code == 200
     training_set = db.scalar(select(TrainingSet))
-    detail = coach.get(f"/sets/{training_set.id}").text
-    assert "Klip bez meczu · II liga" in detail and f"/matches/{clip.match_id}" not in detail
-    assert coach.get(f"/sets/{training_set.id}/clips/{clip.id}").status_code == 200
+    detail = coach.get(f"/sets/{training_set.id}", headers=JSON).json()
+    assert [(i["id"], i["match"], i["standalone"]) for i in detail["items"]] == [
+        (clip.id, "Klip bez meczu · II liga", True)]
+    assert coach.get(f"/sets/{training_set.id}/clips/{clip.id}", headers=JSON).status_code == 200
     dl = coach.get(f"/sets/{training_set.id}/clips/{clip.id}/download")
     assert dl.status_code == 200 and "II-liga_CC_kroki_HD.mp4" in dl.headers["content-disposition"]
-    assert referee.post(f"/clips/{clip.id}/sets", data={"set_id": str(training_set.id)}).status_code == 403
-    r = referee.post("/share-links", data={"clip_ids": [clip.id], "days": "7"}, follow_redirects=False)
-    assert r.status_code == 303
+    assert referee.post(f"/clips/{clip.id}/sets", data={"set_id": str(training_set.id)}, headers=JSON).status_code == 403
+    r = referee.post("/share-links", data={"clip_ids": [clip.id], "days": "7"}, headers=JSON)
+    assert r.status_code == 201
+    code = r.json()["url"].rsplit("/", 1)[1]
     assert world["coach2"][0].post("/share-links", data={"clip_ids": [clip.id], "days": "7"},
-                                   follow_redirects=False).status_code == 303
-    assert world["referee2"][0].post("/share-links", data={"clip_ids": [clip.id], "days": "7"}).status_code == 403
+                                   headers=JSON).status_code == 201
+    assert world["referee2"][0].post("/share-links", data={"clip_ids": [clip.id], "days": "7"},
+                                     headers=JSON).status_code == 403
     link = db.scalars(select(ShareLink)).first()
-    code = referee.cookies.get("refclips_share", path="/share-links").split(".", 1)[1]
-    public = referee.__class__(referee.app).get(f"/s/{code}")
-    assert public.status_code == 200 and "II liga" in public.text and "Adam" not in public.text
+    public = referee.__class__(referee.app).get(f"/s/{code}", headers=JSON)
+    assert public.status_code == 200 and public.json()["clips"][0]["level"] == "II liga" and "Adam" not in public.text
     plain = referee.get(f"/clips/{clip.id}/download").headers["content-disposition"]
     assert "II-liga_Sedzia_kroki_HD.mp4" in plain
     assert link.items[0].clip_id == clip.id
@@ -592,7 +599,7 @@ def update(client, clip, **fields):
             "category_id": str(clip.category_id), "custom_category": "", "description": "Nowy opis",
             "tags_form": "1"}
     data.update(fields)
-    return client.post(f"/clips/{clip.id}/update", data=data, follow_redirects=False)
+    return client.post(f"/clips/{clip.id}/update", data=data, headers=JSON)
 
 
 @pytest.mark.parametrize("who,edits,deletes", [
@@ -606,11 +613,11 @@ def test_edit_and_delete_matrix(world, db, who, edits, deletes):
     client = world[who][0]
     describes = edits or who == "referee2"
     r = update(client, clip, league="II liga", referee_user=str(users(world)["referee2"].id), referee_name="")
-    assert (r.status_code == 303) is describes, r.status_code
+    assert (r.status_code == 204) is describes, r.status_code
     if who == "plain":
         assert r.status_code == 403
     clip_id = clip.id
-    assert (client.post(f"/clips/{clip_id}/delete", follow_redirects=False).status_code == 303) is deletes
+    assert (client.post(f"/clips/{clip_id}/delete", headers=JSON).status_code == 204) is deletes
     db.expire_all()
     assert (db.get(Clip, clip_id) is None) is deletes
 
@@ -623,24 +630,24 @@ def test_header_can_be_changed_only_by_staff_and_the_author(world, db):
     slot_id = clip.official_id
     r = update(world["referee2"][0], clip, league="I liga", function="U1", referee_user="", referee_name="Kto Inny",
                description="Zmieniony tylko opis")
-    assert r.status_code == 303
+    assert r.status_code == 204
     db.expire_all()
     clip = db.get(Clip, clip.id)
     assert clip.description == "Zmieniony tylko opis" and clip.match.level == "II liga"
     assert clip.official.function == "CC" and clip.official.user_id == users(world)["referee2"].id
     assert update(world["coach"][0], clip, league="I liga", function="U1", referee_user="",
-                  referee_name="Kto Inny").status_code == 303
+                  referee_name="Kto Inny").status_code == 204
     db.expire_all()
     clip = db.get(Clip, clip.id)
     assert clip.match.level == "I liga" and clip.official.function == "U1" and clip.official.name == "Kto Inny"
     assert clip.official_id == slot_id and clip.official.user_id is None and not clip.whole_team
-    assert update(world["coach"][0], clip, function="crew").status_code == 303
+    assert update(world["coach"][0], clip, function="crew").status_code == 204
     db.expire_all()
     clip = db.get(Clip, clip.id)
     assert clip.whole_team and clip.official_id is None and clip.match.officials == []
-    assert "cała obsada" in world["coach"][0].get(f"/clips/{clip.id}").text
+    assert world["coach"][0].get(f"{API}/clips/{clip.id}").json()["official"] == "cała obsada"
     assert update(world["coach"][0], clip, function="U2", referee_user=str(users(world)["referee"].id),
-                  referee_name="").status_code == 303
+                  referee_name="").status_code == 204
     db.expire_all()
     clip = db.get(Clip, clip.id)
     assert not clip.whole_team and clip.official.function == "U2" and clip.official.user_id == users(world)["referee"].id
@@ -653,7 +660,7 @@ def test_edit_validates_like_the_add_form(world, db):
                             ({"referee_name": ""}, "Wybierz sędziego z listy kont"),
                             ({"category_id": ""}, "Wybierz kategorię")):
         r = update(coach, clip, **fields)
-        assert r.status_code == 422 and message in r.text, (fields, r.status_code)
+        assert r.status_code == 422 and message in r.json()["detail"], (fields, r.status_code)
     assert db.get(Clip, clip.id).description == ""
 
 
@@ -662,7 +669,7 @@ def test_editing_the_current_inactive_league_is_allowed(world, db):
     clip = make_standalone_clip(db, users(world)["referee"])
     db.scalar(select(League).where(League.name == "II liga")).is_active = False
     db.commit()
-    assert update(world["coach"][0], clip).status_code == 303
+    assert update(world["coach"][0], clip).status_code == 204
 
 
 def test_tag_rules_are_those_of_normal_clips(world, db):
@@ -671,24 +678,25 @@ def test_tag_rules_are_those_of_normal_clips(world, db):
     r = update(world["referee2"][0], clip, tag_ids=[str(tag.id)], referee_user=str(users(world)["referee2"].id),
                referee_name="")
     db.expire_all()
-    assert r.status_code == 303 and db.get(Clip, clip.id).tags == []  # in the clip, but not its author
-    assert update(world["referee"][0], clip, tag_ids=[str(tag.id)]).status_code == 303
+    assert r.status_code == 204 and db.get(Clip, clip.id).tags == []  # in the clip, but not its author
+    assert update(world["referee"][0], clip, tag_ids=[str(tag.id)]).status_code == 204
     db.expire_all()
     assert [t.code for t in db.get(Clip, clip.id).tags] == ["DW"]
-    assert update(world["coach2"][0], clip).status_code == 303
+    assert update(world["coach2"][0], clip).status_code == 204
     db.expire_all()
     assert db.get(Clip, clip.id).tags == []
 
 
-def test_clip_page_edit_form_has_header_fields_only_for_those_who_may_edit_them(world, db):
+def test_clip_editor_has_header_fields_only_for_those_who_may_edit_them(world, db):
     clip = make_standalone_clip(db, users(world)["referee"], referee=users(world)["referee2"])
-    assert 'name="league"' in world["coach"][0].get(f"/clips/{clip.id}").text
-    assert 'name="league"' in world["referee"][0].get(f"/clips/{clip.id}").text
-    theirs = world["referee2"][0].get(f"/clips/{clip.id}").text
-    assert 'name="league"' not in theirs and 'id="clip-form"' in theirs
-    other = world["referee"][0].get(f"/clips/{clip.id}").text
-    assert 'id="sc-function"' in other and 'name="official"' not in other
-    assert 'id="clip-form"' not in world["plain"][0].get(f"/clips/{clip.id}").text
+
+    def editor(who):
+        return world[who][0].get(f"{API}/clips/{clip.id}").json()["editor"]
+
+    assert editor("coach")["header"] is not None and editor("referee")["header"] is not None
+    theirs = editor("referee2")
+    assert theirs is not None and theirs["header"] is None and theirs["standalone"] is True
+    assert editor("referee")["standalone"] is True and editor("plain") is None
 
 
 def test_deleting_removes_the_carrier_and_all_files(world, db):
@@ -697,8 +705,8 @@ def test_deleting_removes_the_carrier_and_all_files(world, db):
     keep = make_standalone_clip(db, ref)
     key, carrier, video_id, clip_id, keep_id, keep_key = (
         clip.clip_path, clip.match_id, clip.video_id, clip.id, keep.id, keep.clip_path)
-    r = world["referee"][0].post(f"/clips/{clip_id}/delete", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/clips"
+    r = world["referee"][0].post(f"/clips/{clip_id}/delete", headers=JSON)
+    assert r.status_code == 204
     db.expire_all()
     assert db.get(Match, carrier) is None and db.get(Video, video_id) is None and db.get(Clip, clip_id) is None
     assert not storage.exists(key) and storage.exists(keep_key)
@@ -730,8 +738,8 @@ def test_full_recording_retention_never_removes_the_clip_file(world, db):
     retention.cleanup_orphan_clips(db, min_age_seconds=0)
     retention.cleanup_orphan_videos(db, min_age_seconds=0)
     assert storage.exists(clip.clip_path)
-    page = world["referee"][0].get(f"/clips/{clip.id}").text
-    assert 'id="clip-video"' in page and "usunięte" not in page.lower()
+    data = world["referee"][0].get(f"{API}/clips/{clip.id}").json()
+    assert data["stream_url"] == f"/clips/{clip.id}/file?v=1" and data["unavailable"] is False
 
 
 def test_cut_places_the_converted_file_and_removes_the_recording(world, db):
@@ -762,8 +770,8 @@ def test_a_failed_cut_keeps_the_recording_for_a_retry(world, db):
     db.expire_all()
     clip = db.get(Clip, clip.id)
     assert clip.status == "error" and clip.video.purged_at is None
-    page = world["referee"][0].get(f"/clips/{clip.id}").text
-    assert 'id="cut-problem"' in page
+    data = world["referee"][0].get(f"{API}/clips/{clip.id}").json()
+    assert data["cut_error"] is not None and data["stream_url"] is None
 
 
 # --- the carrier is flagged in the schema ----------------------------------------------------------------

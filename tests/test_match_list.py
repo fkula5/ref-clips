@@ -1,4 +1,3 @@
-import re
 from datetime import date, datetime
 
 from app.models import Clip, Job, Match, MatchOfficial, PeriodMark, Video
@@ -17,11 +16,11 @@ def add_match(db, day, *, level="II liga", name=None, crew=(), created_by=None) 
 
 
 def ids(response) -> list[int]:
-    return [int(i) for i in re.findall(r'<td data-label="Mecz"[^>]*><a href="/matches/(\d+)"', response.text)]
+    return [item["id"] for item in response.json()["items"]]
 
 
 def get(client, **params):
-    r = client.get("/", params={k: v for k, v in params.items() if v is not None})
+    r = client.get("/api/frontend/matches", params={k: v for k, v in params.items() if v is not None})
     assert r.status_code == 200
     return r
 
@@ -33,10 +32,13 @@ def test_list_is_sorted_by_date_descending(client, db):
     assert ids(get(client)) == [new.id, mid.id, old.id]
 
 
-def test_empty_state_messages(client, db):
-    assert "Nie ma jeszcze żadnego meczu" in get(client).text
+def test_empty_list_with_and_without_filters(client, db):
+    data = get(client).json()
+    assert data["items"] == [] and data["total"] == 0
     add_match(db, date(2026, 5, 1))
-    assert "Brak meczów dla wybranych filtrów" in get(client, level="Nieistniejąca").text
+    assert get(client).json()["total"] == 1
+    data = get(client, level="Nieistniejąca").json()
+    assert data["items"] == [] and data["total"] == 0
 
 
 def test_filter_by_date_range(client, db):
@@ -47,14 +49,14 @@ def test_filter_by_date_range(client, db):
     assert ids(get(client, date_to="2026-04-10")) == [b.id, a.id]
     assert ids(get(client, date_from="2026-04-10", date_to="2026-04-10")) == [b.id]
     assert ids(get(client, date_from="2026-06-01")) == []
-    r = get(client, date_from="2026-04-01")
-    assert 'name="date_from" value="2026-04-01"' in r.text
+    assert get(client, date_from="2026-04-01").json()["errors"] == []
 
 
 def test_invalid_date_is_ignored_with_message(client, db):
     a = add_match(db, date(2026, 3, 1))
     r = get(client, date_from="wczoraj", date_to="2026-13-45")
-    assert ids(r) == [a.id] and r.text.count("Niepoprawna data") == 2
+    assert ids(r) == [a.id] and len(r.json()["errors"]) == 2
+    assert all("Niepoprawna data" in error for error in r.json()["errors"])
 
 
 def test_filter_by_level(client, db):
@@ -62,9 +64,7 @@ def test_filter_by_level(client, db):
     b = add_match(db, date(2026, 3, 2), level="Juniorzy U18")
     assert ids(get(client, level="Juniorzy U18")) == [b.id]
     assert ids(get(client, level="II liga")) == [a.id]
-    r = get(client)
-    assert ">Juniorzy U18</option>" in r.text and ">II liga</option>" in r.text
-    assert 'value="Juniorzy U18" selected' in get(client, level="Juniorzy U18").text
+    assert {"Juniorzy U18", "II liga"} <= set(get(client).json()["levels"])
 
 
 def test_filter_by_referee_account_and_typed_name(client, db):
@@ -76,9 +76,9 @@ def test_filter_by_referee_account_and_typed_name(client, db):
     assert ids(get(client, person="njan pierwszy")) == [typed.id]
     assert ids(get(client, person="newa druga")) == [typed.id, with_account.id]
     assert other.id not in ids(get(client, person="newa druga"))
-    page = get(client).text
+    labels = [option["label"] for option in get(client).json()["people"]]
     for label in ("Rafał Sędzia", "Jan Pierwszy", "Ewa Druga"):
-        assert f">{label}</option>" in page
+        assert label in labels
 
 
 def test_referee_filter_treats_typed_name_and_account_of_same_person_as_one(client, db):
@@ -86,8 +86,8 @@ def test_referee_filter_treats_typed_name_and_account_of_same_person_as_one(clie
     old = add_match(db, date(2026, 1, 1), crew=[("CC", "rafal sedzia"), ("U1", "X Y")])  # before he had an account
     new = add_match(db, date(2026, 2, 1), crew=[("CC", ref), ("U1", "X Y")])
     assert ids(get(client, person=f"u{ref.id}")) == [new.id, old.id]
-    page = get(client).text
-    assert page.count(">Rafał Sędzia</option>") == 1 and "rafal sedzia</option>" not in page
+    labels = [option["label"] for option in get(client).json()["people"]]
+    assert labels.count("Rafał Sędzia") == 1 and "rafal sedzia" not in labels
 
 
 def test_only_mine_shows_matches_where_i_am_in_crew_or_created(make_client, db):
@@ -101,7 +101,6 @@ def test_only_mine_shows_matches_where_i_am_in_crew_or_created(make_client, db):
     assert ids(get(me_client)) == [typed_namesake.id, foreign.id, both.id, created.id, in_crew.id]
     mine = ids(get(me_client, mine="1"))
     assert mine == [both.id, created.id, in_crew.id]  # a typed name without an account does not count as "me"
-    assert 'name="mine" value="1" checked' in get(me_client, mine="1").text
 
 
 def test_filters_combine(make_client, db):
@@ -122,17 +121,17 @@ def test_pagination_25_per_page_keeps_filters(client, db):
                          level="II liga" if i % 2 == 0 else "I liga") for i in range(60)]
     newest_first = [m.id for m in reversed(matches)]
     r1 = get(client)
-    assert ids(r1) == newest_first[:25] and "strona 1 z 3" in r1.text and "Mecze: 60" in r1.text
-    assert "Starsze" in r1.text and "Nowsze" not in r1.text
+    assert ids(r1) == newest_first[:25]
+    assert (r1.json()["page"], r1.json()["pages"], r1.json()["total"]) == (1, 3, 60)
     assert ids(get(client, page="2")) == newest_first[25:50]
     r3 = get(client, page="3")
-    assert ids(r3) == newest_first[50:] and "Starsze" not in r3.text and "Nowsze" in r3.text
-    assert ids(get(client, page="99")) == newest_first[50:]
+    assert ids(r3) == newest_first[50:] and r3.json()["page"] == 3
+    assert ids(get(client, page="99")) == newest_first[50:] and get(client, page="99").json()["page"] == 3
     assert ids(get(client, page="abc")) == newest_first[:25]
     assert ids(get(client, page="-4")) == newest_first[:25]
     ii = [m.id for m in reversed(matches) if m.level == "II liga"]
     r = get(client, level="II liga")
-    assert ids(r) == ii[:25] and "Mecze: 30" in r.text and "page=2" in r.text and "level=II+liga" in r.text
+    assert ids(r) == ii[:25] and (r.json()["total"], r.json()["pages"]) == (30, 2)
     assert ids(get(client, level="II liga", page="2")) == ii[25:]
 
 
@@ -159,41 +158,22 @@ def test_list_state_counts_and_queue_position(client, db):
                 Clip(match_id=ready.id, video_id=v_ready.id, time_sec=20),
                 Clip(match_id=ready.id, video_id=v_ready.id, time_sec=30)])
     db.commit()
-    page = get(client).text
-    rows = re.findall(r"<tr>(.*?)</tr>", page, re.S)
-    row = {m.id: next(r for r in rows if f'href="/matches/{m.id}"' in r)
-           for m in (none, ready, queued, other_q, errored, nomarks, purged)}
-    assert "brak nagrania" in row[none.id]
-    assert "gotowy" in row[ready.id]
-    assert "konwersja" in row[queued.id] and "pozycja w kolejce: 1" in row[queued.id]
-    assert "pozycja w kolejce: 2" in row[other_q.id]
-    assert "błąd konwersji" in row[errored.id]
-    assert "brak znaczników kwart" in row[nomarks.id]
-    assert "pełne nagranie usunięte" in row[purged.id]
-    assert re.search(r'data-label="Klipy"><a href="/clips\?match_id=%d">3</a>' % ready.id, row[ready.id])
-    assert 'data-label="Nieopisane"><span class="chip warn">2</span>' in row[ready.id]
-    assert 'data-label="Nieopisane">0<' in row[none.id]
+    row = {item["id"]: item for item in get(client).json()["items"]}
+    assert row[none.id]["state"]["label"] == "brak nagrania"
+    assert row[ready.id]["state"]["label"] == "gotowy"
+    assert row[queued.id]["state"]["label"] == "konwersja" and row[queued.id]["state"]["detail"] == "pozycja w kolejce: 1"
+    assert row[other_q.id]["state"]["detail"] == "pozycja w kolejce: 2"
+    assert row[errored.id]["state"]["label"] == "błąd konwersji"
+    assert row[nomarks.id]["state"]["label"] == "brak znaczników kwart"
+    assert row[purged.id]["state"]["label"] == "pełne nagranie usunięte"
+    assert (row[ready.id]["clips"], row[ready.id]["undescribed"]) == (3, 2)
+    assert (row[none.id]["clips"], row[none.id]["undescribed"]) == (0, 0)
 
 
 def test_state_ready_after_marks_are_set(client, db):
     match = add_match(db, date(2026, 1, 1))
     v = make_ready_video(db, match)
-    assert "brak znaczników kwart" in get(client).text
+    assert get(client).json()["items"][0]["state"]["code"] == "no_marks"
     db.add_all(PeriodMark(video_id=v.id, period=p, time_sec=i * 600) for i, p in enumerate(["Q1", "Q2", "Q3", "Q4"]))
     db.commit()
-    assert "gotowy" in get(client).text
-
-
-def test_table_is_responsive_and_filters_work_without_js(client, db):
-    add_match(db, date(2026, 1, 1))
-    page = get(client).text
-    assert '<table class="responsive">' in page and 'data-label="Data"' in page and 'data-label="Stan"' in page
-    assert '<form method="get" action="/"' in page and '<button class="btn">Filtruj</button>' in page
-    css = client.get("/static/app.css").text
-    assert "max-width: 720px" in css and "attr(data-label)" in css
-
-
-def test_htmx_request_gets_page_with_list_fragment(client, db):
-    m = add_match(db, date(2026, 1, 1))
-    r = client.get("/?level=II+liga", headers={"HX-Request": "true"})
-    assert r.status_code == 200 and 'id="matches-list"' in r.text and f"/matches/{m.id}" in r.text
+    assert get(client).json()["items"][0]["state"]["code"] == "ready"
