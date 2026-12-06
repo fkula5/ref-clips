@@ -4,6 +4,7 @@ from app.models import Clip, MatchOfficial
 from tests.helpers import make_match, make_ready_video, make_user
 
 BASE = {"date": "2026-10-28", "level": "II liga", "team_a_name": "Legia", "team_b_name": "Wisła"}
+JSON = {"Accept": "application/json"}
 
 
 def clip_for(db, video, official):
@@ -14,8 +15,8 @@ def clip_for(db, video, official):
 
 
 def edit(client, db, match, **crew):
-    r = client.post(f"/matches/{match.id}", data={**BASE, **crew}, follow_redirects=False)
-    assert r.status_code == 303, r.text
+    r = client.post(f"/matches/{match.id}", data={**BASE, **crew}, headers=JSON)
+    assert r.status_code == 200, r.text
     db.expire_all()
 
 
@@ -90,27 +91,26 @@ def test_removing_u2_unassigns_only_their_clips(client, db):
 
 
 def post_new(client, **crew):
-    return client.post("/matches", data={**BASE, **crew}, follow_redirects=False)
+    return client.post("/matches", data={**BASE, **crew}, headers=JSON)
 
 
 def test_form_rejects_same_typed_name_on_two_positions(client, db):
     from app.models import Match
     r = post_new(client, cc_name="Łukasz  Żółć", u1_name="lukasz zolc")
     assert r.status_code == 422
-    assert "ta sama osoba" in r.text and "CC i U1" in r.text
-    assert 'value="Łukasz  Żółć"' in r.text and 'value="lukasz zolc"' in r.text
+    assert "ta sama osoba" in r.json()["detail"] and "CC i U1" in r.json()["detail"]
     assert db.query(Match).count() == 0
 
 
 def test_form_rejects_typed_duplicate_on_u2(client, db):
     r = post_new(client, cc_name="Jan Pierwszy", u1_name="Ewa Druga", u2_name="EWA DRUGA")
-    assert r.status_code == 422 and "U1 i U2" in r.text
+    assert r.status_code == 422 and "U1 i U2" in r.json()["detail"]
 
 
 def test_form_rejects_same_account_twice(client, db):
     a = make_user(db, ["referee"], email="a@example.com", name="Adam Sędzia")
     r = post_new(client, cc_user=str(a.id), u1_user=str(a.id))
-    assert r.status_code == 422 and "To samo konto" in r.text
+    assert r.status_code == 422 and "To samo konto" in r.json()["detail"]
 
 
 def test_form_rejects_account_and_typed_name_of_same_person(client, db):
@@ -118,21 +118,21 @@ def test_form_rejects_account_and_typed_name_of_same_person(client, db):
     for crew in (dict(cc_user=str(a.id), u1_name="adam  sedzia"),
                  dict(cc_name="Adam Sędzia", u1_user=str(a.id))):
         r = post_new(client, **crew)
-        assert r.status_code == 422 and "ta sama osoba" in r.text, crew
-    assert f'<option value="{a.id}" selected>' in r.text
+        assert r.status_code == 422 and "ta sama osoba" in r.json()["detail"], crew
 
 
 def test_form_allows_typed_name_equal_to_ambiguous_accounts(client, db):
     a = make_user(db, ["referee"], email="a@example.com", name="Jan Dubel")
     make_user(db, ["referee"], email="b@example.com", name="Jan Dubel")
     r = post_new(client, cc_user=str(a.id), u1_name="Jan Dubel")
-    assert r.status_code == 303
+    assert r.status_code == 201
 
 
 def test_edit_form_rejects_duplicate_and_keeps_old_crew(client, db):
     match = make_match(db, officials=(("CC", "Jan Pierwszy"), ("U1", "Ewa Druga")))
-    r = client.post(f"/matches/{match.id}", data={**BASE, "cc_name": "Ewa Druga", "u1_name": "ewa druga"})
-    assert r.status_code == 422 and "ta sama osoba" in r.text
+    r = client.post(f"/matches/{match.id}", data={**BASE, "cc_name": "Ewa Druga", "u1_name": "ewa druga"},
+                    headers=JSON)
+    assert r.status_code == 422 and "ta sama osoba" in r.json()["detail"]
     db.expire_all()
     assert {o.function: o.name for o in db.get(type(match), match.id).officials} == {
         "CC": "Jan Pierwszy", "U1": "Ewa Druga"}

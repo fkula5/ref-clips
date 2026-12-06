@@ -1,5 +1,4 @@
 import io
-import re
 import shutil
 import subprocess
 import zipfile
@@ -18,6 +17,8 @@ from app.storage import storage
 from app.timeutil import utcnow
 from tests.helpers import category_named, make_league, make_match, make_ready_video, make_user, mark_periods
 
+JSON = {"Accept": "application/json"}
+SAVED = "Nie wysłano samooceny. Szkic został zapisany."
 ANSWERS = {"opinion": "Dobrze, ale za późno reagowałem.", "good": "Komunikacja z U1.", "bad": "Pozycja w kontrataku."}
 
 
@@ -53,15 +54,29 @@ def w(db, make_client):
     return SimpleNamespace(c=clients, u=users, match=match, clips=clips, foreign=foreign, other=other, db=db)
 
 
-def post(w, who, url, expect=(200, 303), **data):
-    r = w.c[who].post(url, data=data, follow_redirects=False)
+def post(w, who, url, expect=(200,), **data):
+    r = w.c[who].post(url, data=data, headers=JSON)
     assert r.status_code in expect, (r.status_code, r.text[:500])
     return r
 
 
+def get(w, who, url, expect=200):
+    r = w.c[who].get(url, headers=JSON)
+    assert r.status_code == expect, (r.status_code, r.text[:500])
+    return r.json() if expect == 200 else r
+
+
 def open_sheet(w, who="ref", match=None):
-    r = post(w, who, f"/matches/{(match or w.match).id}/self-assessments")
-    return int(re.search(r"/self-assessments/(\d+)", r.headers["location"]).group(1))
+    return post(w, who, f"/matches/{(match or w.match).id}/self-assessments").json()["id"]
+
+
+def form_of(w, who, sa_id):
+    """What the Vue editor loads: the editing view of a sheet."""
+    return get(w, who, f"/self-assessments/{sa_id}/edit")
+
+
+def report_of(w, who, sa_id):
+    return get(w, who, f"/self-assessments/{sa_id}")
 
 
 def sheet(w, sa_id) -> SelfAssessment:
@@ -69,13 +84,13 @@ def sheet(w, sa_id) -> SelfAssessment:
     return w.db.get(SelfAssessment, sa_id)
 
 
-def edit(w, who, sa_id, action="save", expect=(200, 303), **fields):
+def edit(w, who, sa_id, action="save", expect=(200,), **fields):
     """Posts the form the way the page does: the row ids in order and the stored text of each field unless
     overridden.
     """
     sa = sheet(w, sa_id)
     data = {**self_assessments.form_values(sa), **fields, "action": action, "row": [r.id for r in sa.rows]}
-    r = w.c[who].post(f"/self-assessments/{sa_id}/edit", data=data, follow_redirects=False)
+    r = w.c[who].post(f"/self-assessments/{sa_id}/edit", data=data, headers=JSON)
     assert r.status_code in expect, (r.status_code, r.text[:800])
     return r
 
@@ -93,7 +108,7 @@ def complete(w, sa_id):
     edit(w, "ref", sa_id, **ANSWERS)
 
 
-def submit(w, sa_id, who="ref", expect=(303,)):
+def submit(w, sa_id, who="ref", expect=(200,)):
     return edit(w, who, sa_id, "submit", expect=expect)
 
 
@@ -105,7 +120,7 @@ def test_a_crew_referee_opens_one_draft_and_gets_the_same_one_again(w):
     assert w.db.query(SelfAssessment).count() == 1
     sa = sheet(w, first)
     assert (sa.user_id, sa.status, sa.submitted_at) == (w.u["ref"].id, "draft", None)
-    assert w.c["ref"].get(f"/self-assessments/{first}/edit").status_code == 200
+    assert form_of(w, "ref", first)["can_edit"] is True
 
 
 def test_two_crew_members_each_get_their_own_sheet(w):
@@ -122,9 +137,9 @@ def test_a_draft_is_visible_only_to_its_author(w):
     sa_id = open_sheet(w)
     for who in ("ref2", "outsider", "coach", "coach2", "admin"):
         for url in (f"/self-assessments/{sa_id}", f"/self-assessments/{sa_id}/edit", f"/self-assessments/{sa_id}/pdf"):
-            assert w.c[who].get(url).status_code == 404, (who, url)
+            assert w.c[who].get(url, headers=JSON).status_code == 404, (who, url)
     for url in (f"/self-assessments/{sa_id}", f"/self-assessments/{sa_id}/edit", f"/self-assessments/{sa_id}/pdf"):
-        assert w.c["ref"].get(url).status_code == 200
+        assert w.c["ref"].get(url, headers=JSON).status_code == 200
 
 
 def test_a_submitted_sheet_is_visible_to_coaches_and_admins_but_not_to_other_referees(w):
@@ -132,10 +147,10 @@ def test_a_submitted_sheet_is_visible_to_coaches_and_admins_but_not_to_other_ref
     complete(w, sa_id)
     submit(w, sa_id)
     for who in ("ref", "coach", "coach2", "admin"):
-        assert w.c[who].get(f"/self-assessments/{sa_id}").status_code == 200, who
+        assert report_of(w, who, sa_id)["published"] is True, who
         assert w.c[who].get(f"/self-assessments/{sa_id}/pdf").status_code == 200, who
     for who in ("ref2", "outsider"):
-        assert w.c[who].get(f"/self-assessments/{sa_id}").status_code == 404, who
+        assert w.c[who].get(f"/self-assessments/{sa_id}", headers=JSON).status_code == 404, who
         assert w.c[who].get(f"/self-assessments/{sa_id}/pdf").status_code == 404, who
 
 
@@ -145,39 +160,45 @@ def test_nobody_but_the_author_edits_and_a_coach_who_may_see_it_gets_403(w):
     edit(w, "ref2", sa_id, expect=(404,))
     submit(w, sa_id)
     assert edit(w, "coach", sa_id, expect=(403,)).status_code == 403
-    assert w.c["coach"].get(f"/self-assessments/{sa_id}/edit").status_code == 403
+    assert w.c["coach"].get(f"/self-assessments/{sa_id}/edit", headers=JSON).status_code == 403
 
 
-def test_the_match_card_shows_each_role_only_what_it_may_see(w):
+def test_the_match_detail_shows_each_role_only_the_sheets_it_may_see(w):
     mine, theirs = open_sheet(w, "ref"), open_sheet(w, "ref2")
-    page = w.c["ref"].get(f"/matches/{w.match.id}").text
-    assert f'data-self-assessment="{mine}"' in page and f'data-self-assessment="{theirs}"' not in page
-    assert "Kontynuuj szkic" in page and 'id="sa-open"' not in page  # the author already has a draft
-    assert 'id="sa-card"' not in w.c["outsider"].get(f"/matches/{w.match.id}").text
-    coach_page = w.c["coach"].get(f"/matches/{w.match.id}").text
-    assert "Nikt jeszcze nie wysłał" in coach_page and 'data-self-assessment=' not in coach_page
+
+    def documents(who):
+        return get(w, who, f"/api/frontend/matches/{w.match.id}")["documents"]
+
+    def listed(who):
+        return [(item["id"], item["published"], item["can_edit"]) for item in documents(who)["assessments"]]
+
+    assert listed("ref") == [(mine, False, True)]  # the author already has a draft: no new one to start
+    assert documents("ref")["can_start_assessment"] is False
+    assert documents("outsider")["assessments"] == [] and documents("outsider")["can_start_assessment"] is False
+    assert listed("coach") == [] and listed("admin") == []
     complete(w, mine)
     submit(w, mine)
-    coach_page = w.c["coach"].get(f"/matches/{w.match.id}").text
-    assert f'data-self-assessment="{mine}"' in coach_page and f'data-self-assessment="{theirs}"' not in coach_page
-    assert "Zobacz wysłaną" in w.c["ref"].get(f"/matches/{w.match.id}").text
+    assert listed("coach") == [(mine, True, False)] and listed("admin") == [(mine, True, False)]
+    assert listed("ref") == [(mine, True, False)] and listed("ref2") == [(theirs, False, True)]
 
 
-def test_a_referee_with_no_sheet_is_offered_to_start_one_on_the_match_page(w):
-    assert 'id="sa-open"' in w.c["ref"].get(f"/matches/{w.match.id}").text
-    assert 'id="sa-card"' not in w.c["outsider"].get(f"/matches/{w.match.id}").text
+def test_a_referee_with_no_sheet_is_offered_to_start_one_on_the_match(w):
+    assert get(w, "ref", f"/api/frontend/matches/{w.match.id}")["documents"]["can_start_assessment"] is True
+    assert get(w, "ref2", f"/api/frontend/matches/{w.match.id}")["documents"]["can_start_assessment"] is True
+    assert get(w, "outsider", f"/api/frontend/matches/{w.match.id}")["documents"]["can_start_assessment"] is False
 
 
-def test_the_list_page_shows_coaches_submitted_sheets_and_referees_their_own(w):
+def test_the_list_shows_coaches_submitted_sheets_and_referees_their_own(w):
     done, draft = open_sheet(w, "ref"), open_sheet(w, "ref2")
     complete(w, done)
     submit(w, done)
-    coach_page = w.c["coach"].get("/self-assessments").text
-    assert f'data-self-assessment="{done}"' in coach_page and f'data-self-assessment="{draft}"' not in coach_page
-    ref2_page = w.c["ref2"].get("/self-assessments").text
-    assert f'data-self-assessment="{draft}"' in ref2_page and f'data-self-assessment="{done}"' not in ref2_page
-    assert "Moje samooceny" in w.c["ref2"].get("/").text and "Samooceny" in w.c["coach"].get("/").text
-    assert w.c["outsider"].get("/self-assessments").status_code == 200
+    coach = get(w, "coach", "/self-assessments")
+    assert [i["id"] for i in coach["submitted"]] == [done] and coach["mine"] == [] and coach["staff"] is True
+    ref2 = get(w, "ref2", "/self-assessments")
+    assert [i["id"] for i in ref2["mine"]] == [draft] and ref2["submitted"] == [] and ref2["staff"] is False
+    assert get(w, "outsider", "/self-assessments")["mine"] == []
+    assert w.c["ref2"].get("/api/frontend/session").json()["user"]["can_see_self_assessments"] is True
+    assert w.c["coach"].get("/api/frontend/session").json()["user"]["can_see_self_assessments"] is True
 
 
 # ---------- clips ----------
@@ -189,8 +210,9 @@ def test_a_clip_is_added_with_time_and_name_filled_in_from_it(w):
     assert (row.clip_id, row.position) == (w.clips[1].id, 0)
     assert row.name_label == "osobisty"
     assert row.time_label == "Całość, 1:00 (Q1 · 1:00)"
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
-    assert f'href="/clips/{w.clips[1].id}"' in page
+    shown = form_of(w, "ref", sa_id)["rows"][0]
+    assert (shown["clip_id"], shown["name"], shown["time"], shown["manual"]) == (
+        w.clips[1].id, "osobisty", "Całość, 1:00 (Q1 · 1:00)", False)
 
 
 def test_a_clip_without_a_category_is_named_bez_kategorii(w):
@@ -199,28 +221,26 @@ def test_a_clip_without_a_category_is_named_bez_kategorii(w):
     assert sheet(w, sa_id).rows[0].name_label == "bez kategorii"
 
 
-def test_the_picker_offers_the_match_clips_with_a_preview_link_and_not_those_already_added(w):
+def test_the_picker_offers_the_match_clips_and_not_those_already_added(w):
     sa_id = open_sheet(w)
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
-    for clip in w.clips:
-        assert f'value="add:{clip.id}"' in page and f'href="/clips/{clip.id}" target="_blank"' in page
-    assert f'value="add:{w.foreign.id}"' not in page
+    offered = [item["id"] for item in form_of(w, "ref", sa_id)["available"]]
+    assert sorted(offered) == sorted(c.id for c in w.clips) and w.foreign.id not in offered
     edit(w, "ref", sa_id, f"add:{w.clips[0].id}")
-    assert f'value="add:{w.clips[0].id}"' not in w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
+    assert w.clips[0].id not in [item["id"] for item in form_of(w, "ref", sa_id)["available"]]
 
 
 def test_the_same_clip_cannot_be_added_twice(w):
     sa_id = open_sheet(w)
     edit(w, "ref", sa_id, f"add:{w.clips[0].id}")
     r = edit(w, "ref", sa_id, f"add:{w.clips[0].id}", expect=(422,))
-    assert "Ten klip jest już w samoocenie." in r.text
+    assert "Ten klip jest już w samoocenie." in r.json()["detail"]
     assert len(sheet(w, sa_id).rows) == 1
 
 
 def test_a_clip_of_another_match_is_rejected(w):
     sa_id = open_sheet(w)
     r = edit(w, "ref", sa_id, f"add:{w.foreign.id}", expect=(422,))
-    assert "Tego klipu nie ma w tym meczu." in r.text
+    assert "Tego klipu nie ma w tym meczu." in r.json()["detail"]
     assert edit(w, "ref", sa_id, "add:99999", expect=(422,)).status_code == 422
     assert edit(w, "ref", sa_id, "add:abc", expect=(422,)).status_code == 422
     assert sheet(w, sa_id).rows == []
@@ -247,7 +267,7 @@ def test_the_order_the_form_shows_is_stored_on_save(w):
     add_clips(w, sa_id)
     sa = sheet(w, sa_id)
     reverse = [r.id for r in reversed(sa.rows)]
-    w.c["ref"].post(f"/self-assessments/{sa_id}/edit", data={"action": "save", "row": reverse})
+    w.c["ref"].post(f"/self-assessments/{sa_id}/edit", data={"action": "save", "row": reverse}, headers=JSON)
     assert [r.id for r in sheet(w, sa_id).rows] == reverse
 
 
@@ -266,7 +286,8 @@ def test_adding_a_clip_prefills_the_row_with_the_clips_description(w):
     sa_id = open_sheet(w)
     edit(w, "ref", sa_id, f"add:{w.clips[0].id}")
     assert sheet(w, sa_id).rows[0].description == "Kroki po zbiórce"
-    assert "Kroki po zbiórce" in w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
+    form = form_of(w, "ref", sa_id)
+    assert form["values"][form["rows"][0]["desc_key"]] == "Kroki po zbiórce"
 
 
 def test_editing_the_row_leaves_the_clips_own_description_alone(w):
@@ -283,7 +304,7 @@ def test_a_clip_without_a_description_gives_an_empty_field(w):
     sa_id = open_sheet(w)
     edit(w, "ref", sa_id, f"add:{w.clips[3].id}")
     assert sheet(w, sa_id).rows[0].description == ""
-    assert not w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text.count("Wstaw opis z klipu")
+    assert form_of(w, "ref", sa_id)["rows"][0]["hint"] is None
 
 
 def test_a_later_change_of_the_clip_description_does_not_overwrite_the_row(w):
@@ -294,14 +315,14 @@ def test_a_later_change_of_the_clip_description_does_not_overwrite_the_row(w):
     edit(w, "ref", sa_id)
     sa = sheet(w, sa_id)
     assert sa.rows[0].description == "Kroki po zbiórce"
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
-    assert 'class="btn small sa-insert"' in page and 'data-text="Zmieniony w systemie"' in page
+    assert form_of(w, "ref", sa_id)["rows"][0]["hint"] == "Zmieniony w systemie"
 
 
 # ---------- validation and submit ----------
 
 def errors_of(r):
-    return re.findall(r"<li>([^<]+)</li>", r.text.split('id="sa-errors"')[1].split("</div>")[0])
+    """The messages of a refused save as one string; the note about the kept draft is not one of them."""
+    return r.json()["detail"].removeprefix(SAVED).strip()
 
 
 def test_submitting_needs_three_clips(w):
@@ -309,7 +330,7 @@ def test_submitting_needs_three_clips(w):
     add_clips(w, sa_id, w.clips[:2])
     edit(w, "ref", sa_id, **ANSWERS)
     r = submit(w, sa_id, expect=(422,))
-    assert errors_of(r) == ["Dodaj co najmniej 3 klipy — teraz jest ich 2."]
+    assert errors_of(r) == "Dodaj co najmniej 3 klipy — teraz jest ich 2."
     assert sheet(w, sa_id).status == "draft"
 
 
@@ -319,7 +340,7 @@ def test_an_empty_description_blocks_submitting_and_names_the_clip(w):
     rows = sheet(w, sa_id).rows
     edit(w, "ref", sa_id, **{f"desc_{rows[0].id}": "Jest", f"desc_{rows[1].id}": "Jest"}, **ANSWERS)
     r = submit(w, sa_id, expect=(422,))
-    assert errors_of(r) == ["Klip 3 (bez kategorii): wpisz opis."]
+    assert errors_of(r) == "Klip 3 (bez kategorii): wpisz opis."
 
 
 def test_an_empty_answer_blocks_submitting(w):
@@ -327,14 +348,14 @@ def test_an_empty_answer_blocks_submitting(w):
     add_clips(w, sa_id)
     edit(w, "ref", sa_id, opinion="Tak", good="  ")
     r = submit(w, sa_id, expect=(422,))
-    assert errors_of(r) == ["Pytanie 2: wpisz odpowiedź.", "Pytanie 3: wpisz odpowiedź."]
+    assert errors_of(r) == "Pytanie 2: wpisz odpowiedź. Pytanie 3: wpisz odpowiedź."
 
 
 def test_a_failed_submit_keeps_what_was_typed_as_a_draft(w):
     sa_id = open_sheet(w)
     add_clips(w, sa_id, w.clips[:1])
     r = edit(w, "ref", sa_id, "submit", expect=(422,), opinion="Zostaje")
-    assert "Szkic został zapisany" in r.text and "Zostaje" in r.text
+    assert r.json()["detail"].startswith(SAVED)
     assert sheet(w, sa_id).opinion == "Zostaje"
 
 
@@ -345,27 +366,27 @@ def test_a_draft_may_be_incomplete(w):
     assert (sa.good, sa.opinion, sa.status) == ("Tylko to", "", "draft")
 
 
-def test_too_long_text_is_refused_and_the_typed_text_stays_in_the_form(w):
+def test_too_long_text_is_refused_and_not_stored(w):
     sa_id = open_sheet(w)
     r = edit(w, "ref", sa_id, expect=(422,), opinion="x" * 5001)
-    assert errors_of(r) == ["Pytanie 1: najwyżej 5000 znaków (jest 5001)."]
+    assert errors_of(r) == "Pytanie 1: najwyżej 5000 znaków (jest 5001)."
+    assert not r.json()["detail"].startswith(SAVED)
     assert sheet(w, sa_id).opinion == ""
 
 
 def test_submitting_locks_the_sheet_for_the_author(w):
     sa_id = open_sheet(w)
     complete(w, sa_id)
-    r = submit(w, sa_id)
-    assert r.headers["location"] == f"/self-assessments/{sa_id}"
+    assert submit(w, sa_id).json() == {"id": sa_id, "editing": False}
     sa = sheet(w, sa_id)
     assert sa.status == "submitted" and sa.submitted_at is not None
     edit(w, "ref", sa_id, expect=(403,), opinion="Za późno")
     edit(w, "ref", sa_id, "submit", expect=(403,))
     edit(w, "ref", sa_id, f"add:{w.clips[3].id}", expect=(403,))
     post(w, "ref", f"/self-assessments/{sa_id}/delete", expect=(403,))
-    assert w.c["ref"].get(f"/self-assessments/{sa_id}/edit").status_code == 403
+    assert w.c["ref"].get(f"/self-assessments/{sa_id}/edit", headers=JSON).status_code == 403
     assert sheet(w, sa_id).opinion == ANSWERS["opinion"]
-    assert post(w, "ref", f"/matches/{w.match.id}/self-assessments").headers["location"] == f"/self-assessments/{sa_id}"
+    assert post(w, "ref", f"/matches/{w.match.id}/self-assessments").json() == {"id": sa_id, "editing": False}
 
 
 def test_only_an_admin_reopens_a_submitted_sheet_and_submitted_at_is_kept(w):
@@ -378,13 +399,13 @@ def test_only_an_admin_reopens_a_submitted_sheet_and_submitted_at_is_kept(w):
         post(w, who, f"/self-assessments/{sa_id}/reopen", expect=(403,))
     for who in ("ref2", "outsider"):
         post(w, who, f"/self-assessments/{sa_id}/reopen", expect=(404,))
-    assert 'id="sa-reopen"' in w.c["admin"].get(f"/self-assessments/{sa_id}").text
-    assert 'id="sa-reopen"' not in w.c["coach"].get(f"/self-assessments/{sa_id}").text
+    assert report_of(w, "admin", sa_id)["can_reopen"] is True
+    assert report_of(w, "coach", sa_id)["can_reopen"] is False and report_of(w, "ref", sa_id)["can_reopen"] is False
     post(w, "admin", f"/self-assessments/{sa_id}/reopen")
     sa = sheet(w, sa_id)
     assert (sa.status, sa.submitted_at) == ("draft", first_sent)
     edit(w, "ref", sa_id, opinion="Poprawiona")
-    assert w.c["coach"].get(f"/self-assessments/{sa_id}").status_code == 404  # a draft again
+    assert w.c["coach"].get(f"/self-assessments/{sa_id}", headers=JSON).status_code == 404  # a draft again
     submit(w, sa_id)
     sa = sheet(w, sa_id)
     assert sa.status == "submitted" and sa.opinion == "Poprawiona" and sa.submitted_at >= first_sent
@@ -400,8 +421,7 @@ def test_the_author_deletes_their_draft_and_nobody_else_can(w):
     add_clips(w, sa_id)
     for who in ("ref2", "coach", "admin"):
         post(w, who, f"/self-assessments/{sa_id}/delete", expect=(404,))
-    r = post(w, "ref", f"/self-assessments/{sa_id}/delete")
-    assert r.headers["location"] == f"/matches/{w.match.id}#samoocena"
+    assert post(w, "ref", f"/self-assessments/{sa_id}/delete").json() == {"deleted": True}
     assert w.db.query(SelfAssessment).count() == 0 and w.db.query(SelfAssessmentClip).count() == 0
     assert w.db.query(Clip).count() == 5  # the clips themselves are untouched
 
@@ -418,8 +438,9 @@ def test_the_snapshot_keeps_a_submitted_sheet_readable_after_a_clip_is_deleted(w
     rows = sheet(w, sa_id).rows
     assert len(rows) == 3 and rows[0].clip_id is None
     assert [(r.name_label, r.description) for r in rows] == before
-    page = w.c["coach"].get(f"/self-assessments/{sa_id}")
-    assert page.status_code == 200 and before[0][0] in page.text and before[0][1] in page.text
+    shown = report_of(w, "coach", sa_id)
+    assert [(r["name"], shown["values"][r["desc_key"]]) for r in shown["rows"]] == before
+    assert shown["rows"][0]["deleted"] is True
 
 
 def test_a_draft_row_of_a_deleted_clip_is_marked_and_still_counts(w):
@@ -427,7 +448,7 @@ def test_a_draft_row_of_a_deleted_clip_is_marked_and_still_counts(w):
     complete(w, sa_id)
     w.db.delete(w.db.get(Clip, w.clips[0].id))
     w.db.commit()
-    assert "klip został usunięty" in w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
+    assert [r["deleted"] for r in form_of(w, "ref", sa_id)["rows"]] == [True, False, False]
     submit(w, sa_id)
     assert sheet(w, sa_id).status == "submitted"
 
@@ -450,7 +471,7 @@ def test_deleting_the_match_removes_its_self_assessments(w):
     sa_id = open_sheet(w)
     complete(w, sa_id)
     submit(w, sa_id)
-    post(w, "admin", f"/matches/{w.match.id}/delete")
+    post(w, "admin", f"/matches/{w.match.id}/delete", expect=(204,))
     assert w.db.query(SelfAssessment).count() == 0 and w.db.query(SelfAssessmentClip).count() == 0
 
 
@@ -459,52 +480,44 @@ def test_a_match_with_a_submitted_self_assessment_can_only_be_deleted_by_an_admi
     w.db.commit()
     other_draft, mine = open_sheet(w, "ref2"), open_sheet(w, "ref")
     complete(w, mine)
-    assert w.c["ref"].get(f"/matches/{w.match.id}/delete").status_code == 200  # only drafts: the creator may
+    url = f"/api/frontend/matches/{w.match.id}"
+    assert get(w, "ref", url)["can_delete"] is True  # only drafts: the creator may
     submit(w, mine)
-    assert w.c["ref"].get(f"/matches/{w.match.id}/delete").status_code == 403
-    assert "samooceny sędziów: <strong>2</strong>" in w.c["admin"].get(f"/matches/{w.match.id}/delete").text
-    assert other_draft
+    assert get(w, "ref", url)["can_delete"] is False and get(w, "admin", url)["can_delete"] is True
+    post(w, "ref", f"/matches/{w.match.id}/delete", expect=(403,))
+    assert w.db.get(SelfAssessment, other_draft) is not None and w.db.get(SelfAssessment, mine) is not None
 
 
 # ---------- the report ----------
 
-def test_the_report_has_the_header_the_clip_blocks_and_the_excel_questions(w):
+def test_the_report_has_the_header_the_clip_rows_and_the_excel_questions(w):
     sa_id = open_sheet(w)
     complete(w, sa_id)
     submit(w, sa_id)
-    page = w.c["coach"].get(f"/self-assessments/{sa_id}").text
-    assert "ARKUSZ SAMOOCENY RC 2026/27" in page
-    for text in ("Liga:", "II liga", "Data meczu:", "28.10.2026", "Gospodarze:", "Legia", "Goście:", "Wisła",
-                 "Sędzia główny:", "Osoba ref", "Sędzia pomocniczy:", "Osoba ref2, Wpisany Sędzia",
-                 "Czas z nagrania", "Nazwa klipu", "Opis"):
-        assert text in page, text
-    assert page.count('class="sa-block"') == 6
-    assert "Co uważam o swoim sędziowaniu? (ogólne opinię o swoim sędziowaniu)" in page
-    assert "Co było dobre w tym meczu i co chciałbym zachować na kolejne mecze?" in page
-    assert "Co było złe w tym meczu i co chciałbym zmienić w kolejnych meczach?" in page
-    assert ANSWERS["bad"] in page and 'id="sa-draft-mark"' not in page
+    data = report_of(w, "coach", sa_id)
+    assert data["header"] == {"level": "II liga", "date": "28.10.2026", "team_a": "Legia", "team_b": "Wisła",
+                              "main_referee": "Osoba ref", "assistants": "Osoba ref2, Wpisany Sędzia"}
+    assert [r["name"] for r in data["rows"]] == ["kroki", "osobisty", "blok / szarża"]
+    assert len(data["rows"]) + len(data["questions"]) == 6
+    assert [q["label"] for q in data["questions"]] == [
+        "Co uważam o swoim sędziowaniu? (ogólne opinię o swoim sędziowaniu)",
+        "Co było dobre w tym meczu i co chciałbym zachować na kolejne mecze?",
+        "Co było złe w tym meczu i co chciałbym zmienić w kolejnych meczach?"]
+    assert data["values"]["bad"] == ANSWERS["bad"] and data["published"] is True and data["author"] == "Osoba ref"
 
 
-def test_more_than_three_clips_make_more_blocks(w):
+def test_more_than_three_clips_make_more_rows(w):
     sa_id = open_sheet(w)
     add_clips(w, sa_id, w.clips)
     edit(w, "ref", sa_id, **ANSWERS, **{f"desc_{r.id}": "x" for r in sheet(w, sa_id).rows})
     submit(w, sa_id)
-    assert w.c["coach"].get(f"/self-assessments/{sa_id}").text.count('id="sa-clip-') == 4
+    assert len(report_of(w, "coach", sa_id)["rows"]) == 4
 
 
-def test_the_author_previews_a_draft_with_the_draft_marker(w):
+def test_the_author_previews_a_draft_and_may_go_on_editing_it(w):
     sa_id = open_sheet(w)
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}").text
-    assert 'id="sa-draft-mark"' in page and "SZKIC" in page and "Pobierz PDF" in page
-    assert f'href="/self-assessments/{sa_id}/edit"' in page
-
-
-def test_the_report_escapes_what_the_author_wrote(w):
-    sa_id = open_sheet(w)
-    edit(w, "ref", sa_id, opinion="<script>alert(1)</script>")
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}").text
-    assert "<script>alert(1)" not in page and "&lt;script&gt;alert(1)" in page
+    data = report_of(w, "ref", sa_id)
+    assert data["published"] is False and data["can_edit"] is True and data["mine"] is True
 
 
 # ---------- the PDF ----------
@@ -561,7 +574,7 @@ def cut(w, clip, content=None):
 
 
 def open_zip(response) -> zipfile.ZipFile:
-    assert response.status_code == 200 and response.headers["content-type"] == "application/zip", response.text[:300]
+    assert response.status_code == 200 and response.headers["content-type"] == "application/zip", response.content[:300]
     archive = zipfile.ZipFile(io.BytesIO(response.content))
     assert archive.testzip() is None
     return archive
@@ -656,14 +669,13 @@ def test_a_standalone_sheet_gives_a_zip_with_the_pdf_and_a_readme_only(w):
     assert archive.read("README.txt").decode().count("wiersz wpisany ręcznie") == 3
 
 
-def test_a_draft_has_no_zip_and_no_button(w):
+def test_a_draft_has_no_zip(w):
     sa_id = open_sheet(w)
     complete(w, sa_id)
     r = w.c["ref"].get(f"/self-assessments/{sa_id}/zip")
-    assert r.status_code == 409 and "po wysłaniu" in r.text
-    assert 'id="sa-zip"' not in w.c["ref"].get(f"/self-assessments/{sa_id}").text
+    assert r.status_code == 409 and "po wysłaniu" in r.json()["detail"]
     submit(w, sa_id)
-    assert 'id="sa-zip"' in w.c["ref"].get(f"/self-assessments/{sa_id}").text
+    assert w.c["ref"].get(f"/self-assessments/{sa_id}/zip").status_code == 200
     post(w, "admin", f"/self-assessments/{sa_id}/reopen")
     assert w.c["ref"].get(f"/self-assessments/{sa_id}/zip").status_code == 409
 
@@ -682,7 +694,7 @@ def test_the_zip_needs_a_login(w, anon_client):
     sa_id = open_sheet(w)
     complete(w, sa_id)
     submit(w, sa_id)
-    assert anon_client.get(f"/self-assessments/{sa_id}/zip", follow_redirects=False).status_code in (303, 401)
+    assert anon_client.get(f"/self-assessments/{sa_id}/zip", headers=JSON).status_code == 401
 
 
 @pytest.mark.parametrize("case,message", [("zajęte", "inne paczki"), ("brak miejsca", "nie ma teraz miejsca")])
@@ -696,7 +708,7 @@ def test_a_busy_or_full_server_answers_503_and_leaves_nothing_behind(w, monkeypa
     else:
         monkeypatch.setattr(storage, "free_bytes", lambda: 0)
     r = w.c["ref"].get(f"/self-assessments/{sa_id}/zip")
-    assert r.status_code == 503 and message in r.text and "retry-after" in r.headers
+    assert r.status_code == 503 and message in r.json()["detail"] and "retry-after" in r.headers
     assert tmp_files() == [] and share._zips_running == 0
 
 
@@ -716,9 +728,11 @@ def test_a_submitted_sheet_notifies_the_coaches_of_the_authors_groups_only(w):
     assert (note.recipient_id, note.actor_id, note.match_id, note.self_assessment_id) == (
         w.u["coach"].id, w.u["ref"].id, w.match.id, sa_id)
     assert notify.target_url(note) == f"/self-assessments/{sa_id}"
-    bell = w.c["coach"].get("/notifications").text
-    assert "wysłana samoocena" in bell and "Osoba ref" in bell
-    assert notes(w) and "Powiadomienia: 1" in w.c["coach"].get("/notifications/bell").text
+    listed = get(w, "coach", "/notifications")
+    assert listed["unread"] == 1
+    assert [(i["kind"], i["actor"], i["context"]) for i in listed["items"]] == [
+        ("wysłana samoocena", "Osoba ref", "Legia – Wisła")]
+    assert get(w, "coach", "/notifications/bell") == {"unread": 1}
 
 
 def test_opening_the_sheet_marks_its_notification_read(w):
@@ -726,7 +740,7 @@ def test_opening_the_sheet_marks_its_notification_read(w):
     complete(w, sa_id)
     submit(w, sa_id)
     assert notify.unread_count(w.db, w.u["coach"].id) == 1
-    w.c["coach"].get(f"/self-assessments/{sa_id}")
+    w.c["coach"].get(f"/self-assessments/{sa_id}", headers=JSON)
     assert notify.unread_count(w.db, w.u["coach"].id) == 0
 
 
@@ -736,7 +750,7 @@ def test_the_bell_link_leads_to_the_sheet(w):
     submit(w, sa_id)
     [note] = notes(w)
     r = post(w, "coach", f"/notifications/{note.id}/open")
-    assert r.headers["location"] == f"/self-assessments/{sa_id}"
+    assert r.json() == {"target": f"/self-assessments/{sa_id}"}
 
 
 def test_a_deactivated_group_coach_is_not_notified(w):
@@ -754,7 +768,7 @@ def test_an_author_without_a_group_notifies_nobody_but_coaches_still_see_the_she
     edit(w, "ref2", sa_id, **ANSWERS)
     submit(w, sa_id, "ref2")
     assert notes(w) == []
-    assert w.c["coach2"].get(f"/self-assessments/{sa_id}").status_code == 200
+    assert w.c["coach2"].get(f"/self-assessments/{sa_id}", headers=JSON).status_code == 200
 
 
 def add_clips_as(w, who, sa_id):
@@ -777,7 +791,7 @@ def test_deleting_the_match_removes_the_notification(w):
     sa_id = open_sheet(w)
     complete(w, sa_id)
     submit(w, sa_id)
-    post(w, "admin", f"/matches/{w.match.id}/delete")
+    post(w, "admin", f"/matches/{w.match.id}/delete", expect=(204,))
     assert notes(w) == []
 
 
@@ -826,17 +840,20 @@ def test_the_switch_defaults_to_coaches_and_is_hidden_from_referees(w):
     assert "self_assessment_submitted" not in digest.configurable_events(w.u["ref"])
 
 
-def test_the_settings_page_shows_and_saves_the_switch(w):
-    page = w.c["coach"].get("/settings/notifications").text
-    assert 'name="self_assessment_submitted" value="1" checked' in page
-    assert "Wysłane samooceny sędziów z moich grup" in page
-    w.c["coach"].post("/settings/notifications", data={"digest_enabled": "1"})
+def test_the_settings_show_and_save_the_switch(w):
+    def switches(who):
+        return {e["key"]: e["enabled"] for e in get(w, who, "/settings/notifications")["events"]}
+
+    assert switches("coach")["self_assessment_submitted"] is True
+    assert [e["label"] for e in get(w, "coach", "/settings/notifications")["events"]
+            if e["key"] == "self_assessment_submitted"] == ["Wysłane samooceny sędziów z moich grup"]
+    post(w, "coach", "/settings/notifications", expect=(204,), digest_enabled="1")
     w.db.expire_all()
     assert w.db.get(EmailPreference, w.u["coach"].id).self_assessment_submitted is False
-    w.c["coach"].post("/settings/notifications", data={"digest_enabled": "1", "self_assessment_submitted": "1"})
+    post(w, "coach", "/settings/notifications", expect=(204,), digest_enabled="1", self_assessment_submitted="1")
     w.db.expire_all()
     assert w.db.get(EmailPreference, w.u["coach"].id).self_assessment_submitted is True
-    assert "self_assessment_submitted" not in w.c["ref"].get("/settings/notifications").text
+    assert "self_assessment_submitted" not in switches("ref")
 
 
 @pytest.mark.skipif(not shutil.which("fc-list") or "Carlito" not in subprocess.run(
@@ -858,8 +875,7 @@ HEADER = {"league": "Liga Amatorska", "match_date": "2026-11-07", "home_team": "
 
 
 def new_standalone(w, who="ref"):
-    r = post(w, who, "/self-assessments/new")
-    return int(re.search(r"/self-assessments/(\d+)/edit", r.headers["location"]).group(1))
+    return post(w, who, "/self-assessments/new").json()["id"]
 
 
 def add_manual_rows(w, sa_id, count=3, who="ref"):
@@ -884,19 +900,21 @@ def test_a_referee_creates_standalone_sheets_and_coach_or_admin_alone_cannot(w, 
     sa_id = new_standalone(w, "outsider")  # needs no place in any crew
     sa = sheet(w, sa_id)
     assert (sa.match_id, sa.user_id, sa.status, sa.is_standalone) == (None, w.u["outsider"].id, "draft", True)
-    assert w.c["outsider"].get(f"/self-assessments/{sa_id}/edit").status_code == 200
+    assert form_of(w, "outsider", sa_id)["can_edit"] is True
     for who in ("coach", "admin"):
         post(w, who, "/self-assessments/new", expect=(403,))
     both, _ = make_client("coach", "referee")
-    assert both.post("/self-assessments/new", follow_redirects=False).status_code == 303
+    assert both.post("/self-assessments/new", headers=JSON).status_code == 200
     assert w.db.query(SelfAssessment).count() == 2
 
 
-def test_the_entry_point_is_on_the_list_page_for_referees_only(w):
-    assert 'id="sa-new-standalone"' in w.c["ref"].get("/self-assessments").text
-    assert 'id="sa-new-standalone"' in w.c["outsider"].get("/self-assessments").text
-    assert 'id="sa-new-standalone"' not in w.c["coach"].get("/self-assessments").text
-    assert 'id="sa-new-standalone"' not in w.c["admin"].get("/self-assessments").text
+def test_the_list_offers_to_start_a_standalone_sheet_to_referees_only(w):
+    assert get(w, "ref", "/self-assessments")["can_create"] is True
+    assert get(w, "outsider", "/self-assessments")["can_create"] is True
+    assert get(w, "coach", "/self-assessments")["can_create"] is False
+    assert get(w, "admin", "/self-assessments")["can_create"] is False
+    assert get(w, "ref", "/self-assessments/new") == {"can_create": True}
+    assert w.c["coach"].get("/self-assessments/new", headers=JSON).status_code == 403
 
 
 def test_one_user_may_have_several_standalone_sheets_but_one_per_match(w):
@@ -916,29 +934,26 @@ def test_the_header_is_typed_and_stored_on_a_draft_that_may_be_incomplete(w):
     sa = sheet(w, sa_id)
     assert (sa.league, sa.home_team, sa.match_date.isoformat(), sa.away_team) == (
         "Liga Amatorska", "Śląsk", "2026-11-07", "")
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
-    assert 'name="league"' in page and 'value="Liga Amatorska"' in page and 'value="2026-11-07"' in page
-    assert 'id="sa-picker"' not in page and "Dodaj klip z meczu" not in page
+    form = form_of(w, "ref", sa_id)
+    assert form["values"]["league"] == "Liga Amatorska" and form["values"]["match_date"] == "2026-11-07"
+    assert form["header"]["level"] == "Liga Amatorska" and form["available"] == []  # no clips of a match to pick from
     edit(w, "ref", sa_id, match_date="")
     assert sheet(w, sa_id).match_date is None
 
 
-def test_the_standalone_league_is_typed_with_active_leagues_offered_in_a_datalist(w):
+def test_the_standalone_league_is_typed_with_active_leagues_offered_as_suggestions(w):
     make_league(w.db, "Stara liga", active=False)
     make_league(w.db, "Ekstraklasa")
     sa_id = new_standalone(w)
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
-    assert 'name="league" list="league-names"' in page
-    options = page.split('<datalist id="league-names">')[1].split("</datalist>")[0]
-    assert re.findall(r'<option value="([^"]+)">', options) == ["II liga", "Ekstraklasa"]
+    assert form_of(w, "ref", sa_id)["league_names"] == ["II liga", "Ekstraklasa"]
     edit(w, "ref", sa_id, league="Dowolna liga spoza listy")  # still free text
     assert sheet(w, sa_id).league == "Dowolna liga spoza listy"
 
 
-def test_a_bad_date_or_too_long_header_is_refused_and_the_typed_text_stays(w):
+def test_a_bad_date_or_too_long_header_is_refused_and_not_stored(w):
     sa_id = new_standalone(w)
     r = edit(w, "ref", sa_id, expect=(422,), match_date="not-a-date", league="x" * 201)
-    assert "Data meczu: wpisz poprawną datę." in r.text and "Liga: najwyżej 200 znaków" in r.text
+    assert "Data meczu: wpisz poprawną datę." in errors_of(r) and "Liga: najwyżej 200 znaków" in errors_of(r)
     assert sheet(w, sa_id).league == ""
 
 
@@ -949,7 +964,7 @@ def test_every_required_header_field_blocks_submitting(w, missing):
     r = submit(w, sa_id, expect=(422,))
     label = {"league": "Liga", "match_date": "Data meczu", "home_team": "Gospodarze", "away_team": "Goście",
              "main_referee": "Sędzia główny"}[missing]
-    assert f"{label}: " in r.text and sheet(w, sa_id).status == "draft"
+    assert f"{label}: " in errors_of(r) and sheet(w, sa_id).status == "draft"
 
 
 def test_the_assistants_are_optional(w):
@@ -964,7 +979,7 @@ def test_a_standalone_sheet_needs_three_rows_of_text(w):
     edit(w, "ref", sa_id, **HEADER, **ANSWERS)
     add_manual_rows(w, sa_id, count=2)
     r = submit(w, sa_id, expect=(422,))
-    assert "Dodaj co najmniej 3 klipy — teraz jest ich 2." in r.text
+    assert "Dodaj co najmniej 3 klipy — teraz jest ich 2." in errors_of(r)
     add_manual_rows(w, sa_id, count=1)
     submit(w, sa_id)
     sa = sheet(w, sa_id)
@@ -977,7 +992,7 @@ def test_every_manual_row_needs_a_name_and_a_description(w, blank, message):
     row = sheet(w, sa_id).rows[1]
     edit(w, "ref", sa_id, **{f"{blank}_{row.id}": " "})
     r = submit(w, sa_id, expect=(422,))
-    assert f"Klip 2: wpisz {message}." in r.text
+    assert f"Klip 2: wpisz {message}." in errors_of(r)
     assert sheet(w, sa_id).status == "draft"
 
 
@@ -998,7 +1013,7 @@ def test_manual_rows_are_added_removed_and_moved_like_clip_rows(w):
 def test_a_clip_cannot_be_added_to_a_standalone_sheet(w):
     sa_id = new_standalone(w)
     r = edit(w, "ref", sa_id, f"add:{w.clips[0].id}", expect=(422,))
-    assert "Tego klipu nie ma w tym meczu." in r.text and sheet(w, sa_id).rows == []
+    assert "Tego klipu nie ma w tym meczu." in errors_of(r) and sheet(w, sa_id).rows == []
 
 
 def test_manual_rows_keep_typed_text_through_other_row_actions(w):
@@ -1011,8 +1026,8 @@ def test_manual_rows_keep_typed_text_through_other_row_actions(w):
 
 def test_a_match_sheet_gets_manual_rows_too_and_they_count_toward_the_minimum(w):
     sa_id = open_sheet(w)
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
-    assert 'id="sa-add-manual"' in page and 'id="sa-picker"' in page and 'name="league"' not in page
+    form = form_of(w, "ref", sa_id)
+    assert form["available"] and form["league_names"] == []  # the clip picker, and no free-text header
     edit(w, "ref", sa_id, **ANSWERS)
     edit(w, "ref", sa_id, f"add:{w.clips[0].id}")
     edit(w, "ref", sa_id, f"add:{w.clips[1].id}")
@@ -1030,8 +1045,8 @@ def test_two_clips_and_no_manual_row_still_fail_the_minimum(w):
     edit(w, "ref", sa_id, f"add:{w.clips[0].id}")
     edit(w, "ref", sa_id, "manual")
     r = submit(w, sa_id, expect=(422,))
-    assert "teraz jest ich 2" in r.text and "Klip 2: wpisz nazwę klipu." in r.text
-    assert "czas z nagrania" not in r.text
+    assert "teraz jest ich 2" in errors_of(r) and "Klip 2: wpisz nazwę klipu." in errors_of(r)
+    assert "czas z nagrania" not in errors_of(r)
 
 
 def test_a_manual_row_is_never_overwritten_by_the_snapshot_refresh(w):
@@ -1059,9 +1074,8 @@ def test_a_row_of_a_deleted_clip_is_not_manual_and_a_manual_row_is_not_marked_de
     w.db.commit()
     gone, manual = sheet(w, sa_id).rows
     assert (gone.clip_id, gone.is_manual, manual.clip_id, manual.is_manual) == (None, False, None, True)
-    page = w.c["ref"].get(f"/self-assessments/{sa_id}/edit").text
-    assert page.count("klip został usunięty") == 1 and page.count('name="time_') == 0
-    assert page.count('name="name_') == 1
+    shown = form_of(w, "ref", sa_id)["rows"]
+    assert [(r["deleted"], r["manual"]) for r in shown] == [(True, False), (False, True)]
     before = (gone.time_label, gone.name_label)
     edit(w, "ref", sa_id, **{f"time_{gone.id}": "ignored", f"name_{gone.id}": "ignored"})
     assert (sheet(w, sa_id).rows[0].time_label, sheet(w, sa_id).rows[0].name_label) == before
@@ -1072,15 +1086,15 @@ def test_a_standalone_draft_is_private_and_a_submitted_one_is_open_to_coaches_an
     urls = (f"/self-assessments/{sa_id}", f"/self-assessments/{sa_id}/edit", f"/self-assessments/{sa_id}/pdf")
     for who in ("ref2", "outsider", "coach", "coach2", "admin"):
         for url in urls:
-            assert w.c[who].get(url).status_code == 404, (who, url)
+            assert w.c[who].get(url, headers=JSON).status_code == 404, (who, url)
     submit(w, sa_id)
     for who in ("ref", "coach", "coach2", "admin"):
-        assert w.c[who].get(urls[0]).status_code == 200, who
+        assert w.c[who].get(urls[0], headers=JSON).status_code == 200, who
         assert w.c[who].get(urls[2]).status_code == 200, who
     for who in ("ref2", "outsider"):
-        assert w.c[who].get(urls[0]).status_code == 404 and w.c[who].get(urls[2]).status_code == 404
-    assert w.c["coach"].post(f"/self-assessments/{sa_id}/edit", data={"action": "save"}).status_code == 403
-    assert w.c["ref"].post(f"/self-assessments/{sa_id}/edit", data={"action": "save"}).status_code == 403
+        assert w.c[who].get(urls[0], headers=JSON).status_code == 404 and w.c[who].get(urls[2]).status_code == 404
+    assert w.c["coach"].post(f"/self-assessments/{sa_id}/edit", data={"action": "save"}, headers=JSON).status_code == 403
+    assert w.c["ref"].post(f"/self-assessments/{sa_id}/edit", data={"action": "save"}, headers=JSON).status_code == 403
 
 
 def test_submitting_locks_a_standalone_sheet_and_an_admin_reopens_it(w):
@@ -1099,41 +1113,43 @@ def test_the_author_deletes_a_standalone_draft_and_lands_on_the_list(w):
     sa_id = new_standalone(w)
     post(w, "ref2", f"/self-assessments/{sa_id}/delete", expect=(404,))
     r = post(w, "ref", f"/self-assessments/{sa_id}/delete")
-    assert r.headers["location"] == "/self-assessments" and w.db.query(SelfAssessment).count() == 0
+    assert r.json() == {"deleted": True} and w.db.query(SelfAssessment).count() == 0
 
 
-def test_a_standalone_sheet_is_not_on_any_match_card_and_not_tied_to_a_match(w):
+def test_a_standalone_sheet_is_not_on_any_match_and_not_tied_to_a_match(w):
     sa_id = complete_standalone(w)
     submit(w, sa_id)
     for who in ("ref", "coach", "admin"):
-        assert f'data-self-assessment="{sa_id}"' not in w.c[who].get(f"/matches/{w.match.id}").text
-    post(w, "admin", f"/matches/{w.match.id}/delete")
+        documents = get(w, who, f"/api/frontend/matches/{w.match.id}")["documents"]
+        assert sa_id not in [item["id"] for item in documents["assessments"]]
+    post(w, "admin", f"/matches/{w.match.id}/delete", expect=(204,))
     assert sheet(w, sa_id).status == "submitted"  # deleting a match leaves it alone
-    assert "samooceny sędziów" not in w.c["admin"].get(f"/matches/{w.other.id}/delete").text
 
 
-def test_the_list_page_shows_the_typed_teams_and_date_marked_as_outside_the_system(w):
+def test_the_list_shows_the_typed_teams_and_date_marked_as_outside_the_system(w):
     sa_id = complete_standalone(w)
-    mine = w.c["ref"].get("/self-assessments").text
-    assert "07.11.2026 · Śląsk – Zagłębie" in mine and "spoza systemu" in mine and "Liga Amatorska" in mine
-    assert w.c["coach"].get("/self-assessments").text.count(f'data-self-assessment="{sa_id}"') == 0
+    (mine,) = get(w, "ref", "/self-assessments")["mine"]
+    assert (mine["id"], mine["title"], mine["standalone"], mine["level"], mine["match_id"]) == (
+        sa_id, "07.11.2026 · Śląsk – Zagłębie", True, "Liga Amatorska", None)
+    assert get(w, "coach", "/self-assessments")["submitted"] == []
     submit(w, sa_id)
-    coach = w.c["coach"].get("/self-assessments").text
-    assert f'data-self-assessment="{sa_id}"' in coach and "Śląsk – Zagłębie" in coach and "spoza systemu" in coach
+    (listed,) = get(w, "coach", "/self-assessments")["submitted"]
+    assert (listed["id"], listed["title"], listed["standalone"]) == (sa_id, "07.11.2026 · Śląsk – Zagłębie", True)
     draft = new_standalone(w, "ref2")
-    assert "bez daty · A – B" in w.c["ref2"].get("/self-assessments").text and draft
+    assert [(i["id"], i["title"]) for i in get(w, "ref2", "/self-assessments")["mine"]] == [(draft, "bez daty · A – B")]
 
 
 def test_the_report_shows_the_typed_header_and_rows(w):
     sa_id = complete_standalone(w)
     edit(w, "ref", sa_id, home_team="<b>Śląsk</b>")
-    html = w.c["ref"].get(f"/self-assessments/{sa_id}").text
-    for expected in ("Liga Amatorska", "07.11.2026", "Zagłębie", "Jan Kowalski", "Ewa Nowak, Piotr Wiśniewski",
-                     "Faul 2", "Opis 3", "&lt;b&gt;Śląsk&lt;/b&gt;"):
-        assert expected in html, expected
-    assert "Q1, 3:11" not in html
-    assert "<b>Śląsk</b>" not in html and html.count('class="sa-block"') == 6
-    assert "Odtwórz" not in html and "SZKIC" in html
+    data = report_of(w, "ref", sa_id)
+    assert data["header"] == {"level": "Liga Amatorska", "date": "07.11.2026", "team_a": "<b>Śląsk</b>",
+                              "team_b": "Zagłębie", "main_referee": "Jan Kowalski",
+                              "assistants": "Ewa Nowak, Piotr Wiśniewski"}
+    assert [(r["name"], data["values"][r["desc_key"]], r["manual"]) for r in data["rows"]] == [
+        ("Faul 1", "Opis 1", True), ("Faul 2", "Opis 2", True), ("Faul 3", "Opis 3", True)]
+    assert len(data["rows"]) + len(data["questions"]) == 6 and data["published"] is False
+    assert all(r["clip_id"] is None for r in data["rows"])
 
 
 def test_the_pdf_has_the_typed_header_and_a_name_without_a_function(w):
@@ -1160,9 +1176,9 @@ def test_submitting_a_standalone_sheet_notifies_the_coaches_of_the_authors_group
     [note] = notes(w)
     assert (note.recipient_id, note.actor_id, note.match_id, note.self_assessment_id) == (
         w.u["coach"].id, w.u["ref"].id, None, sa_id)
-    bell = w.c["coach"].get("/notifications").text
-    assert "wysłana samoocena" in bell and "Śląsk – Zagłębie" in bell and "Osoba ref" in bell
-    assert post(w, "coach", f"/notifications/{note.id}/open").headers["location"] == f"/self-assessments/{sa_id}"
+    (item,) = get(w, "coach", "/notifications")["items"]
+    assert (item["kind"], item["context"], item["actor"]) == ("wysłana samoocena", "Śląsk – Zagłębie", "Osoba ref")
+    assert post(w, "coach", f"/notifications/{note.id}/open").json() == {"target": f"/self-assessments/{sa_id}"}
     assert notify.unread_count(w.db, w.u["coach"].id) == 0
 
 

@@ -1,5 +1,3 @@
-import json
-import re
 from datetime import timedelta
 
 import pytest
@@ -9,7 +7,7 @@ from app import config
 from app.models import Clip, Job
 from app.storage import storage
 from app.timeutil import utcnow
-from tests.helpers import make_match, make_ready_video, make_user
+from tests.helpers import make_match, make_ready_video
 
 
 @pytest.fixture()
@@ -25,11 +23,6 @@ def fresh(db, clip_id):
 
 def mark(client, video_id, t):
     return client.post(f"/api/videos/{video_id}/markers", json={"time_sec": t})
-
-
-def init_state(html):
-    raw = re.search(r'<script type="application/json" id="init-state">(.*?)</script>', html, re.S).group(1)
-    return json.loads(raw.replace("\\u0026", "&").replace("\\u003c", "<").replace("\\u003e", ">").replace("\\u0027", "'"))
 
 
 def test_marker_creates_undescribed_clip_and_queues_cut(client, db):
@@ -107,14 +100,14 @@ def test_marker_permissions(make_client, db):
     assert mark(nobody, video.id, 5).status_code == 403
 
 
-def test_button_hidden_for_users_without_permission(make_client, db):
+def test_player_state_offers_marking_only_to_those_who_may_use_it(make_client, db):
     crew_client, crew = make_client("referee")
     video = make_ready_video(db, make_match(db, officials=(("CC", crew), ("U1", "Kasia Żółć"))))
     outsider, _ = make_client("referee")
-    assert 'id="btn-z"' in crew_client.get(f"/videos/{video.id}").text
-    page = outsider.get(f"/videos/{video.id}").text
-    assert 'id="btn-z"' not in page and 'id="btn-undo"' not in page and "window.CAN_CLIP = false" in page
-    assert 'id="btn-q"' not in page and "window.CAN_MARK = false" in page
+    mine = crew_client.get(f"/api/videos/{video.id}/state").json()
+    assert mine["can_clip"] is True and mine["can_mark"] is True
+    theirs = outsider.get(f"/api/videos/{video.id}/state").json()
+    assert theirs["can_clip"] is False and theirs["can_mark"] is False
 
 
 def test_referee_removed_from_crew_loses_access(make_client, db):
@@ -203,18 +196,17 @@ def test_purged_video_has_no_player_and_no_markers(client, db):
     video = make_ready_video(db, make_match(db))
     clip_id = mark(client, video.id, 100).json()["marker"]["id"]
     purge(db, video)
-    page = client.get(f"/videos/{video.id}")
-    assert page.status_code == 200
-    assert "Pełne nagranie zostało usunięte" in page.text and "<video" not in page.text
-    assert 'id="purged-banner"' in page.text and "player.js" not in page.text
+    state = client.get(f"/api/videos/{video.id}/state")
+    assert state.status_code == 200 and state.json()["playable"] is False
     assert mark(client, video.id, 5).status_code == 409
     assert client.post(f"/api/videos/{video.id}/markers/undo").status_code == 409
     assert client.post(f"/api/videos/{video.id}/quick-clip", json={"time_sec": 5, "text": "x"}).status_code == 409
     assert client.post(f"/api/videos/{video.id}/marks", json={"time_sec": 5}).status_code == 409
-    assert client.get(f"/videos/{video.id}/notes").status_code == 409
+    assert client.post(f"/api/videos/{video.id}/notes/preview", json={"text": "1:00 kontakt"}).status_code == 409
     assert client.get(f"/videos/{video.id}/stream").status_code == 409
     assert fresh(db, clip_id) is not None
-    assert "Odtwarzacz" not in client.get(f"/matches/{video.match_id}").text.split("Klipy (")[0]
+    detail = client.get(f"/api/frontend/matches/{video.match_id}").json()
+    assert detail["videos"][0]["can_play"] is False
 
 
 def test_marker_on_video_that_is_not_ready_is_refused(client, db):
@@ -222,25 +214,13 @@ def test_marker_on_video_that_is_not_ready_is_refused(client, db):
     video.status = "processing"
     db.commit()
     assert mark(client, video.id, 5).status_code == 409
-    assert "Wersja robocza nie jest jeszcze gotowa" in client.get(f"/videos/{video.id}").text
+    assert client.get(f"/api/videos/{video.id}/state").json()["playable"] is False
 
 
-def test_player_page_state_and_shortcuts_help(client, db):
+def test_player_state_lists_periods_and_the_next_missing_one(client, db):
     video = make_ready_video(db, make_match(db))
-    page = client.get(f"/videos/{video.id}").text
-    for text in ('id="btn-z"', "Zaznacz (Z)", 'id="help"', "Początki kwart", 'id="marks-banner"', "Cofnij"):
-        assert text in page, text
-    state = init_state(page)
+    state = client.get(f"/api/videos/{video.id}/state").json()
+    assert state["playable"] is True
     assert state["missing_periods"] == ["Q1", "Q2", "Q3", "Q4"] and state["next_period"] == "Q1"
     assert [p["period"] for p in state["periods"]] == ["Q1", "Q2", "Q3", "Q4", "OT1", "OT2", "OT3"]
     assert [p["required"] for p in state["periods"]] == [True] * 4 + [False] * 3
-
-
-def test_client_debounce_matches_server_window():
-    """The double-Z protection window lives in two places (server: config, client: player.js); they must
-    agree, because UI tests wait for both to end.
-    """
-    from pathlib import Path
-    js = (Path(__file__).resolve().parent.parent / "app" / "static" / "player.js").read_text(encoding="utf-8")
-    ms = int(re.search(r"const DEBOUNCE_MS = (\d+);", js).group(1))
-    assert ms == config.MARKER_DEBOUNCE_SECONDS * 1000

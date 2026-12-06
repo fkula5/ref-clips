@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import time
@@ -14,6 +15,7 @@ from app.models import Clip, Match, MatchScoresheet, TrainingSetClip
 from app.storage import storage
 from tests.helpers import category_named, make_match, make_ready_video, mark_periods
 
+JSON = {"Accept": "application/json"}
 PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x00" * 16
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
@@ -39,8 +41,13 @@ def world(db, make_client):
 
 def post_files(client, match, *files, **kwargs):
     """files: (name, bytes) pairs; the browser's Content-Type is deliberately a fixed lie."""
-    return client.post(f"/matches/{match.id}/scoresheets", follow_redirects=False,
+    kwargs["headers"] = {**JSON, **kwargs.get("headers", {})}
+    return client.post(f"/matches/{match.id}/scoresheets",
                        files=[("files", (name, data, "image/png")) for name, data in files], **kwargs)
+
+
+def protocol(client, match):
+    return client.get(f"/api/frontend/matches/{match.id}").json()["documents"]["protocol"]
 
 
 def rows(db, match=None):
@@ -55,16 +62,16 @@ def stored_files():
 
 def add(w, name="protokol.pdf", data=PDF, client=None):
     r = post_files(client or w.coach, w.match, (name, data))
-    assert r.status_code == 303, r.text
+    assert r.status_code == 204, r.text
     return rows(w.db, w.match)[-1]
 
 
-@pytest.mark.parametrize("who,status", [("crew", 303), ("coach", 303), ("admin", 303), ("outsider", 403)])
+@pytest.mark.parametrize("who,status", [("crew", 204), ("coach", 204), ("admin", 204), ("outsider", 403)])
 def test_who_may_upload(world, who, status):
     r = post_files(getattr(world, who), world.match, ("a.pdf", PDF))
     assert r.status_code == status
-    assert len(rows(world.db)) == (1 if status == 303 else 0)
-    assert len(stored_files()) == (1 if status == 303 else 0)
+    assert len(rows(world.db)) == (1 if status == 204 else 0)
+    assert len(stored_files()) == (1 if status == 204 else 0)
 
 
 def test_referee_in_the_crew_of_another_match_is_refused(world, make_client):
@@ -73,7 +80,8 @@ def test_referee_in_the_crew_of_another_match_is_refused(world, make_client):
 
 
 def test_anonymous_and_csrf(world, anon_client):
-    assert anon_client.post(f"/matches/{world.match.id}/scoresheets", files=[("files", ("a.pdf", PDF))]).status_code in (401, 403)
+    assert anon_client.post(f"/matches/{world.match.id}/scoresheets", files=[("files", ("a.pdf", PDF))],
+                            headers=JSON).status_code in (401, 403)
     assert post_files(world.coach, world.match, ("a.pdf", PDF), headers={"X-CSRF-Token": "bad"}).status_code == 403
     assert not rows(world.db)
 
@@ -81,11 +89,11 @@ def test_anonymous_and_csrf(world, anon_client):
 def test_who_may_delete(world):
     sheet = add(world)
     url = f"/matches/{world.match.id}/scoresheets/{sheet.id}/delete"
-    assert world.outsider.post(url, follow_redirects=False).status_code == 403
+    assert world.outsider.post(url, headers=JSON).status_code == 403
     assert world.coach.get(f"/matches/{world.match.id}/scoresheets/{sheet.id}/file").status_code == 200
-    assert world.outsider.post(url, headers={"X-CSRF-Token": "bad"}).status_code == 403
+    assert world.outsider.post(url, headers={**JSON, "X-CSRF-Token": "bad"}).status_code == 403
     assert rows(world.db) and stored_files()
-    assert world.crew.post(url, follow_redirects=False).status_code == 303
+    assert world.crew.post(url, headers=JSON).status_code == 204
     assert not rows(world.db) and not stored_files()
 
 
@@ -93,14 +101,14 @@ def test_who_may_delete(world):
 def test_coach_and_admin_delete(world, who):
     sheet = add(world)
     assert getattr(world, who).post(f"/matches/{world.match.id}/scoresheets/{sheet.id}/delete",
-                                    follow_redirects=False).status_code == 303
+                                    headers=JSON).status_code == 204
     assert not rows(world.db) and not stored_files()
 
 
 def test_deleting_through_another_match_url_is_404(world):
     sheet = add(world)
     other = make_match(world.db)
-    assert world.admin.post(f"/matches/{other.id}/scoresheets/{sheet.id}/delete").status_code == 404
+    assert world.admin.post(f"/matches/{other.id}/scoresheets/{sheet.id}/delete", headers=JSON).status_code == 404
     assert world.admin.get(f"/matches/{other.id}/scoresheets/{sheet.id}/file").status_code == 404
     assert rows(world.db)
 
@@ -124,56 +132,56 @@ def test_allowed_types_are_detected_from_the_content(world, data, content_type, 
 def test_other_types_are_rejected_by_magic_bytes(world, name, data):
     r = post_files(world.coach, world.match, (name, data))
     assert r.status_code == 415
-    assert "niedozwolony typ pliku" in r.text and "PDF, JPEG, PNG, WebP, HEIC/HEIF" in r.text
+    assert "niedozwolony typ pliku" in r.json()["detail"] and "PDF, JPEG, PNG, WebP, HEIC/HEIF" in r.json()["detail"]
     assert not rows(world.db) and not stored_files()
 
 
 def test_empty_file_and_empty_selection(world):
     assert post_files(world.coach, world.match, ("a.pdf", b"")).status_code == 422
     r = world.coach.post(f"/matches/{world.match.id}/scoresheets", files=[("files", ("", b"", "application/octet-stream"))],
-                         follow_redirects=False)
-    assert r.status_code == 422 and "Wybierz co najmniej jeden plik" in r.text
+                         headers=JSON)
+    assert r.status_code == 422 and "Wybierz co najmniej jeden plik" in r.json()["detail"]
     assert not rows(world.db)
 
 
 def test_size_limit_is_per_file(world, monkeypatch):
     monkeypatch.setattr(config, "SCORESHEET_MAX_BYTES", len(PDF) + 10)
-    assert post_files(world.coach, world.match, ("ok.pdf", PDF)).status_code == 303
+    assert post_files(world.coach, world.match, ("ok.pdf", PDF)).status_code == 204
     r = post_files(world.coach, world.match, ("duzy.pdf", PDF + b"x" * 11))
-    assert r.status_code == 413 and "za duży" in r.text and "duzy.pdf" in r.text
+    assert r.status_code == 413 and "za duży" in r.json()["detail"] and "duzy.pdf" in r.json()["detail"]
     assert len(rows(world.db)) == 1 and len(stored_files()) == 1
 
 
 def test_count_limit_covers_the_whole_match(world, monkeypatch):
     monkeypatch.setattr(config, "SCORESHEET_MAX_FILES", 3)
-    assert post_files(world.coach, world.match, ("a.pdf", PDF), ("b.pdf", PDF)).status_code == 303
+    assert post_files(world.coach, world.match, ("a.pdf", PDF), ("b.pdf", PDF)).status_code == 204
     r = post_files(world.coach, world.match, ("c.pdf", PDF), ("d.pdf", PDF))
-    assert r.status_code == 422 and "najwyżej 3 pliki" in r.text and "zostało miejsca na: 1" in r.text
+    assert r.status_code == 422 and "najwyżej 3 pliki" in r.json()["detail"] and "zostało miejsca na: 1" in r.json()["detail"]
     assert len(rows(world.db)) == 2
-    assert post_files(world.coach, world.match, ("c.pdf", PDF)).status_code == 303
-    page = world.coach.get(f"/matches/{world.match.id}").text
-    assert 'id="scoresheet-form"' not in page and "Osiągnięto limit 3 plików" in page
+    assert post_files(world.coach, world.match, ("c.pdf", PDF)).status_code == 204
+    shown = protocol(world.coach, world.match)
+    assert shown["max_files"] == 3 and len(shown["files"]) == 3
+    assert post_files(world.coach, world.match, ("d.pdf", PDF)).status_code == 422
 
 
 def test_a_rejected_file_rejects_the_whole_batch(world):
     r = post_files(world.coach, world.match, ("a.pdf", PDF), ("b.png", PNG), ("zly.pdf", HTML))
-    assert r.status_code == 415 and "zly.pdf" in r.text
+    assert r.status_code == 415 and "zly.pdf" in r.json()["detail"]
     assert not rows(world.db) and not stored_files()
 
 
 def test_several_files_in_one_request(world):
     r = post_files(world.coach, world.match, ("a.pdf", PDF), ("b.jpg", JPEG), ("c.heic", HEIC))
-    assert r.status_code == 303
+    assert r.status_code == 204
     assert [s.content_type for s in rows(world.db)] == ["application/pdf", "image/jpeg", "image/heic"]
     assert len(set(stored_files())) == 3
-    page = world.coach.get(r.headers["location"]).text
-    assert "Dodano do protokołu: 3 pliki." in page
+    assert [f["name"] for f in protocol(world.coach, world.match)["files"]] == ["a.pdf", "b.jpg", "c.heic"]
 
 
 def test_no_space_on_the_server(world, monkeypatch):
     monkeypatch.setattr(storage, "free_bytes", lambda: 0)
     r = post_files(world.coach, world.match, ("a.pdf", PDF))
-    assert r.status_code == 507 and uploads.NO_SPACE_MESSAGE in r.text
+    assert r.status_code == 507 and uploads.NO_SPACE_MESSAGE in r.json()["detail"]
     assert not rows(world.db) and not stored_files()
 
 
@@ -203,8 +211,7 @@ def test_user_filename_is_only_sanitized_display_text(world, sent, shown):
     assert sheet.original_filename == shown
     assert "/" not in sheet.original_filename and "\\" not in sheet.original_filename
     assert re.fullmatch(r"scoresheets/[0-9a-f]{32}\.pdf", sheet.path)
-    page = world.coach.get(f"/matches/{world.match.id}").text
-    assert "<img src=x onerror=1>" not in page
+    assert [f["name"] for f in protocol(world.coach, world.match)["files"]] == [shown]
 
 
 def test_files_are_served_with_safe_headers(world):
@@ -243,34 +250,20 @@ def test_file_missing_on_disk_is_a_404(world):
     assert world.coach.get(f"/matches/{world.match.id}/scoresheets/{sheet.id}/file").status_code == 404
 
 
-def test_match_page_lists_files_with_previews_and_actions(world):
+def test_match_detail_lists_files_with_preview_flags_and_actions(world):
     pdf, png, heic = add(world, "a.pdf", PDF), add(world, "b.png", PNG), add(world, "c.heic", HEIC)
     for client, can_edit in ((world.crew, True), (world.outsider, False)):
-        page = client.get(f"/matches/{world.match.id}").text
-        section = page[page.index('id="protokol"'):page.index('id="nagrania"')]
-        assert f"/scoresheets/{png.id}/file" in section and f'<img src="/matches/{world.match.id}/scoresheets/{png.id}/file"' in section
-        assert section.count("<img") == 1  # PDF and HEIC are tiles, not inline previews
-        for sheet in (pdf, png, heic):
-            assert f"/scoresheets/{sheet.id}/download" in section
-        assert f"/scoresheets/{heic.id}/file" not in section
-        assert f"/scoresheets/{pdf.id}/file" in section
-        assert (f"/scoresheets/{pdf.id}/delete" in section) is can_edit
-        assert ('id="scoresheet-form"' in section) is can_edit
-        assert 'accept="' in section or not can_edit
-    assert "multiple" in world.crew.get(f"/matches/{world.match.id}").text
+        shown = protocol(client, world.match)
+        assert shown["can_manage"] is can_edit
+        assert [(f["id"], f["name"], f["size"], f["inline"]) for f in shown["files"]] == [
+            (pdf.id, "a.pdf", len(PDF), True), (png.id, "b.png", len(PNG), True), (heic.id, "c.heic", len(HEIC), False)]
 
 
 def test_upload_form_accepts_the_types_a_phone_offers(world):
-    page = world.crew.get(f"/matches/{world.match.id}").text
-    accept = re.search(r'name="files" id="scoresheet-files" accept="([^"]+)"', page)[1]
+    accept = protocol(world.crew, world.match)["accept"]
     for item in ("application/pdf", "image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", ".heic", ".pdf"):
         assert item in accept.split(",")
     assert "svg" not in accept
-
-
-def test_rejection_shows_a_polish_message_on_the_match_page(world):
-    r = post_files(world.coach, world.match, ("logo.svg", SVG))
-    assert r.status_code == 415 and 'id="scoresheet-error"' in r.text and "Protokół" in r.text
 
 
 def test_delete_match_removes_its_scoresheet_files(world):
@@ -278,29 +271,25 @@ def test_delete_match_removes_its_scoresheet_files(world):
     add(world)
     add(world, "b.png", PNG)
     kept = post_files(world.admin, other, ("c.pdf", PDF))
-    assert kept.status_code == 303 and len(stored_files()) == 3
+    assert kept.status_code == 204 and len(stored_files()) == 3
     match_id = world.match.id
-    r = world.admin.post(f"/matches/{match_id}/delete", follow_redirects=False)
-    assert r.status_code == 303
+    r = world.admin.post(f"/matches/{match_id}/delete", headers=JSON)
+    assert r.status_code == 204
     assert len(stored_files()) == 1
     assert [s.match_id for s in rows(world.db)] == [other.id]
     assert world.db.get(Match, match_id) is None
 
 
-def test_delete_confirmation_mentions_scoresheet_files(world):
-    assert "pliki protokołu" not in world.admin.get(f"/matches/{world.match.id}/delete").text
-    add(world)
-    assert "pliki protokołu: <strong>1</strong>" in world.admin.get(f"/matches/{world.match.id}/delete").text
-
-
 def test_match_list_marks_matches_with_a_scoresheet(world):
     make_match(world.db)
-    assert 'aria-label="Protokół"' not in world.coach.get("/").text
+
+    def marked():
+        items = world.coach.get("/api/frontend/matches").json()["items"]
+        return [item["id"] for item in items if item["has_scoresheet"]]
+
+    assert marked() == []
     add(world)
-    page = world.coach.get("/").text
-    assert page.count('aria-label="Protokół"') == 1
-    row = page[page.index("scoresheet-mark") - 400:page.index("scoresheet-mark")]
-    assert f"/matches/{world.match.id}" in row
+    assert marked() == [world.match.id]
 
 
 def cut_clip(w):
@@ -321,9 +310,10 @@ def test_scoresheets_are_not_reachable_through_share_links(world):
     clip = cut_clip(world)
     _, code = share.create_link(world.db, world.match.creator, [str(clip.id)], "7")
     anon = TestClient(app)
-    page = anon.get(f"/s/{code}")
-    assert page.status_code == 200 and "<video" in page.text
-    assert "scoresheet" not in page.text.lower() and "protok" not in page.text.lower()
+    page = anon.get(f"/s/{code}", headers=JSON)
+    assert page.status_code == 200 and len(page.json()["clips"]) == 1
+    body = json.dumps(page.json()).lower()
+    assert "scoresheet" not in body and "protok" not in body
     for tail in (f"/scoresheets/{sheet.id}/file", "/scoresheets", f"/matches/{world.match.id}/scoresheets/{sheet.id}/file"):
         r = anon.get(f"/s/{code}{tail}")
         assert r.status_code == 404 and not r.content.startswith(b"%PDF")
@@ -336,9 +326,10 @@ def test_training_set_pages_do_not_show_scoresheets(world):
     world.db.add(TrainingSetClip(set_id=training_set.id, clip_id=clip.id, position=1))
     world.db.commit()
     for path in (f"/sets/{training_set.id}", f"/sets/{training_set.id}/clips/{clip.id}"):
-        response = world.crew.get(path)
+        response = world.crew.get(path, headers=JSON)
         assert response.status_code == 200
-        assert "scoresheet" not in response.text.lower() and "Protokół" not in response.text
+        body = json.dumps(response.json(), ensure_ascii=False)
+        assert "scoresheet" not in body.lower() and "Protokół" not in body
 
 
 def test_orphan_files_are_cleaned_only_when_old_and_unused(world):

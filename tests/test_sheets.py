@@ -1,14 +1,13 @@
-import re
-from datetime import datetime
-
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app import sheet_elements, sheets
-from app.models import MatchOfficial, Sheet, SheetCell, SheetColumn, SheetElement, SheetRow
+from app.models import Match, MatchOfficial, Sheet, SheetCell, SheetColumn, SheetElement, SheetRow
 from tests.helpers import SHEET_ELEMENT_NAMES, make_match
 from tests.test_sheet_elements import names
+
+JSON = {"Accept": "application/json"}
 
 
 @pytest.fixture()
@@ -27,9 +26,9 @@ def world(db, make_client):
 
 
 def open_sheet(w, who="coach"):
-    r = w[who].post(f"/matches/{w['match'].id}/sheets", follow_redirects=False)
-    assert r.status_code == 303, r.text
-    return int(re.search(r"/sheets/(\d+)/edit", r.headers["location"])[1])
+    r = w[who].post(f"/matches/{w['match'].id}/sheets", headers=JSON)
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
 
 
 def load(db, sheet_id) -> Sheet:
@@ -47,7 +46,17 @@ def form(db, sheet_id, text="", **extra) -> dict:
 
 def publish(w, db, sheet_id, who="coach", **extra):
     data = form(db, sheet_id, difficulty="normalny", result="78:65", **extra)
-    return w[who].post(f"/sheets/{sheet_id}/edit", data={**data, "action": "publish"}, follow_redirects=False)
+    return w[who].post(f"/sheets/{sheet_id}/edit", data={**data, "action": "publish"}, headers=JSON)
+
+
+def post_edit(w, sheet_id, who="coach", **data):
+    return w[who].post(f"/sheets/{sheet_id}/edit", data=data, headers=JSON)
+
+
+def sheet_json(w, sheet_id, who="coach"):
+    r = w[who].get(f"/sheets/{sheet_id}/edit", headers=JSON)
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def set_crew(db, match_id, *crew):
@@ -92,44 +101,50 @@ def test_unique_constraint_decides_a_race_and_blocks_duplicates(world, db, monke
 def test_match_without_crew_cannot_have_a_sheet(world, db):
     db.query(MatchOfficial).delete()
     db.commit()
-    r = world["coach"].post(f"/matches/{world['match'].id}/sheets")
-    assert r.status_code == 422 and "obsady" in r.text and db.query(Sheet).count() == 0
+    r = world["coach"].post(f"/matches/{world['match'].id}/sheets", headers=JSON)
+    assert r.status_code == 422 and "obsady" in r.json()["detail"] and db.query(Sheet).count() == 0
 
 
 @pytest.mark.parametrize("who,draft_status,published_status", [
     ("coach", 200, 200), ("other", 404, 200), ("admin", 404, 200), ("crew", 404, 200), ("outsider", 404, 404)])
 def test_who_can_see_a_sheet(world, db, who, draft_status, published_status):
     sheet_id = open_sheet(world)
-    assert world[who].get(f"/sheets/{sheet_id}").status_code == draft_status
-    assert publish(world, db, sheet_id).status_code == 303
-    assert world[who].get(f"/sheets/{sheet_id}").status_code == published_status
+    assert world[who].get(f"/sheets/{sheet_id}", headers=JSON).status_code == draft_status
+    assert publish(world, db, sheet_id).status_code == 200
+    assert world[who].get(f"/sheets/{sheet_id}", headers=JSON).status_code == published_status
 
 
 def test_a_hidden_sheet_looks_exactly_like_a_missing_one(world, db):
     sheet_id = open_sheet(world)
     publish(world, db, sheet_id)
-    missing = world["outsider"].get("/sheets/99999")
+    missing = world["outsider"].get("/sheets/99999", headers=JSON)
+    assert missing.status_code == 404
     for method, url in (("get", f"/sheets/{sheet_id}"), ("get", f"/sheets/{sheet_id}/edit"),
-                        ("post", f"/sheets/{sheet_id}/edit"), ("get", f"/sheets/{sheet_id}/delete"),
-                        ("post", f"/sheets/{sheet_id}/delete")):
-        r = getattr(world["outsider"], method)(url)
-        assert (r.status_code, r.text) == (missing.status_code, missing.text) == (404, missing.text), url
+                        ("post", f"/sheets/{sheet_id}/edit"), ("post", f"/sheets/{sheet_id}/delete")):
+        r = getattr(world["outsider"], method)(url, headers=JSON)
+        assert (r.status_code, r.json()) == (missing.status_code, missing.json()), url
     assert load(db, sheet_id) is not None
 
 
-def test_match_card_shows_only_what_the_user_may_see(world, db):
+def test_match_detail_shows_only_the_sheets_the_user_may_see(world, db):
     sheet_id = open_sheet(world)
-    page = lambda who: world[who].get(f"/matches/{world['match'].id}").text   # noqa: E731
-    listed = lambda who: f'data-sheet="{sheet_id}"' in page(who)   # noqa: E731
-    assert listed("coach") and "szkic" in page("coach") and "Wypełnij arkusz" not in page("coach")
-    assert not listed("other") and "Wypełnij arkusz" in page("other")
+
+    def documents(who):
+        return world[who].get(f"/api/frontend/matches/{world['match'].id}").json()["documents"]
+
+    def listed(who):
+        return [item for item in documents(who)["sheets"] if item["id"] == sheet_id]
+
+    assert [(item["published"], item["can_edit"]) for item in listed("coach")] == [(False, True)]
+    assert documents("coach")["can_start_sheet"] is False
+    assert not listed("other") and documents("other")["can_start_sheet"] is True
     for who in ("crew", "outsider", "admin"):
-        assert not listed(who) and "Wypełnij arkusz" not in page(who), who
-    assert 'id="arkusz"' not in page("outsider")  # no card at all: nothing hints at a sheet
+        assert not listed(who) and documents(who)["sheets"] == [] and documents(who)["can_start_sheet"] is False, who
     publish(world, db, sheet_id)
     for who in ("crew", "other", "admin", "coach"):
-        assert listed(who) and "opublikowany" in page(who), who
-    assert not listed("outsider") and 'id="arkusz"' not in page("outsider")
+        assert [item["published"] for item in listed(who)] == [True], who
+    assert [item["can_edit"] for item in listed("other")] == [False]
+    assert not listed("outsider") and documents("outsider")["sheets"] == []
 
 
 @pytest.mark.parametrize("override,message", [
@@ -137,71 +152,64 @@ def test_match_card_shows_only_what_the_user_may_see(world, db):
     ({"result": "y" * 51}, "Wynik: najwyżej 50 znaków"),
     ({"difficulty": "bardzo"}, "Stopień trudności"),
 ])
-def test_validation_error_rerenders_everything_typed(world, db, override, message):
+def test_validation_error_keeps_the_stored_sheet_untouched(world, db, override, message):
     sheet_id = open_sheet(world)
     sheet = load(db, sheet_id)
     key = cell_field(sheet, "Mechanika", "CC")
     data = form(db, sheet_id, text="Ważna notatka", crew_note="Uwaga o parze", result="3:2")
     data[key] = override.pop("cell", "Długi tekst, którego nie wolno zgubić")
     data.update(override)
-    r = world["coach"].post(f"/sheets/{sheet_id}/edit", data={**data, "action": "save"})
-    assert r.status_code == 422 and message in r.text
-    assert data[key] in r.text and "Uwaga o parze" in r.text and r.text.count("Ważna notatka") >= 5
-    assert 'data-unsaved="1"' in r.text
+    r = post_edit(world, sheet_id, **data, action="save")
+    assert r.status_code == 422 and message in r.json()["detail"]
     sheet = load(db, sheet_id)
     assert sheet.crew_note == "" and sheet.result == ""
+    assert all(cell.text == "" for row in sheet.rows for cell in row.cells)
 
 
 def test_save_stores_normalised_text_and_ignores_missing_fields(world, db):
     sheet_id = open_sheet(world)
     key = cell_field(load(db, sheet_id), "Mechanika", "CC")
-    r = world["coach"].post(f"/sheets/{sheet_id}/edit", data={key: "  Pierwsza\r\nDruga  ", "action": "save"},
-                            follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == f"/sheets/{sheet_id}/edit"
+    r = post_edit(world, sheet_id, **{key: "  Pierwsza\r\nDruga  ", "action": "save"})
+    assert r.status_code == 200 and r.json() == {"id": sheet_id, "editing": True, "notes": []}
     _, row_id, column_id = key.split("_")
     assert db.get(SheetCell, (int(row_id), int(column_id))).text == "Pierwsza\nDruga"
     # a stale or partial form (fields missing) never wipes stored text
-    world["coach"].post(f"/sheets/{sheet_id}/edit", data={"crew_note": "Nowa", "action": "save"})
-    assert "Pierwsza\nDruga" in world["coach"].get(f"/sheets/{sheet_id}/edit").text
-
-
-def test_save_flash_notice_is_shown_once(world, db):
-    sheet_id = open_sheet(world)
-    r = world["coach"].post(f"/sheets/{sheet_id}/edit", data={"action": "save"})
-    assert "Zapisano szkic." in r.text
-    assert "Zapisano szkic." not in world["coach"].get(f"/sheets/{sheet_id}/edit").text
+    post_edit(world, sheet_id, crew_note="Nowa", action="save")
+    values = sheet_json(world, sheet_id)["values"]
+    assert values[key] == "Pierwsza\nDruga" and values["crew_note"] == "Nowa"
 
 
 def test_publishing_needs_a_difficulty_and_reports_empty_fields(world, db):
     sheet_id = open_sheet(world)
     key = cell_field(load(db, sheet_id), "Mechanika", "CC")
-    r = world["coach"].post(f"/sheets/{sheet_id}/edit", data={"action": "publish", key: "Tekst", "difficulty": ""})
-    assert r.status_code == 422 and "Wybierz stopień trudności" in r.text and "Tekst" in r.text
+    r = post_edit(world, sheet_id, action="publish", difficulty="", **{key: "Tekst"})
+    assert r.status_code == 422 and "Wybierz stopień trudności" in r.json()["detail"]
     assert load(db, sheet_id).status == "draft"
-    r = world["coach"].post(f"/sheets/{sheet_id}/edit", data={"action": "publish", key: "Tekst", "difficulty": "trudny"})
-    assert r.status_code == 200 and "Opublikowano arkusz. Puste pola: 24 z 25." in r.text  # 20 cells + 4 overall/recommendation + the note
+    r = post_edit(world, sheet_id, action="publish", difficulty="trudny", **{key: "Tekst"})
+    assert r.status_code == 200 and r.json()["editing"] is False
     sheet = load(db, sheet_id)
+    assert sheets.empty_count(sheet) == (24, 25)  # 20 cells + 4 overall/recommendation + the note
     assert sheet.status == "published" and sheet.difficulty == "trudny" and not sheet.edited_after_publishing
-    assert "trudny" in r.text and "Trener Autor" in r.text
+    shown = world["coach"].get(f"/sheets/{sheet_id}", headers=JSON).json()
+    assert shown["published"] is True and shown["author"] == "Trener Autor"
+    assert shown["values"]["difficulty"] == "trudny" and shown["values"][key] == "Tekst"
 
 
 def test_author_can_correct_a_published_sheet_and_the_change_is_marked(world, db):
     sheet_id = open_sheet(world)
     publish(world, db, sheet_id)
     sheet = load(db, sheet_id)
-    sheet.published_at = datetime(2026, 7, 1, 22, 30)  # stored in UTC, shown in Polish time
     sheet.updated_at = sheet.published_at
     db.commit()
-    assert "02.07.2026 00:30" in world["coach"].get(f"/sheets/{sheet_id}").text
-    assert "zmieniono" not in world["coach"].get(f"/sheets/{sheet_id}").text
-    r = world["coach"].post(f"/sheets/{sheet_id}/edit", data={"crew_note": "Poprawka", "action": "save"})
-    assert r.status_code == 200 and "Zapisano zmiany" in r.text and "Poprawka" in r.text
-    assert "zmieniono" in r.text
-    r = world["coach"].post(f"/sheets/{sheet_id}/edit", data={"difficulty": "", "action": "save"})
+    assert not load(db, sheet_id).edited_after_publishing
+    r = post_edit(world, sheet_id, crew_note="Poprawka", action="save")
+    assert r.status_code == 200 and r.json()["editing"] is False
+    assert sheet_json(world, sheet_id)["values"]["crew_note"] == "Poprawka"
+    assert load(db, sheet_id).edited_after_publishing
+    r = post_edit(world, sheet_id, difficulty="", action="save")
     assert r.status_code == 422 and load(db, sheet_id).difficulty == "normalny"
-    sheet = load(db, sheet_id)
-    before = sheet.updated_at
-    world["coach"].post(f"/sheets/{sheet_id}/edit", data={"crew_note": "Poprawka", "action": "save"})
+    before = load(db, sheet_id).updated_at
+    post_edit(world, sheet_id, crew_note="Poprawka", action="save")
     assert load(db, sheet_id).updated_at == before
 
 
@@ -209,16 +217,17 @@ def test_sheet_survives_dictionary_and_crew_changes(world, db):
     sheet_id = open_sheet(world)
     key = cell_field(load(db, sheet_id), "Mechanika", "CC")
     publish(world, db, sheet_id, **{key: "Dobra mechanika"})
-    world["coach"].get(f"/sheets/{sheet_id}")  # consumes the one-time notice
-    before = world["coach"].get(f"/sheets/{sheet_id}").text
+    before = world["coach"].get(f"/sheets/{sheet_id}", headers=JSON).json()
     mech = db.scalar(select(SheetElement).where(SheetElement.name == "Mechanika"))
     sheet_elements.rename(db, mech, "Mechanika sędziowania")
     sheet_elements.set_active(db, db.scalar(select(SheetElement).where(SheetElement.name == "Przywództwo")), False)
     sheet_elements.create(db, "Nowy element")
     set_crew(db, world["match"].id, ("CC", "Ktoś Zupełnie Inny"), ("U1", "Kasia Żółć"))
-    after = world["coach"].get(f"/sheets/{sheet_id}").text
+    after = world["coach"].get(f"/sheets/{sheet_id}", headers=JSON).json()
     assert after == before
-    assert "Mechanika sędziowania" not in after and "Dobra mechanika" in after and "Sędzia Z Obsady" in after
+    labels = [field["label"] for column in after["columns"] for field in column["fields"]]
+    assert "Mechanika sędziowania" not in labels and "Mechanika" in labels
+    assert after["values"][key] == "Dobra mechanika" and after["columns"][0]["label"] == "CC · Sędzia Z Obsady"
     new = load(db, open_sheet(world, "other"))
     assert "Mechanika sędziowania" in [r.name for r in new.rows] and "Przywództwo" not in [r.name for r in new.rows]
     assert "Nowy element" in [r.name for r in new.rows] and new.columns[0].official_name == "Ktoś Zupełnie Inny"
@@ -229,22 +238,22 @@ def test_draft_crew_refresh_adds_columns_and_never_drops_text(world, db):
     sheet = load(db, sheet_id)
     mech_cc = cell_field(sheet, "Mechanika", "CC")
     mech_u1 = cell_field(sheet, "Mechanika", "U1")
-    world["coach"].post(f"/sheets/{sheet_id}/edit", data={"action": "save", mech_cc: "Tekst CC"})  # CC has text; U1 empty
+    post_edit(world, sheet_id, action="save", **{mech_cc: "Tekst CC"})  # CC has text; U1 empty
+    assert sheet_json(world, sheet_id)["changes"] == []
     set_crew(db, world["match"].id, ("CC", "Nowy Sędzia"), ("U2", "Trzeci"))
-    page = world["coach"].get(f"/sheets/{sheet_id}/edit").text
-    assert "Obsada meczu zmieniła się" in page and "Odśwież obsadę" in page
-    r = world["coach"].post(f"/sheets/{sheet_id}/edit", data={"action": "refresh", mech_u1: "Wpisane tuż przed odświeżeniem"})
+    assert sheet_json(world, sheet_id)["changes"]
+    r = post_edit(world, sheet_id, action="refresh", **{mech_u1: "Wpisane tuż przed odświeżeniem"})
     sheet = load(db, sheet_id)
     labels = [c.label for c in sheet.columns]
     # the typed text was saved first, so the U1 column kept it and stayed; CC text stayed too (that
     # official left)
-    assert "Odświeżono obsadę" in r.text and "Zostawiono kolumnę CC · Sędzia Z Obsady" in r.text
+    assert r.status_code == 200 and "Zostawiono kolumnę CC · Sędzia Z Obsady" in " ".join(r.json()["notes"])
     assert labels[:2] == ["CC · Nowy Sędzia", "U2 · Trzeci"] or "CC · Nowy Sędzia" in labels
     assert "CC · Sędzia Z Obsady" in labels and "U1 · Kasia Żółć" in labels
     texts = [c.text for row in sheet.rows for c in row.cells]
     assert "Tekst CC" in texts and "Wpisane tuż przed odświeżeniem" in texts
     data = {k: "" for k in sheets.form_values(sheet) if k.startswith(("cell_", "overall_", "recommendation_"))}
-    world["coach"].post(f"/sheets/{sheet_id}/edit", data={**data, "action": "refresh"})
+    post_edit(world, sheet_id, **data, action="refresh")
     assert [c.label for c in load(db, sheet_id).columns] == ["CC · Nowy Sędzia", "U2 · Trzeci"]
     assert db.scalar(select(func.count()).select_from(SheetCell)) == 20  # 10 rows x 2 columns, nothing orphaned
 
@@ -253,9 +262,8 @@ def test_published_sheet_has_no_crew_refresh(world, db):
     sheet_id = open_sheet(world)
     publish(world, db, sheet_id)
     set_crew(db, world["match"].id, ("CC", "Nowy Sędzia"))
-    page = world["coach"].get(f"/sheets/{sheet_id}/edit").text
-    assert "Odśwież obsadę" not in page
-    world["coach"].post(f"/sheets/{sheet_id}/edit", data={"action": "refresh"})
+    assert sheet_json(world, sheet_id)["changes"] == []
+    post_edit(world, sheet_id, action="refresh")
     assert [c.label for c in load(db, sheet_id).columns] == ["CC · Sędzia Z Obsady", "U1 · Kasia Żółć"]
 
 
@@ -263,24 +271,21 @@ def test_only_the_author_edits_and_deletion_rules(world, db):
     sheet_id = open_sheet(world)
     publish(world, db, sheet_id)
     for who in ("other", "admin", "crew"):
-        assert world[who].get(f"/sheets/{sheet_id}/edit").status_code == 403, who
-        assert world[who].post(f"/sheets/{sheet_id}/edit", data={"crew_note": "Cudze", "action": "save"}).status_code == 403
-    assert world["coach"].get(f"/sheets/{sheet_id}/delete").status_code == 403
-    assert world["coach"].post(f"/sheets/{sheet_id}/delete").status_code == 403
+        assert world[who].get(f"/sheets/{sheet_id}/edit", headers=JSON).status_code == 403, who
+        assert post_edit(world, sheet_id, who, crew_note="Cudze", action="save").status_code == 403
+    assert world["coach"].post(f"/sheets/{sheet_id}/delete", headers=JSON).status_code == 403
     assert load(db, sheet_id).crew_note == ""
-    r = world["admin"].post(f"/sheets/{sheet_id}/delete")
-    assert r.status_code == 200 and "Usunięto arkusz" in r.text and db.query(Sheet).count() == 0
+    r = world["admin"].post(f"/sheets/{sheet_id}/delete", headers=JSON)
+    assert r.status_code == 200 and r.json() == {"match_id": world["match"].id} and db.query(Sheet).count() == 0
 
 
-def test_author_deletes_a_draft_after_confirmation_and_match_delete_cascades(world, db):
+def test_author_deletes_a_draft_and_match_delete_cascades(world, db):
     sheet_id = open_sheet(world)
-    assert "Tak, usuń arkusz" in world["coach"].get(f"/sheets/{sheet_id}/delete").text
-    assert world["other"].post(f"/sheets/{sheet_id}/delete").status_code == 404
-    assert world["admin"].get(f"/sheets/{sheet_id}/delete").status_code == 200
-    assert world["coach"].post(f"/sheets/{sheet_id}/delete").status_code == 200
+    assert world["other"].post(f"/sheets/{sheet_id}/delete", headers=JSON).status_code == 404
+    assert world["coach"].post(f"/sheets/{sheet_id}/delete", headers=JSON).status_code == 200
     assert db.query(Sheet).count() == db.query(SheetRow).count() == db.query(SheetCell).count() == 0
     open_sheet(world)
-    assert world["admin"].post(f"/matches/{world['match'].id}/delete", follow_redirects=False).status_code == 303
+    assert world["admin"].post(f"/matches/{world['match'].id}/delete", headers=JSON).status_code == 204
     assert db.query(Sheet).count() == db.query(SheetColumn).count() == db.query(SheetCell).count() == 0
 
 
@@ -289,18 +294,19 @@ def test_author_deletes_a_draft_after_confirmation_and_match_delete_cascades(wor
 def test_state_changing_routes_require_csrf(world, db, method, url):
     sheet_id = open_sheet(world)
     who = "admin" if "admin" in url else "coach"
-    r = getattr(world[who], method)(url.format(m=world["match"].id, s=sheet_id), headers={"X-CSRF-Token": ""})
-    assert r.status_code == 403 and "CSRF" in r.text
+    r = getattr(world[who], method)(url.format(m=world["match"].id, s=sheet_id),
+                                    headers={**JSON, "X-CSRF-Token": ""})
+    assert r.status_code == 403 and "CSRF" in r.json()["detail"]
     assert load(db, sheet_id) is not None
 
 
 def test_used_element_can_only_be_deactivated(client, world, db):
     open_sheet(world)
     element = db.scalar(select(SheetElement).where(SheetElement.name == "Mechanika"))
-    r = client.post(f"/admin/sheet-elements/{element.id}/delete")
-    assert r.status_code == 409 and "jest użyty w arkuszach (1)" in r.text
+    r = client.post(f"/admin/sheet-elements/{element.id}/delete", headers=JSON)
+    assert r.status_code == 409 and "jest użyty w arkuszach (1)" in r.json()["detail"]
     assert "Mechanika" in names(db)
-    client.post(f"/admin/sheet-elements/{element.id}/active", data={"active": "0"})
+    client.post(f"/admin/sheet-elements/{element.id}/active", data={"active": "0"}, headers=JSON)
     assert db.query(SheetRow).filter(SheetRow.name == "Mechanika").count() == 1
 
 
@@ -309,9 +315,14 @@ def test_published_sheet_protects_the_match_from_its_creator_but_not_from_an_adm
     world["match"].created_by = creator.id
     db.commit()
     match_id = world["match"].id
+
+    def can_delete(client):
+        return client.get(f"/api/frontend/matches/{match_id}").json()["can_delete"]
+
     other_draft = open_sheet(world, "other")
-    assert "arkusze oceny" not in creator_client.get(f"/matches/{match_id}/delete").text
-    assert publish(world, db, open_sheet(world)).status_code == 303
-    assert creator_client.get(f"/matches/{match_id}/delete").status_code == 403
-    assert world["admin"].get(f"/matches/{match_id}/delete").status_code == 200
+    assert can_delete(creator_client) is True  # someone else's draft does not count
+    assert publish(world, db, open_sheet(world)).status_code == 200
+    assert can_delete(creator_client) is False and can_delete(world["admin"]) is True
+    assert creator_client.post(f"/matches/{match_id}/delete", headers=JSON).status_code == 403
     assert load(db, other_draft) is not None
+    assert db.get(Match, match_id) is not None
