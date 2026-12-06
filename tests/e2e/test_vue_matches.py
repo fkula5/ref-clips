@@ -219,7 +219,7 @@ def test_an_unknown_address_gets_a_not_found_page_with_the_way_back(vue_ui):
     page = vue_ui.page("coach")
     page.goto("/groups/1/coachs")  # not a page of the app: the server answers (with its own error page for now)
     expect(page.get_by_role("heading", name=re.compile(r"^Nie znaleziono"))).to_be_visible()
-    page.get_by_role("link", name=re.compile(r"Lista meczów|Wróć do meczów")).click()
+    page.get_by_role("link", name=re.compile(r"Lista meczów|Wróć do meczów|Wróć do aplikacji")).click()
     expect(page).to_have_url(re.compile(r"/matches$"))
 
 
