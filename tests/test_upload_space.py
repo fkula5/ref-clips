@@ -61,15 +61,14 @@ def test_space_endpoint_needs_upload_rights(make_client):
     assert viewer.get("/api/upload-space").status_code == 403
 
 
-def test_form_shows_the_limit_and_warns_only_when_space_is_short(client, db, monkeypatch):
-    match = make_match(db)
+def test_space_endpoint_shows_the_limit_and_warns_only_when_space_is_short(client, db, monkeypatch):
     monkeypatch.setattr(config, "UPLOAD_MAX_BYTES", 6 * config.GB)
     monkeypatch.setattr(config, "DRAFT_RESERVE_BYTES", 0)
     monkeypatch.setattr(config, "DISK_SAFETY_BYTES", 0)
     monkeypatch.setattr(storage, "free_bytes", lambda: 100 * config.GB)
-    page = client.get(f"/matches/{match.id}").text
-    assert "maks. 6 GB każdy" in page and 'id="upload-space" class="warn-text" aria-live="polite" hidden' in page
+    body = client.get("/api/upload-space").json()
+    assert body["max_bytes"] == 6 * config.GB and body["acceptable_label"] == "6 GB" and body["note"] == ""
     monkeypatch.setattr(storage, "free_bytes", lambda: int(4.25 * config.GB))
-    assert "Na serwerze zmieści się teraz plik do 4,2 GB." in client.get(f"/matches/{match.id}").text
+    assert client.get("/api/upload-space").json()["note"] == "Na serwerze zmieści się teraz plik do 4,2 GB."
     monkeypatch.setattr(storage, "free_bytes", lambda: config.GB // 2)
-    assert "brakuje teraz miejsca" in client.get(f"/matches/{match.id}").text
+    assert "brakuje teraz miejsca" in client.get("/api/upload-space").json()["note"]

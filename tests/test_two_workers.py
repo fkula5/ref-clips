@@ -16,7 +16,7 @@ from app import video as vid
 from app.db import SessionLocal
 from app.models import Job, Video
 from app.timeutil import utcnow
-from tests.helpers import make_match, make_ready_video
+from tests.helpers import JSON, make_match, make_ready_video
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -333,23 +333,25 @@ def test_roles_from_the_environment(tmp_path):
 
 # --- activity panel -----------------------------------------------------------------------------
 
+def worker_states(client) -> dict[str, str]:
+    data = client.get("/admin/activity", headers=JSON).json()
+    return {w["role"]: w["state"] for w in data["workers"]}
+
+
 def test_activity_tab_shows_both_workers(client, db, two_roles):
-    page = client.get("/admin/activity").text
-    assert re.search(r'id="a-worker-transcode"><span class="badge error">brak sygnału', page)
-    assert re.search(r'id="a-worker-cut"><span class="badge error">brak sygnału', page)
+    assert worker_states(client) == {"transcode": "missing", "cut": "missing"}
     health.record_heartbeat(db, role="transcode")
-    page = client.get("/admin/activity").text
-    assert re.search(r'id="a-worker-transcode"><span class="badge ready">działa', page)
-    assert re.search(r'id="a-worker-cut"><span class="badge error">brak sygnału', page)
-    assert "Worker cięcia klipów" in page and "Worker konwersji" in page
+    assert worker_states(client) == {"transcode": "ok", "cut": "missing"}
+    assert client.get("/admin/activity", headers=JSON).json()["worker"]["state"] == "missing"
     health.record_heartbeat(db, role="cut")
-    assert 'badge error' not in re.search(r'id="activity-summary".*?</table>', client.get("/admin/activity").text, re.S).group(0)
+    data = client.get("/admin/activity", headers=JSON).json()
+    assert worker_states(client) == {"transcode": "ok", "cut": "ok"} and data["worker"]["state"] == "ok"
+    assert [w["name"] for w in data["workers"]] == ["Worker konwersji", "Worker cięcia klipów"]
 
 
 def test_activity_json_lists_the_workers(client, db, two_roles):
     health.record_heartbeat(db, role="transcode")
-    from app.routers import admin as admin_router
-    payload = admin_router._activity_json(db)
+    payload = client.get("/admin/activity", headers=JSON).json()
     assert [(w["role"], w["state"]) for w in payload["workers"]] == [("transcode", "ok"), ("cut", "missing")]
     assert payload["worker"]["state"] == "missing"
 

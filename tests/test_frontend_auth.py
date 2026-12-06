@@ -6,8 +6,7 @@ from sqlalchemy import select
 
 from app import config
 from app.models import Invite, PasswordResetRequest
-from tests.helpers import PASSWORD, make_user
-from tests.test_auth import do_login
+from tests.helpers import PASSWORD, api_login, make_user
 
 JSON = {"Accept": "application/json"}
 NEW_PASSWORD = "nowe-haslo-98765"
@@ -102,8 +101,8 @@ def test_set_password_json_sets_the_password_once(anon_client, db, mailbox):
     done = anon_client.post(path, data={"password": NEW_PASSWORD, "password2": NEW_PASSWORD}, headers=headers)
     assert done.status_code == 204 and done.content == b""
     assert done.headers["cache-control"] == "no-store" and done.headers["referrer-policy"] == "no-referrer"
-    assert do_login(anon_client, "jan@example.com", NEW_PASSWORD).status_code == 303
-    assert do_login(anon_client, "jan@example.com", PASSWORD).status_code == 401
+    assert api_login(anon_client, "jan@example.com", NEW_PASSWORD).status_code == 200
+    assert api_login(anon_client, "jan@example.com", PASSWORD).status_code == 401
 
     again = anon_client.post(path, data={"password": "inne-haslo-12345", "password2": "inne-haslo-12345"}, headers=headers)
     assert again.status_code == 410 and "detail" in again.json()

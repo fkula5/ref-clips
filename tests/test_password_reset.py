@@ -9,29 +9,28 @@ from sqlalchemy import select
 from app import accounts, config, mail, password_reset, security
 from app.models import AuthSession, Invite, LoginAttempt, PasswordResetRequest
 from app.timeutil import utcnow
-from tests.helpers import PASSWORD, make_user
-from tests.test_auth import do_login
+from tests.helpers import JSON, PASSWORD, anon_csrf_headers, api_login, make_user
 
-NEUTRAL = "Jeśli konto o tym adresie istnieje, wysłaliśmy na nie link do ustawienia nowego hasła. Link jest ważny 60 minut."
 NEW_PASSWORD = "nowe-haslo-98765"
 
 
 def forgot(client, email="jan@example.com", ip=None, **extra):
-    """Posts the form the way a browser does: the CSRF cookie comes from displaying it."""
-    client.get("/forgot-password")
-    headers = {"X-Forwarded-For": ip} if ip else {}
-    return client.post("/forgot-password", data={"email": email, "csrf_token": client.cookies.get(config.CSRF_COOKIE),
-                                                 **extra}, headers=headers, follow_redirects=False)
+    """Posts what the Vue form sends: the token and its cookie come from `/api/frontend/csrf`."""
+    headers = {**anon_csrf_headers(client), **({"X-Forwarded-For": ip} if ip else {})}
+    return client.post("/forgot-password", data={"email": email, **extra}, headers=headers)
+
+
+def sent(response) -> bool:
+    return response.status_code == 200 and response.json() == {"sent": True, "minutes": config.PASSWORD_RESET_MINUTES}
 
 
 def link_in(message) -> str:
     return re.search(r"https://klipy\.example\.pl(/set-password/[\w-]+)", message.get_body(("plain",)).get_content()).group(1)
 
 
-def use_link(client, path, password=NEW_PASSWORD):
-    client.get(path)
-    return client.post(path, data={"password": password, "password2": password,
-                                   "csrf_token": client.cookies.get(config.CSRF_COOKIE)}, follow_redirects=False)
+def use_link(client, path, password=NEW_PASSWORD, **headers):
+    return client.post(path, data={"password": password, "password2": password},
+                       headers={**anon_csrf_headers(client), **headers})
 
 
 @pytest.fixture()
@@ -45,30 +44,16 @@ def age_requests(db, minutes):
     db.commit()
 
 
-def test_forgot_password_form_has_csrf_honeypot_and_a_way_back(anon_client):
-    r = anon_client.get("/forgot-password")
-    assert r.status_code == 200
-    assert 'name="csrf_token"' in r.text and 'name="email"' in r.text and 'name="contact_url"' in r.text
-    assert 'href="/login"' in r.text and "Wróć do logowania" in r.text
-
-
-def test_login_page_links_to_the_reset_form(anon_client):
-    page = anon_client.get("/login").text
-    assert 'href="/forgot-password"' in page and "Nie pamiętasz hasła?" in page
-
-
 def test_answer_is_identical_for_existing_unknown_and_inactive_accounts(anon_client, db, mailbox):
     make_user(db, email="jan@example.com")
     make_user(db, email="off@example.com", active=False)
     answers = []
     for email in ("jan@example.com", "nikt@example.com", "off@example.com", "  JAN@example.com "):
         r = forgot(anon_client, email, ip=None)
-        followed = anon_client.get(r.headers["location"])
-        answers.append((r.status_code, r.headers["location"], followed.status_code, followed.text,
-                        sorted(k for k in r.headers if k not in ("date",))))
+        answers.append((r.status_code, r.json(), sorted(k for k in r.headers if k not in ("date",))))
         age_requests(db, 10)  # clear the per-address cooldown between the tries
     assert len({repr(a) for a in answers}) == 1
-    assert answers[0][:2] == (303, "/forgot-password?sent=1") and NEUTRAL in answers[0][3]
+    assert answers[0][:2] == (200, {"sent": True, "minutes": config.PASSWORD_RESET_MINUTES})
     assert [m["To"].addresses[0].addr_spec for m in mailbox] == ["jan@example.com", "jan@example.com"]
 
 
@@ -79,7 +64,7 @@ def test_only_an_active_existing_account_gets_a_mail_in_file_mode(anon_client, d
     make_user(db, email="jan@example.com")
     make_user(db, email="off@example.com", active=False)
     for email in ("nikt@example.com", "off@example.com"):
-        assert forgot(anon_client, email).status_code == 303
+        assert sent(forgot(anon_client, email))
     assert not list((tmp_path / "outbox").glob("*.eml"))
     forgot(anon_client, "jan@example.com")
     (eml,) = (tmp_path / "outbox").glob("*.eml")
@@ -130,16 +115,16 @@ def test_table_holds_a_hash_of_the_address_not_the_address(anon_client, db, mail
 @pytest.mark.parametrize("email", ["", "   ", "bez-malpy", "a@b", "a b@example.com", "x" * 250 + "@example.com"])
 def test_malformed_address_gets_a_validation_message_and_is_not_recorded(anon_client, db, mailbox, email):
     r = forgot(anon_client, email)
-    assert r.status_code == 422 and "Podaj poprawny adres e-mail." in r.text and NEUTRAL not in r.text
+    assert r.status_code == 422 and r.json() == {"detail": "Podaj poprawny adres e-mail."}
     assert db.query(PasswordResetRequest).count() == 0 and mailbox == []
 
 
 def test_link_sets_the_password_ends_sessions_and_clears_the_login_throttle(anon_client, make_client, db, mailbox):
     victim, user = make_client("coach", email="jan@example.com")
-    assert victim.get("/").status_code == 200
+    assert victim.get("/api/frontend/session").status_code == 200
     for _ in range(config.LOGIN_MAX_ATTEMPTS):
-        do_login(anon_client, "jan@example.com", "zle-haslo-123")
-    assert do_login(anon_client, "jan@example.com").status_code == 429
+        api_login(anon_client, "jan@example.com", "zle-haslo-123")
+    assert api_login(anon_client, "jan@example.com").status_code == 429
     other = LoginAttempt(email="inny@example.com", ip="9.9.9.9", attempted_at=utcnow())
     db.add(other)
     db.commit()
@@ -147,13 +132,12 @@ def test_link_sets_the_password_ends_sessions_and_clears_the_login_throttle(anon
     path = link_in(mailbox[0])
     assert db.scalar(select(Invite)).purpose == "reset"
     r = use_link(anon_client, path)
-    assert r.status_code == 303 and r.headers["location"] == "/login?ok=1"
-    assert "Hasło zostało ustawione" in anon_client.get("/login?ok=1").text
+    assert r.status_code == 204
     assert victim.get("/api/status").status_code == 401 and db.query(AuthSession).count() == 0
     assert db.query(LoginAttempt).filter_by(email="jan@example.com").count() == 0
     assert db.query(LoginAttempt).filter_by(email="inny@example.com").count() == 1
-    assert do_login(anon_client, "jan@example.com", NEW_PASSWORD).status_code == 303
-    assert do_login(anon_client, "jan@example.com", PASSWORD).status_code == 401
+    assert api_login(anon_client, "jan@example.com", NEW_PASSWORD).status_code == 200
+    assert api_login(anon_client, "jan@example.com", PASSWORD).status_code == 401
 
 
 def test_link_is_valid_for_60_minutes(anon_client, db, mailbox, monkeypatch):
@@ -162,10 +146,10 @@ def test_link_is_valid_for_60_minutes(anon_client, db, mailbox, monkeypatch):
     path = link_in(mailbox[0])
     invite = db.scalar(select(Invite))
     assert timedelta(minutes=59) < invite.expires_at - utcnow() <= timedelta(minutes=60)
-    assert anon_client.get(path).status_code == 200
+    assert anon_client.get(path, headers=JSON).status_code == 200
     later = utcnow() + timedelta(minutes=61)
     monkeypatch.setattr(accounts, "utcnow", lambda: later)
-    assert anon_client.get(path).status_code == 410
+    assert anon_client.get(path, headers=JSON).status_code == 410
     assert use_link(anon_client, path).status_code == 410
     assert db.scalar(select(Invite)).used_at is None
 
@@ -174,10 +158,10 @@ def test_link_is_single_use(anon_client, db, mailbox):
     make_user(db, email="jan@example.com")
     forgot(anon_client)
     path = link_in(mailbox[0])
-    assert use_link(anon_client, path).status_code == 303
-    assert anon_client.get(path).status_code == 410
+    assert use_link(anon_client, path).status_code == 204
+    assert anon_client.get(path, headers=JSON).status_code == 410
     assert use_link(anon_client, path, "inne-haslo-12345").status_code == 410
-    assert do_login(anon_client, "jan@example.com", NEW_PASSWORD).status_code == 303
+    assert api_login(anon_client, "jan@example.com", NEW_PASSWORD).status_code == 200
 
 
 def test_a_newer_link_invalidates_the_older_one(anon_client, db, mailbox):
@@ -187,8 +171,8 @@ def test_a_newer_link_invalidates_the_older_one(anon_client, db, mailbox):
     forgot(anon_client)
     first, second = (link_in(m) for m in mailbox)
     assert first != second
-    assert anon_client.get(first).status_code == 410
-    assert anon_client.get(second).status_code == 200
+    assert anon_client.get(first, headers=JSON).status_code == 410
+    assert anon_client.get(second, headers=JSON).status_code == 200
 
 
 def test_the_mail_link_is_the_only_one_with_the_short_lifetime(admin, db):
@@ -200,15 +184,14 @@ def test_the_mail_link_is_the_only_one_with_the_short_lifetime(admin, db):
 def test_per_address_cooldown_and_hourly_cap(anon_client, db, mailbox):
     make_user(db, email="jan@example.com")
     forgot(anon_client)
-    r = forgot(anon_client)  # at once again: still neutral, but nothing goes out
-    assert r.status_code == 303 and r.headers["location"] == "/forgot-password?sent=1"
+    assert sent(forgot(anon_client))  # at once again: still neutral, but nothing goes out
     assert len(mailbox) == 1
     for _ in range(config.RESET_EMAIL_MAX_PER_HOUR - 1):
         age_requests(db, config.RESET_EMAIL_COOLDOWN_MINUTES + 1)
         forgot(anon_client)
     assert len(mailbox) == config.RESET_EMAIL_MAX_PER_HOUR
     age_requests(db, config.RESET_EMAIL_COOLDOWN_MINUTES + 1)
-    assert forgot(anon_client).status_code == 303
+    assert sent(forgot(anon_client))
     assert len(mailbox) == config.RESET_EMAIL_MAX_PER_HOUR  # four in 3 x 6 minutes: the cap holds
     age_requests(db, 60)
     forgot(anon_client)
@@ -225,16 +208,16 @@ def test_a_refused_request_does_not_count_as_a_mail(anon_client, db, mailbox):
 
 def test_per_ip_limit_answers_429_and_records_nothing_more(anon_client, db, mailbox, by_proxy):
     for i in range(config.RESET_IP_MAX_REQUESTS):
-        assert forgot(anon_client, f"nikt{i}@example.com", ip="5.5.5.5").status_code == 303
+        assert sent(forgot(anon_client, f"nikt{i}@example.com", ip="5.5.5.5"))
     rows = db.query(PasswordResetRequest).count()
     make_user(db, email="jan@example.com")
     r = forgot(anon_client, "jan@example.com", ip="5.5.5.5")
-    assert r.status_code == 429 and "Zbyt wiele próśb" in r.text and NEUTRAL not in r.text
+    assert r.status_code == 429 and "Zbyt wiele próśb" in r.json()["detail"] and "sent" not in r.json()
     assert r.headers["retry-after"] == str(config.RESET_IP_WINDOW_MINUTES * 60)
     assert db.query(PasswordResetRequest).count() == rows and mailbox == []
-    assert forgot(anon_client, "jan@example.com", ip="6.6.6.6").status_code == 303 and len(mailbox) == 1
+    assert sent(forgot(anon_client, "jan@example.com", ip="6.6.6.6")) and len(mailbox) == 1
     age_requests(db, config.RESET_IP_WINDOW_MINUTES + 1)
-    assert forgot(anon_client, "nikt@example.com", ip="5.5.5.5").status_code == 303
+    assert sent(forgot(anon_client, "nikt@example.com", ip="5.5.5.5"))
 
 
 def test_ip_limit_answer_does_not_depend_on_the_account(anon_client, db, mailbox, by_proxy):
@@ -243,7 +226,7 @@ def test_ip_limit_answer_does_not_depend_on_the_account(anon_client, db, mailbox
         forgot(anon_client, f"nikt{i}@example.com", ip="5.5.5.5")
     known = forgot(anon_client, "jan@example.com", ip="5.5.5.5")
     unknown = forgot(anon_client, "nikt@example.com", ip="5.5.5.5")
-    assert known.status_code == unknown.status_code == 429
+    assert known.status_code == unknown.status_code == 429 and known.json() == unknown.json()
 
 
 def test_global_cap_sends_nothing_stays_neutral_and_warns_once(anon_client, db, mailbox, caplog, by_proxy):
@@ -255,8 +238,7 @@ def test_global_cap_sends_nothing_stays_neutral_and_warns_once(anon_client, db, 
     db.commit()
     with caplog.at_level(logging.WARNING):
         for email, ip in (("jan@example.com", "1.1.1.1"), ("ola@example.com", "2.2.2.2")):
-            r = forgot(anon_client, email, ip=ip)
-            assert r.status_code == 303 and r.headers["location"] == "/forgot-password?sent=1"
+            assert sent(forgot(anon_client, email, ip=ip))
     assert mailbox == [] and db.query(Invite).count() == 0
     assert len([r for r in caplog.records if "limit is reached" in r.getMessage()]) == 1
     age_requests(db, 60)
@@ -276,18 +258,19 @@ def test_old_rows_are_pruned(anon_client, db, mailbox):
 
 def test_honeypot_gets_the_neutral_answer_and_sends_nothing(anon_client, db, mailbox):
     make_user(db, email="jan@example.com")
-    r = forgot(anon_client, contact_url="http://spam.example")
-    assert r.status_code == 303 and r.headers["location"] == "/forgot-password?sent=1"
+    assert sent(forgot(anon_client, contact_url="http://spam.example"))
     assert mailbox == [] and db.query(Invite).count() == 0 and db.query(PasswordResetRequest).count() == 0
 
 
 def test_csrf_is_required(anon_client, db, mailbox):
     make_user(db, email="jan@example.com")
-    anon_client.get("/forgot-password")
-    assert anon_client.post("/forgot-password", data={"email": "jan@example.com"}).status_code == 403
-    assert anon_client.post("/forgot-password", data={"email": "jan@example.com", "csrf_token": "cudzy"}).status_code == 403
+    anon_client.get("/api/frontend/csrf")
+    assert anon_client.post("/forgot-password", data={"email": "jan@example.com"}, headers=JSON).status_code == 403
+    assert anon_client.post("/forgot-password", data={"email": "jan@example.com"},
+                            headers={**JSON, "X-CSRF-Token": "cudzy"}).status_code == 403
     anon_client.cookies.clear()
-    assert anon_client.post("/forgot-password", data={"email": "jan@example.com", "csrf_token": "x"}).status_code == 403
+    assert anon_client.post("/forgot-password", data={"email": "jan@example.com"},
+                            headers={**JSON, "X-CSRF-Token": "x"}).status_code == 403
     assert mailbox == [] and db.query(PasswordResetRequest).count() == 0
 
 
@@ -297,8 +280,7 @@ def test_without_smtp_or_public_url_nothing_is_sent_but_the_answer_is_the_same(a
     monkeypatch.setattr(config, "MAIL_MODE", "")
     monkeypatch.setattr(config, "SMTP_HOST", "")
     with caplog.at_level(logging.WARNING):
-        r = forgot(anon_client)
-    assert r.status_code == 303 and r.headers["location"] == "/forgot-password?sent=1"
+        assert sent(forgot(anon_client))
     assert mailbox == [] and db.query(Invite).count() == 0
     assert any("not sent" in rec.getMessage() for rec in caplog.records)
 
@@ -306,7 +288,7 @@ def test_without_smtp_or_public_url_nothing_is_sent_but_the_answer_is_the_same(a
     monkeypatch.setattr(config, "MAIL_FROM", "klipy@example.pl")
     mail._logged.clear()
     with caplog.at_level(logging.WARNING):
-        assert forgot(anon_client).status_code == 303
+        assert sent(forgot(anon_client))
     assert mailbox == [] and db.query(Invite).count() == 0
     assert any("REFCLIPS_PUBLIC_URL" in rec.getMessage() for rec in caplog.records)
 
@@ -343,24 +325,22 @@ def test_mask_email(email, masked):
 
 def test_unusable_links_are_throttled_per_ip(anon_client, db, mailbox, by_proxy):
     user = make_user(db, email="jan@example.com")
+    five, six = {**JSON, "X-Forwarded-For": "5.5.5.5"}, {**JSON, "X-Forwarded-For": "6.6.6.6"}
     for i in range(config.TOKEN_MISS_MAX):
-        assert anon_client.get(f"/set-password/bledny{i}", headers={"X-Forwarded-For": "5.5.5.5"}).status_code == 410
+        assert anon_client.get(f"/set-password/bledny{i}", headers=five).status_code == 410
     rows = db.query(PasswordResetRequest).count()
-    blocked = anon_client.get("/set-password/jeszcze-jeden", headers={"X-Forwarded-For": "5.5.5.5"})
-    assert blocked.status_code == 429 and "Zbyt wiele prób" in blocked.text
+    blocked = anon_client.get("/set-password/jeszcze-jeden", headers=five)
+    assert blocked.status_code == 429 and "Zbyt wiele prób" in blocked.json()["detail"]
     assert blocked.headers["referrer-policy"] == "no-referrer" and blocked.headers["retry-after"] == "900"
     assert db.query(PasswordResetRequest).count() == rows  # a blocked request adds nothing
     token = accounts.create_invite(db, user, "reset", None)
     path = f"/set-password/{token}"
-    assert anon_client.get(path, headers={"X-Forwarded-For": "5.5.5.5"}).status_code == 429  # even a good one
-    anon_client.get(path, headers={"X-Forwarded-For": "6.6.6.6"})
-    post = anon_client.post(path, data={"password": NEW_PASSWORD, "password2": NEW_PASSWORD,
-                                        "csrf_token": anon_client.cookies.get(config.CSRF_COOKIE)},
-                            headers={"X-Forwarded-For": "5.5.5.5"})
+    assert anon_client.get(path, headers=five).status_code == 429  # even a good one
+    post = use_link(anon_client, path, **{"X-Forwarded-For": "5.5.5.5"})
     assert post.status_code == 429
-    assert anon_client.get(path, headers={"X-Forwarded-For": "6.6.6.6"}).status_code == 200
+    assert anon_client.get(path, headers=six).status_code == 200
     age_requests(db, config.TOKEN_MISS_WINDOW_MINUTES + 1)
-    assert anon_client.get(path, headers={"X-Forwarded-For": "5.5.5.5"}).status_code == 200
+    assert anon_client.get(path, headers=five).status_code == 200
 
 
 def test_bad_passwords_on_a_valid_link_do_not_count_as_misses(anon_client, db):
@@ -368,16 +348,11 @@ def test_bad_passwords_on_a_valid_link_do_not_count_as_misses(anon_client, db):
     path = f"/set-password/{accounts.create_invite(db, user, 'reset', None)}"
     for _ in range(config.TOKEN_MISS_MAX + 2):
         assert use_link(anon_client, path, "krotkie").status_code == 422
-    assert use_link(anon_client, path).status_code == 303
+    assert use_link(anon_client, path).status_code == 204
 
 
 def test_reset_requests_do_not_count_toward_the_set_password_throttle(anon_client, db, mailbox):
     for i in range(config.RESET_IP_MAX_REQUESTS):
         forgot(anon_client, f"nikt{i}@example.com")
-    assert anon_client.get("/set-password/niema").status_code == 410
+    assert anon_client.get("/set-password/niema", headers=JSON).status_code == 410
     assert db.query(PasswordResetRequest).filter_by(kind="token_miss").count() == 1
-
-
-def test_expired_link_page_points_to_a_new_request(anon_client):
-    page = anon_client.get("/set-password/niema").text
-    assert 'href="/forgot-password"' in page and "60 minut" in page and "7 dni" in page

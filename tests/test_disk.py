@@ -6,7 +6,7 @@ from app import config, disk, uploads
 from app.models import UploadRejection, UploadSession, Video
 from app.storage import storage
 from app.timeutil import local, utcnow
-from tests.helpers import make_match, make_ready_video, tus_create
+from tests.helpers import JSON, make_match, make_ready_video, tus_create
 from tests.test_retention import clip_for, ready
 
 
@@ -70,14 +70,14 @@ def test_rows_sorted_by_deadline_without_deadline_last_and_without_purged(db):
 
 def test_retention_page_lists_videos_with_size_match_and_dates(client, db):
     video = ready(db, expires_in_days=4, proxy_bytes=3 * 1024 * 1024)
-    page = client.get("/admin/retention").text
-    assert video.match.title in page and "3,0 MB" in page and "Zajętość dysku" in page
-    for ident in ("u-drafts", "u-originals", "u-clips", "u-free", "u-reserved"):
-        assert f'id="{ident}"' in page
-    assert local(video.expires_at, "%d.%m.%Y") in page and "za 4 dni" in page
+    data = client.get("/admin/retention", headers=JSON).json()
+    (row,) = data["items"]
+    assert row["id"] == video.id and row["match"] == video.match.title and row["size"] == 3 * 1024 * 1024
+    assert row["expires"] == local(video.expires_at) and row["match_id"] == video.match_id
+    assert {"drafts", "originals", "clips", "free", "total", "reserved", "acceptable"} <= set(data["usage"])
 
 
-def test_rejected_upload_is_recorded_and_shown_as_banner(client, admin, db, fixed_space):
+def test_rejected_upload_is_recorded_and_shown_to_the_admin(client, admin, db, fixed_space):
     match = make_match(db)
     fixed_space(5000 + 1000 + 500 - 1)
     r = tus_create(client, match.id, 5000, filename="duzy mecz.mp4")
@@ -85,11 +85,10 @@ def test_rejected_upload_is_recorded_and_shown_as_banner(client, admin, db, fixe
     row = db.query(UploadRejection).one()
     assert row.size_bytes == 5000 and row.user_id == admin[1].id and row.filename == "duzy mecz.mp4"
     assert row.free_bytes == 6499 and abs(row.created_at - utcnow()) < timedelta(seconds=30)
-    page = client.get("/admin/retention").text
-    assert 'id="rejected-banner"' in page and "Brak miejsca na dysku" in page and "duzy mecz.mp4" in page
-    assert admin[1].name in page
-    for path in ("/admin/users", "/admin/categories"):
-        assert 'id="rejected-banner"' in client.get(path).text
+    (shown,) = client.get("/admin/retention", headers=JSON).json()["rejections"]
+    assert shown["filename"] == "duzy mecz.mp4" and shown["name"] == admin[1].name
+    assert (shown["size"], shown["free"]) == (5000, 6499)
+    assert client.get("/admin", headers=JSON).json()["rejected"] == 1
     fixed_space(10_000)
     assert tus_create(client, match.id, 5000).status_code == 201
     assert db.query(UploadRejection).count() == 1
@@ -99,15 +98,16 @@ def test_old_rejections_do_not_warn_and_are_pruned(client, db):
     db.add_all([UploadRejection(created_at=utcnow() - timedelta(days=8), size_bytes=1, free_bytes=0),
                 UploadRejection(created_at=utcnow() - timedelta(days=config.REJECTION_KEEP_DAYS + 1), size_bytes=2, free_bytes=0)])
     db.commit()
-    assert 'id="rejected-banner"' not in client.get("/admin/retention").text
+    assert client.get("/admin/retention", headers=JSON).json()["rejections"] == []
+    assert client.get("/admin", headers=JSON).json()["rejected"] == 0
     assert disk.recent_rejections(db) == []
     assert uploads.prune_rejections(db) == 1
     assert db.query(UploadRejection).count() == 1
 
 
-def test_no_banner_without_rejections(client, db):
-    for path in ("/admin/users", "/admin/categories", "/admin/retention"):
-        assert 'id="rejected-banner"' not in client.get(path).text
+def test_no_warning_without_rejections(client, db):
+    assert client.get("/admin", headers=JSON).json()["rejected"] == 0
+    assert client.get("/admin/retention", headers=JSON).json()["rejections"] == []
 
 
 def test_deleted_user_keeps_rejection_record(db, make_client):

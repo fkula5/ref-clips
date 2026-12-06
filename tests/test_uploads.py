@@ -4,10 +4,10 @@ import pytest
 from sqlalchemy import select
 
 from app import config, services, uploads
-from app.models import Job, PeriodMark, UploadSession, Video
+from app.models import PERIODS, Job, PeriodMark, UploadSession, Video
 from app.storage import storage
 from app.timeutil import utcnow
-from tests.helpers import TUS, make_match, tus_create, tus_metadata, tus_patch, tus_upload
+from tests.helpers import JSON, TUS, make_match, tus_create, tus_metadata, tus_patch, tus_upload
 
 DATA = bytes(range(256)) * 400
 
@@ -397,7 +397,7 @@ def test_several_quarters_declaration_requires_all_marks(client, db):
 
 
 def edit(client, video, **form):
-    return client.post(f"/videos/{video.id}/update", data=form, follow_redirects=False)
+    return client.post(f"/videos/{video.id}/update", data=form, headers=JSON)
 
 
 def test_content_declaration_can_be_corrected_after_upload(client, db):
@@ -408,7 +408,7 @@ def test_content_declaration_can_be_corrected_after_upload(client, db):
     db.commit()
     assert services.match_state(match.videos).code == "no_marks"
 
-    assert edit(client, video, content_kind="Q2", label="Druga kwarta").status_code == 303
+    assert edit(client, video, content_kind="Q2", label="Druga kwarta").json() == {"match_id": match.id}
     db.refresh(video)
     assert video.content == "Q2" and video.label == "Druga kwarta"
     assert [(m.period, m.time_sec) for m in video.marks] == [("Q2", 0.0)]
@@ -439,23 +439,24 @@ def test_content_edit_validation_and_permissions(make_client, client, db):
     tus_upload(client, match.id, DATA)
     video = latest_video(db)
     r = edit(client, video, content_kind="multi", periods=["Q1"])
-    assert r.status_code == 422 and "co najmniej dwie" in r.text
+    assert r.status_code == 422 and "co najmniej dwie" in r.json()["detail"]
     r = edit(client, video, content_kind="Q7")
     assert r.status_code == 422
     db.refresh(video)
     assert video.content == "full"
     outsider, _ = make_client("referee")
     assert edit(outsider, video, content_kind="Q1").status_code == 403
-    assert outsider.get(f"/videos/{video.id}/edit").status_code == 403
-    page = client.get(f"/videos/{video.id}/edit")
-    assert page.status_code == 200 and "Co zawiera plik" in page.text
+    assert outsider.get(f"/videos/{video.id}/edit", headers=JSON).status_code == 403
+    form = client.get(f"/videos/{video.id}/edit", headers=JSON)
+    assert form.status_code == 200 and form.json()["kind"] == "full" and form.json()["id"] == video.id
 
 
-def test_match_page_has_tus_client_and_content_picker(client, db):
+def test_match_detail_offers_the_upload_settings_to_those_who_may_upload(client, make_client, db):
     match = make_match(db)
-    page = client.get(f"/matches/{match.id}").text
-    assert "/static/vendor/tus-js-client-4.3.1.min.js" in page and "content-template" in page
-    assert client.get("/static/vendor/tus-js-client-4.3.1.min.js").status_code == 200
+    upload = client.get(f"/api/frontend/matches/{match.id}").json()["upload"]
+    assert upload["chunk_bytes"] == config.UPLOAD_CHUNK_BYTES and upload["periods"] == PERIODS
+    outsider, _ = make_client("referee")
+    assert outsider.get(f"/api/frontend/matches/{match.id}").json()["upload"] is None
 
 
 def test_connection_dropped_mid_patch_keeps_received_bytes(client, db):
@@ -585,6 +586,6 @@ def test_deleting_a_match_removes_its_unfinished_uploads(client, db):
     url = tus_create(client, match.id, len(DATA)).headers["Location"]
     tus_patch(client, url, 0, DATA[:1000])
     upload_id = url.rsplit("/", 1)[1]
-    assert client.post(f"/matches/{match.id}/delete", follow_redirects=False).status_code == 303
+    assert client.post(f"/matches/{match.id}/delete", headers=JSON).status_code == 204
     assert client.head(url, headers=TUS).status_code == 404
     assert not storage.exists(uploads.part_key(upload_id))

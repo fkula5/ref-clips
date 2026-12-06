@@ -72,11 +72,6 @@ def test_disk_numbers_leave_idle_out_of_reserved_but_keep_partial_bytes(admin, d
     assert disk.room(db).acceptable == usage.acceptable
 
 
-def test_retention_page_explains_idle_uploads(client, db):
-    page = client.get("/admin/retention").text
-    assert "bezczynne dłużej niż 60 min nie blokują miejsca" in page
-
-
 # --- resuming an idle upload --------------------------------------------------------------------
 
 def test_resume_of_idle_upload_without_room_fails_clearly_and_is_recorded(make_client, db, disk_room):

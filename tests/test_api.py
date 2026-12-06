@@ -2,7 +2,7 @@ from sqlalchemy import select
 
 from app.models import Category, Clip, Comment, Job, Match, Video
 from app.storage import storage
-from tests.helpers import make_match, make_ready_video, make_user, mark_periods, tus_create, tus_upload
+from tests.helpers import JSON, make_match, make_ready_video, make_user, mark_periods, tus_create, tus_upload
 
 MATCH_FORM = {
     "date": "2026-10-28", "level": "II liga", "team_a_name": "Legia", "team_a_color": "białe",
@@ -19,51 +19,48 @@ def quick(client, video_id, time_sec, text=""):
     return client.post(f"/api/videos/{video_id}/quick-clip", json={"time_sec": time_sec, "text": text})
 
 
-def test_home_page(client):
-    r = client.get("/")
-    assert r.status_code == 200 and "Mecze" in r.text and "Admin Testowy" in r.text
-
-
 def test_create_and_edit_match_with_officials(client, db):
     ref = make_user(db, ["referee"], email="r@example.com", name="Robert Sędzia")
     form = {**MATCH_FORM, "cc_user": str(ref.id), "cc_name": "ignorowane", "u2_name": "Zenon Trzeci"}
-    r = client.post("/matches", data=form, follow_redirects=False)
-    assert r.status_code == 303
+    r = client.post("/matches", data=form, headers=JSON)
+    assert r.status_code == 201
     match = db.scalar(select(Match))
+    assert r.json() == {"id": match.id}
     assert match.date.isoformat() == "2026-10-28" and match.created_by is not None
     got = {o.function: (o.user_id, o.name, o.display_name) for o in match.officials}
     assert got == {"CC": (ref.id, None, "Robert Sędzia"), "U1": (None, "Kasia Żółć", "Kasia Żółć"),
                    "U2": (None, "Zenon Trzeci", "Zenon Trzeci")}
-    page = client.get(r.headers["location"])
-    assert page.status_code == 200 and "Robert Sędzia" in page.text and "Zenon Trzeci" in page.text
+    shown = client.get(f"/api/frontend/matches/{match.id}").json()["officials"]
+    assert {o["name"] for o in shown} == {"Robert Sędzia", "Kasia Żółć", "Zenon Trzeci"}
     form = {**MATCH_FORM, "cc_name": "Ktoś Inny"}
-    assert client.post(f"/matches/{match.id}", data=form, follow_redirects=False).status_code == 303
+    r = client.post(f"/matches/{match.id}", data=form, headers=JSON)
+    assert r.status_code == 200 and r.json() == {"id": match.id}
     db.refresh(match)
     assert {o.function: o.display_name for o in match.officials} == {"CC": "Ktoś Inny", "U1": "Kasia Żółć"}
 
 
 def test_match_form_validation(client, db):
-    r = client.post("/matches", data={**MATCH_FORM, "u1_name": ""})
-    assert r.status_code == 422 and "U1" in r.text
-    r = client.post("/matches", data={**MATCH_FORM, "cc_user": "999"})
+    r = client.post("/matches", data={**MATCH_FORM, "u1_name": ""}, headers=JSON)
+    assert r.status_code == 422 and "U1" in r.json()["detail"]
+    r = client.post("/matches", data={**MATCH_FORM, "cc_user": "999"}, headers=JSON)
     assert r.status_code == 422
     coach = make_user(db, ["coach"], email="c@example.com")
-    r = client.post("/matches", data={**MATCH_FORM, "cc_user": str(coach.id)})
+    r = client.post("/matches", data={**MATCH_FORM, "cc_user": str(coach.id)}, headers=JSON)
     assert r.status_code == 422
     ref = make_user(db, ["referee"], email="r@example.com")
-    r = client.post("/matches", data={**MATCH_FORM, "cc_user": str(ref.id), "u1_user": str(ref.id)})
+    r = client.post("/matches", data={**MATCH_FORM, "cc_user": str(ref.id), "u1_user": str(ref.id)}, headers=JSON)
     assert r.status_code == 422
-    r = client.post("/matches", data={**MATCH_FORM, "date": "nie-data"})
+    r = client.post("/matches", data={**MATCH_FORM, "date": "nie-data"}, headers=JSON)
     assert r.status_code == 422
     assert db.scalar(select(Match)) is None
 
 
 def test_new_match_form_prefills_referee(make_client, db):
     ref_client, ref = make_client("referee", name="Rafał Sędzia")
-    page = ref_client.get("/matches/new").text
-    assert f'<option value="{ref.id}" selected>' in page
+    values = ref_client.get("/matches/new", headers=JSON).json()["values"]
+    assert values["cc_user"] == str(ref.id)
     admin_client, _ = make_client("admin")
-    assert "selected>Rafał" not in admin_client.get("/matches/new").text
+    assert admin_client.get("/matches/new", headers=JSON).json()["values"]["cc_user"] == ""
 
 
 def test_upload_streams_to_disk_and_queues_transcode(client, db):
@@ -127,14 +124,16 @@ def test_notes_preview_and_commit_creates_clips(client, db):
     video = make_ready_video(db, make_match(db))
     cc = video.match.official("CC")
     text = "2:54 CC kroki\n99:00 Filip poza nagraniem"
-    preview = client.post(f"/videos/{video.id}/notes/preview", data={"text": text})
-    assert preview.status_code == 200 and "Czas poza nagraniem" in preview.text
-    assert "Naruszenia: kroki" in preview.text
+    preview = client.post(f"/api/videos/{video.id}/notes/preview", json={"text": text})
+    assert preview.status_code == 200
+    rows = preview.json()["rows"]
+    assert [row["in_range"] for row in rows] == [True, False]
+    assert rows[0]["category"] == "kroki" and preview.json()["category_ids"]["kroki"] == str(category_id(db, "kroki"))
     form = {"count": "2", "include_0": "1", "time_0": "2:54", "referee_0": str(cc.id),
             "category_0": str(category_id(db, "kroki")), "desc_0": "2:54 CC kroki",
             "include_1": "1", "time_1": "99:00", "referee_1": "", "category_1": "", "desc_1": "x"}
-    r = client.post(f"/videos/{video.id}/notes/commit", data=form, follow_redirects=False)
-    assert r.status_code == 303 and "created=1" in r.headers["location"] and "skipped=1" in r.headers["location"]
+    r = client.post(f"/videos/{video.id}/notes/commit", data=form, headers=JSON)
+    assert r.status_code == 200 and r.json() == {"created": 1, "skipped": 1}
     c = db.scalar(select(Clip))
     assert c.time_sec == 174 and c.official_id == cc.id and c.category.name == "kroki"
     assert (c.margin_before, c.margin_after) == (15, 15) and c.status == "queued"
@@ -146,10 +145,8 @@ def test_notes_preview_and_commit_creates_clips(client, db):
 def test_notes_preview_description_is_only_the_unrecognised_remainder(client, db):
     video = make_ready_video(db, make_match(db))
     text = "2:54 CC kroki za późno\n3:17 Filip Dlaczego nie blok?\n4:00 U1 aut"
-    page = client.post(f"/videos/{video.id}/notes/preview", data={"text": text}).text
-    assert 'name="desc_0" value="za późno"' in page
-    assert 'name="desc_1" value="Dlaczego nie blok?"' in page
-    assert 'name="desc_2" value=""' in page
+    rows = client.post(f"/api/videos/{video.id}/notes/preview", json={"text": text}).json()["rows"]
+    assert [row["description"] for row in rows] == ["za późno", "Dlaczego nie blok?", ""]
 
 
 def test_quick_clip_description_keeps_only_what_was_not_recognised(client, db):
@@ -196,7 +193,7 @@ def test_period_label_shows_time_since_period_start(client, db):
     video = make_ready_video(db, make_match(db), duration=4000)
     client.post(f"/api/videos/{video.id}/marks", json={"time_sec": 1000})
     clip_id = quick(client, video.id, 1252, "Filip kroki").json()["clip"]["id"]
-    assert "Q1 · 4:12 od początku kwarty (czas nagrania)" in client.get(f"/clips/{clip_id}").text
+    assert client.get(f"/api/frontend/clips/{clip_id}").json()["period"] == "Q1 · 4:12 od początku kwarty (czas nagrania)"
 
 
 def test_quick_clip_parses_line_and_clamps(client, db):
@@ -215,24 +212,23 @@ def test_describe_clip(client, db):
     clip_id = quick(client, video.id, 100, "").json()["clip"]["id"]
     clip = db.get(Clip, clip_id)
     cc = video.match.official("CC")
-    r = client.post(f"/clips/{clip_id}/update", follow_redirects=False, data={
+    r = client.post(f"/clips/{clip_id}/update", headers=JSON, data={
         "official": str(cc.id), "category_id": str(category_id(db, "kroki")),
         "description": " Za późno "})
-    assert r.status_code == 303
+    assert r.status_code == 204
     db.refresh(clip)
     assert clip.official_id == cc.id and clip.category.name == "kroki" and clip.description == "Za późno"
     assert clip.is_described and not clip.whole_team and clip.described_by_id == clip.author_id
     own = str(category_id(db, "własna"))
-    assert client.post(f"/clips/{clip_id}/update", data={"official": "team", "category_id": own}).status_code == 422
-    assert "Dla kategorii „własna” wpisz jej nazwę." in client.post(
-        f"/clips/{clip_id}/update", data={"official": "team", "category_id": own}).text
-    client.post(f"/clips/{clip_id}/update", data={"official": "team", "category_id": own,
-                                                  "custom_category": "kontakt z trenerem"})
+    r = client.post(f"/clips/{clip_id}/update", headers=JSON, data={"official": "team", "category_id": own})
+    assert r.status_code == 422 and "Dla kategorii „własna” wpisz jej nazwę." in r.json()["detail"]
+    client.post(f"/clips/{clip_id}/update", headers=JSON, data={"official": "team", "category_id": own,
+                                                               "custom_category": "kontakt z trenerem"})
     db.refresh(clip)
     assert clip.whole_team and clip.official_id is None
     assert clip.category_label == "kontakt z trenerem"
-    page = client.get(f"/clips/{clip_id}").text
-    assert "cały zespół" in page and "Mechanika" in page
+    shown = client.get(f"/api/frontend/clips/{clip_id}").json()
+    assert shown["official"] == "cały zespół" and shown["category"] == "kontakt z trenerem"
 
 
 def test_clips_filters(client, db):
@@ -245,8 +241,8 @@ def test_clips_filters(client, db):
         ids[t] = quick(client, video.id, t, text).json()["clip"]["id"]
 
     def listed(**params):
-        html = client.get("/clips", params=params).text
-        return [i for i in ids.values() if f'href="/clips/{i}"' in html or f'href="/clips/{i}?' in html]
+        shown = {item["id"] for item in client.get("/api/frontend/clips", params=params).json()["items"]}
+        return [i for i in ids.values() if i in shown]
 
     assert len(listed()) == 2
     assert listed(period="Q2") == [ids[400]]
@@ -257,17 +253,19 @@ def test_clips_filters(client, db):
     assert listed(match_id=video.match_id + 1) == []
 
 
-def test_comments_and_clip_page(client, db, admin):
+def test_comments_on_a_clip(client, db, admin):
     video = make_ready_video(db, make_match(db))
     clip_id = quick(client, video.id, 100, "Filip kroki").json()["clip"]["id"]
-    assert client.get(f"/clips/{clip_id}").status_code == 200
-    r = client.post(f"/clips/{clip_id}/comments", data={"body": "Za późno gwizdek"},
-                    headers={"HX-Request": "true"})
-    assert r.status_code == 200 and "Za późno gwizdek" in r.text and "Admin Testowy" in r.text
+    assert client.get(f"/api/frontend/clips/{clip_id}").status_code == 200
+    r = client.post(f"/clips/{clip_id}/comments", data={"body": "Za późno gwizdek"}, headers=JSON)
+    assert r.status_code == 204
     comment = db.scalar(select(Comment))
     assert comment.clip_id == clip_id and comment.match_id is None and comment.author_id == admin[1].id
-    r = client.post(f"/clips/{clip_id}/comments/{comment.id}/delete", headers={"HX-Request": "true"})
-    assert r.status_code == 200 and "Brak komentarzy." in r.text and db.scalar(select(Comment)) is None
+    (item,) = client.get(f"/clips/{clip_id}/comments", headers=JSON).json()["items"]
+    assert item["text"] == "Za późno gwizdek" and item["author"] == "Admin Testowy" and item["can_delete"] is True
+    r = client.post(f"/clips/{clip_id}/comments/{comment.id}/delete", headers=JSON)
+    assert r.status_code == 204 and db.scalar(select(Comment)) is None
+    assert client.get(f"/clips/{clip_id}/comments", headers=JSON).json()["items"] == []
 
 
 def test_download(client, db):
@@ -290,7 +288,7 @@ def test_delete_match_cleans_files(client, db):
     match = make_match(db)
     video = make_ready_video(db, match)
     key = video.proxy_path
-    client.post(f"/matches/{match.id}/delete")
+    assert client.post(f"/matches/{match.id}/delete", headers=JSON).status_code == 204
     assert not storage.exists(key)
     assert db.scalar(select(Match)) is None
 
@@ -298,8 +296,8 @@ def test_delete_match_cleans_files(client, db):
 def test_delete_clip(client, db):
     video = make_ready_video(db, make_match(db))
     clip_id = quick(client, video.id, 100, "Filip kroki").json()["clip"]["id"]
-    r = client.post(f"/clips/{clip_id}/delete", follow_redirects=False)
-    assert r.status_code == 303 and db.get(Clip, clip_id) is None
+    r = client.post(f"/clips/{clip_id}/delete", headers=JSON)
+    assert r.status_code == 204 and db.get(Clip, clip_id) is None
 
 
 def test_status_endpoint(client):

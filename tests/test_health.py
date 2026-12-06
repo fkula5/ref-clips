@@ -91,10 +91,6 @@ def test_response_contains_no_details(anon_client, db, monkeypatch):
         assert forbidden not in text
 
 
-def test_health_is_not_browser_navigation(client, beat):
-    assert "/health" not in client.get("/").text
-
-
 def test_heartbeat_write_updates_a_single_row(db):
     for _ in range(3):
         health.record_heartbeat(db)
@@ -132,10 +128,6 @@ def test_heartbeat_loop_writes_and_survives_an_error(db, monkeypatch):
         assert health.worker_state(s) == "ok"
 
 
-def test_version_in_footer_only_for_logged_in_users_and_not_in_health(client, anon_client, beat, monkeypatch):
-    from app import web
-    monkeypatch.setitem(web.env.globals, "app_version", "v9.8.7")
-    assert 'class="app-version">ref-clips v9.8.7' in client.get("/").text
-    assert "v9.8.7" not in anon_client.get("/login").text
+def test_health_does_not_report_the_app_version(anon_client, beat, monkeypatch):
+    monkeypatch.setattr(config, "VERSION", "v9.8.7")
     assert "v9.8.7" not in anon_client.get("/health").text
-    assert config.VERSION == "dev"
