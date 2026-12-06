@@ -3,9 +3,9 @@
 ## Nowy frontend (Vue + Quasar)
 
 Nowy interfejs jest rozwijany w katalogu `frontend/`. Uruchomienie lokalne i zakres
-pierwszego etapu opisuje [frontend/README.md](frontend/README.md). Produkcyjnie działa na osobnym
-adresie (`REFCLIPS_VUE_HOSTS`, np. `v2.refclips.pl`) z tą samą aplikacją, bazą i plikami; główny adres
-zostaje przy klasycznym interfejsie (`docs/wdrozenie.md`).
+opisuje [frontend/README.md](frontend/README.md). Jest domyślnym interfejsem na każdym adresie
+aplikacji; do uruchomienia serwera potrzebna jest jego kompilacja (obraz Dockera ją zawiera,
+lokalnie: `cd frontend && npm ci && npm run build`, `docs/wdrozenie.md`).
 
 A web application for cutting out and analysing referee decisions from basketball games, for referees
 and coaches of one district. You upload a recording, mark moments or paste notes such as
@@ -75,6 +75,10 @@ The script creates/migrates the database, starts the worker (`python -m app.work
 (`uvicorn`) on port 8000. Open it in a browser (also on Windows with WSL2):
 **http://localhost:8000** and log in with the administrator account. Ctrl+C stops both processes.
 
+The Vue interface is served on every host and its build is required: build it once with
+`cd frontend && npm ci --ignore-scripts && npm run build` and copy `frontend/dist/` to `app/frontend_dist/` (or point
+`REFCLIPS_FRONTEND_DIST` at it); the server does not start without it.
+
 Manually, in two terminals:
 
 ```bash
@@ -102,9 +106,8 @@ Environment variables:
 | `REFCLIPS_WORKER_ROLES` | which workers `/health` and the admin panel expect: `all` (default, one worker), or `transcode,cut` (two workers, as in `compose.yaml`) |
 | `REFCLIPS_FFMPEG_STALL_SECONDS` | after how many seconds without progress a stalled ffmpeg is killed and the job ends with an error (default 900, `0` = no watchdog) |
 | `REFCLIPS_TEST_UPLOAD_CHUNK_KB` | **UI tests only:** size of a tus chunk in KB (default 50 MB); do not set in production |
-| `REFCLIPS_VUE_HOSTS` | host names (space or comma separated, no port) that get the Vue interface; every other host keeps the classic one. Needs the built frontend (the Docker image has it). Production: `v2.refclips.pl`, see `docs/wdrozenie.md` |
-| `REFCLIPS_VUE_FRONTEND` | `1` serves the Vue interface on every host (local development) |
-| `REFCLIPS_FRONTEND_DIST` | folder with the built frontend (default `app/frontend_dist`) |
+| `REFCLIPS_FRONTEND_DIST` | folder with the built Vue interface (default `app/frontend_dist`; the Docker image contains it). **Required:** the server refuses to start without `index.html` there |
+| `REFCLIPS_CLASSIC_UI` | **tests only, temporary:** `1` turns the Vue interface off and serves the classic pages without a frontend build; used by the classic tests until the classic UI is removed. Do not set in production |
 | `REFCLIPS_V2_FEATURES` | `1` enables the hidden version 2 features (clip boundary correction, ZIP export) |
 
 ## Running in Docker (local tests)
