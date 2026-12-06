@@ -36,7 +36,7 @@ for (const prefix of [
         !request.headers.accept?.includes('text/html') || request.headers['hx-request']) return
     const url = new URL(request.url ?? '/', 'http://localhost')
     const path = url.pathname.replace(/\/+$/, '')
-    if (url.searchParams.get('view') !== 'classic' && proxiedBrowserPages.some(pattern => pattern.test(path))) {
+    if (proxiedBrowserPages.some(pattern => pattern.test(path))) {
       response?.setHeader('Cache-Control', 'no-store')
       response?.setHeader('Referrer-Policy', 'no-referrer')
       response?.setHeader('X-Robots-Tag', 'noindex, nofollow')

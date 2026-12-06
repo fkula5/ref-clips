@@ -54,12 +54,11 @@ def test_shell_serves_implemented_routes_on_every_host(hosts_run):
             assert hosts_run[host]["user"][path]["text"] == SHELL, (host, path)
 
 
-def test_pages_without_a_vue_screen_and_the_classic_view_stay_classic(hosts_run):
+def test_pages_without_a_vue_screen_stay_server_side_and_view_classic_gets_the_shell(hosts_run):
     for host in HOSTS:
         seen = hosts_run[host]
         assert seen["anon"]["/clips/12/file"]["location"].startswith("/login?next=")  # files are not Vue screens
-        assert seen["user"]["/self-assessments/new?view=classic"]["text"] != SHELL
-        assert seen["user"]["/admin/retention?view=classic"]["text"] != SHELL
+        assert seen["user"]["/admin/retention?view=classic"]["text"] == SHELL
         for path in ("/s/abc/zip", "/s/abc/clips/1/file"):
             assert not is_shell(seen["anon"][path]), path
 
@@ -130,15 +129,6 @@ def test_watch_room_websocket_accepts_every_host_and_rejects_foreign_origins(mon
     assert origin_allowed(V2, "https://example.test")  # the public URL is allowed as before
     assert not origin_allowed(V2, "https://evil.test")
     assert not origin_allowed(V2, None)
-
-
-def test_classic_view_is_recorded_in_the_audit_log_on_every_host(hosts_run):
-    # Only the signed-in requests that the shell would have answered and the page served (the admin has no
-    # self-assessments, so that 403 is not recorded); anonymous ones end in a login redirect.
-    expected = [("view.classic", f"Użycie klasycznego widoku (?view=classic): {template}", "Admin (admin@example.com)")
-                for template in ("/admin/retention", "/admin/activity", "/admin/audit")]
-    for host in HOSTS:
-        assert hosts_run[host]["classic_events"] == [list(e) for e in expected], host
 
 
 def test_classic_only_pages_redirect_to_the_vue_pages(hosts_run):

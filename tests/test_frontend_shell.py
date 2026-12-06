@@ -40,18 +40,15 @@ def test_shell_serves_canonical_and_former_browser_paths(shell_client, path):
     ("GET", "/admin/activity", {"Accept": "application/json"}),
     ("GET", "/admin/audit", {"Accept": "application/json"}),
     ("GET", "/admin/activity/panel", {"Accept": "text/html"}),
-    ("GET", "/admin/audit?view=classic", {"Accept": "text/html"}),
     ("POST", "/admin/activity/uploads/cancel", {"Accept": "text/html"}),
     ("GET", "/clips/new", {"Accept": "application/json"}),
     ("GET", "/self-assessments/new", {"Accept": "application/json"}),
-    ("GET", "/self-assessments/new?view=classic", {"Accept": "text/html"}),
     ("GET", "/self-assessments/12/pdf", {"Accept": "text/html"}),
     ("GET", "/self-assessments/12/zip", {"Accept": "text/html"}),
     ("GET", "/watch/abc", {"Accept": "text/html"}),
     ("GET", "/notifications/bell", {"Accept": "text/html"}),
     ("GET", "/clips/12/file", {"Accept": "text/html"}),
     ("GET", "/matches/12/scoresheets/4/download", {"Accept": "text/html"}),
-    ("GET", "/clips?view=classic", {"Accept": "text/html"}),
     ("GET", "/clips/12", {"Accept": "text/html", "HX-Request": "true"}),
     ("POST", "/matches/12/edit", {"Accept": "text/html"}),
 ])
@@ -99,12 +96,17 @@ def test_shell_redirects_classic_only_pages_to_the_vue_page(shell_client, path, 
                             follow_redirects=False).json()["path"] == path
 
 
-def test_shell_puts_the_query_before_the_fragment_and_keeps_the_classic_view(shell_client):
+def test_shell_puts_the_query_before_the_fragment(shell_client):
     headers = {"Accept": "text/html"}
     response = shell_client.get("/clips/12/comments/3/edit?x=1", headers=headers, follow_redirects=False)
     assert response.headers["location"] == "/clips/12?x=1#komentarze"
-    classic = shell_client.get("/groups/new?view=classic", headers=headers, follow_redirects=False)
-    assert classic.json()["path"] == "/groups/new"
+
+
+def test_view_classic_is_no_longer_an_escape_from_the_shell(shell_client):
+    headers = {"Accept": "text/html"}
+    assert shell_client.get("/clips?view=classic", headers=headers).text == "<div id='app'></div>"
+    response = shell_client.get("/sets/3?view=classic", headers=headers, follow_redirects=False)
+    assert response.headers["location"] == "/training-sets/3?view=classic"
 
 
 @pytest.mark.parametrize("path", ["/videos/5/download", "/videos/5/stream", "/login/extra", "/sets/3/clips/4/download",
@@ -114,7 +116,6 @@ def test_shell_leaves_the_other_classic_addresses_alone(shell_client, path):
     assert response.json()["path"] == path
 
 
-def test_shell_does_not_map_addresses_for_api_clients_or_the_classic_view(shell_client):
-    for headers, path in (({"Accept": "application/json"}, "/sets/3"), ({"Accept": "text/html"}, "/sets/3?view=classic")):
-        response = shell_client.get(path, headers=headers, follow_redirects=False)
-        assert response.json()["path"] == "/sets/3"
+def test_shell_does_not_map_addresses_for_api_clients(shell_client):
+    response = shell_client.get("/sets/3", headers={"Accept": "application/json"}, follow_redirects=False)
+    assert response.json()["path"] == "/sets/3"
