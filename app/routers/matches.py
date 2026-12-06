@@ -5,17 +5,16 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
-from sqlalchemy import case, func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import clip_list, leagues, permissions, self_assessments, services, share, sheets, tags, uploads
+from app import leagues, permissions, services, uploads
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match
-from app.models import OFFICIAL_FUNCTIONS, Clip, Match, UploadSession, User
+from app.models import OFFICIAL_FUNCTIONS, Match, UploadSession, User
 from app.storage import storage
 from app.timeutil import local_tz
-from app.web import comment_context, render
 
 router = APIRouter()
 
@@ -108,34 +107,6 @@ def create_match(db: Session = Depends(get_db), user: User = require(permissions
     db.add(match)
     db.commit()
     return JSONResponse({"id": match.id}, status_code=201)
-
-
-def render_match(request: Request, db: Session, match: Match, *, status_code: int = 200, **extra):
-    """Comments sit outside the areas refreshed every 3 s; the HTMX response (recordings panel and clip
-    list refresh) does not load them.
-    """
-    f = clip_list.parse_filters(request.query_params)
-    clips, pager = clip_list.select_clip_page(db, f, match_id=match.id)
-    total_clips, undescribed = db.execute(
-        select(func.count(), func.coalesce(func.sum(case((Clip.described_at.is_(None), 1), else_=0)), 0))
-        .where(Clip.match_id == match.id)).one()
-    busy = any(v.status in ("uploading", "queued", "processing") for v in match.videos)
-    user = request.state.user
-    return render(request, "match_detail.html", status_code=status_code, match=match, busy=busy, clips=clips,
-                  match_sheets=sheets.visible_to(user, match),
-                  match_self_assessments=self_assessments.visible_to(user, match),
-                  f=f, pager=pager, stats=clip_list.clip_stats(db, clips),
-                  page_href=lambda page: f.page_query(page, scope=False),
-                  shareable={c.id for c in clips if share.offerable(request.state.user, c)},
-                  video_shares=share.video_shares(db, user, match.videos),
-                  pending=any(c.status in ("new", "queued") for c in clips),
-                  nav=f.query(scope=False), list_query=f.query(scope=False, page=pager.page),
-                  total_clips=total_clips,
-                  people=[*clip_list.match_people(db, match), (clip_list.TEAM, "cały zespół")],
-                  categories=services.all_categories(db), tags=tags.ordered(db),
-                  state=services.match_state(match.videos, services.transcode_queue(db)),
-                  undescribed=undescribed,
-                  **comment_context(request, db, match_id=match.id), **extra)
 
 
 @router.get("/matches/{match_id}/edit")
