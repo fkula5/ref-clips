@@ -195,7 +195,8 @@ def test_cancelling_the_current_upload_removes_it_from_the_server(vue_ui):
 
 
 def test_a_second_upload_by_the_same_user_is_refused_and_the_previous_one_can_be_cancelled(vue_ui, tmp_path):
-    vue_ui.allow(r"ERR_CONNECTION_RESET|status of 409")
+    # Once the first page's upload is cancelled from the second page, its pending retry gets 404.
+    vue_ui.allow(r"ERR_CONNECTION_RESET|status of 409|status of 404")
     first, match_id = open_match(vue_ui)
     state = {"patches": 0, "block": False}
     drop_after(first, state, 2)
