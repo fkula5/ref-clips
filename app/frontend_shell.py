@@ -27,8 +27,19 @@ ROUTES = re.compile(
     r"|/samooceny(?:/nowa|/\d+(?:/edycja)?)?|/sedziowie/\d+)"
 )
 # Addresses the server itself links to (notifications, redirects, e-mails) for pages that live under another
-# path in the Vue app.
+# path in the Vue app, and the classic-only form pages (delete confirmations, edit and create forms, the notes
+# editor) that the Vue app replaces with dialogs on the page they belong to. A target may carry a fragment.
 ALIASES = (
+    (re.compile(r"/matches/(\d+)/delete"), r"/matches/\1"),
+    (re.compile(r"/groups/new"), "/groups"),
+    (re.compile(r"/groups/(\d+)/(?:edit|delete)"), r"/groups/\1"),
+    (re.compile(r"/sets/new"), "/training-sets"),
+    (re.compile(r"/sets/(\d+)/(?:edit|delete)"), r"/training-sets/\1"),
+    (re.compile(r"/sheets/(\d+)/delete"), r"/sheets/\1"),
+    (re.compile(r"/videos/(\d+)/notes"), r"/recordings/\1"),
+    (re.compile(r"/share-links/created"), "/clips"),
+    (re.compile(r"/clips/(\d+)/comments/\d+/edit"), r"/clips/\1#komentarze"),
+    (re.compile(r"/matches/(\d+)/comments/\d+/edit"), r"/matches/\1#komentarze"),
     (re.compile(r"/sets((?:/\d+(?:/clips/\d+)?)?)"), r"/training-sets\1"),
     (re.compile(r"/videos/(\d+)((?:/edit)?)"), r"/recordings/\1\2"),
     (re.compile(r"/settings/notifications"), "/notifications/settings"),
@@ -63,15 +74,20 @@ class VueShell:
             query_string = scope["query_string"].decode("latin-1")
             query = parse_qs(query_string, keep_blank_values=True)
             normalized = path.rstrip("/") or "/"
-            if query.get("view", [None])[0] != "classic":
+            classic = query.get("view", [None])[0] == "classic"
+            if classic:
+                if ROUTES.fullmatch(normalized) or any(pattern.fullmatch(normalized) for pattern, _ in ALIASES):
+                    scope.setdefault("state", {})["classic_view"] = True  # read by the audit middleware
+            else:
                 if ROUTES.fullmatch(normalized):
                     response = FileResponse(self.index, media_type="text/html", headers=SHELL_HEADERS)
                     await response(scope, receive, send)
                     return
                 for pattern, replacement in ALIASES:
                     if pattern.fullmatch(normalized):
-                        target = pattern.sub(replacement, normalized)
-                        response = RedirectResponse(f"{target}?{query_string}" if query_string else target,
+                        target, _, fragment = pattern.sub(replacement, normalized).partition("#")
+                        location = f"{target}?{query_string}" if query_string else target
+                        response = RedirectResponse(f"{location}#{fragment}" if fragment else location,
                                                     status_code=302, headers={"Cache-Control": "no-store"})
                         await response(scope, receive, send)
                         return

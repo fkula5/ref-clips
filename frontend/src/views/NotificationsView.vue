@@ -16,6 +16,9 @@ const loading = ref(false)
 const busy = ref(false)
 const refresh = ref(0)
 
+// Pages that exist only on the server (the shared viewing room); any other target must be a Vue route.
+const SERVER_PAGES = /^\/watch\/[A-Za-z0-9_-]+$/
+
 function fail(err: unknown) {
   error.value = errorMessage(err)
 }
@@ -55,8 +58,10 @@ async function change(path: string, open = false) {
         await router.push({ name: 'self-assessment', params: { id: target.split('/')[2] } })
       } else if (/^\/sheets\/\d+$/.test(target)) {
         await router.push({ name: 'sheet', params: { id: target.split('/')[2] } })
-      } else if (target.startsWith('/') && !target.startsWith('//')) {
+      } else if (SERVER_PAGES.test(target)) {
         location.assign(target)
+      } else {
+        error.value = 'Nie znaleziono strony, do której prowadzi to powiadomienie.'
       }
     } else {
       await session.submit(path)

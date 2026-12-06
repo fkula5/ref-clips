@@ -24,10 +24,5 @@ export function useNavigation() {
     { name: 'referee', label: 'Mój profil', icon: 'person', params: { id: user.value?.id }, visible: user.value?.roles.includes('referee') },
   ].filter(link => link.visible))
 
-  // The classic interface stays reachable as a whole, on the same address.
-  const classicLinks = computed(() => [
-    { href: '/?view=classic', label: 'Klasyczny widok', icon: 'open_in_new', visible: true },
-  ].filter(link => link.visible))
-
-  return { accountLinks, classicLinks, isActive }
+  return { accountLinks, isActive }
 }

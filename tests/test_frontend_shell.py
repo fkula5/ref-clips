@@ -57,7 +57,6 @@ def test_shell_serves_canonical_and_former_browser_paths(shell_client, path):
     ("GET", "/self-assessments/new?view=classic", {"Accept": "text/html"}),
     ("GET", "/self-assessments/12/pdf", {"Accept": "text/html"}),
     ("GET", "/self-assessments/12/zip", {"Accept": "text/html"}),
-    ("GET", "/share-links/created", {"Accept": "text/html"}),
     ("GET", "/watch/abc", {"Accept": "text/html"}),
     ("GET", "/notifications/bell", {"Accept": "text/html"}),
     ("GET", "/clips/12/file", {"Accept": "text/html"}),
@@ -96,8 +95,37 @@ def test_shell_maps_addresses_the_server_links_to(host_client, path, target):
     assert other.json() == {"path": path}
 
 
-@pytest.mark.parametrize("path", ["/sets/new", "/sets/3/edit", "/sets/3/delete", "/videos/5/download", "/videos/5/stream",
-                                  "/videos/5/notes", "/login/extra"])
+@pytest.mark.parametrize(("path", "target"), [
+    ("/matches/12/delete", "/matches/12"), ("/groups/new", "/groups"), ("/groups/12/edit", "/groups/12"),
+    ("/groups/12/delete", "/groups/12"), ("/sets/new", "/training-sets"), ("/sets/12/edit", "/training-sets/12"),
+    ("/sets/12/delete", "/training-sets/12"), ("/sheets/12/delete", "/sheets/12"), ("/videos/12/notes", "/recordings/12"),
+    ("/share-links/created", "/clips"), ("/clips/12/comments/3/edit", "/clips/12#komentarze"),
+    ("/matches/12/comments/3/edit", "/matches/12#komentarze"), ("/groups/new/", "/groups"),
+])
+def test_shell_redirects_classic_only_pages_to_the_vue_page(host_client, path, target):
+    response = host_client.get(path, headers={"Accept": "text/html", "Host": "v2.example.com"}, follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == target
+    assert response.headers["cache-control"] == "no-store"
+    assert host_client.head(path, headers={"Accept": "text/html", "Host": "v2.example.com"},
+                            follow_redirects=False).headers["location"] == target
+    for headers in ({"Accept": "text/html", "Host": "example.com"}, {"Accept": "application/json", "Host": "v2.example.com"},
+                    {"Accept": "text/html", "Host": "v2.example.com", "HX-Request": "true"}):
+        assert host_client.get(path, headers=headers, follow_redirects=False).json() == {"path": path}
+    assert host_client.post(path, headers={"Accept": "text/html", "Host": "v2.example.com"},
+                            follow_redirects=False).json() == {"path": path}
+
+
+def test_shell_puts_the_query_before_the_fragment_and_keeps_the_classic_view(host_client):
+    headers = {"Accept": "text/html", "Host": "v2.example.com"}
+    response = host_client.get("/clips/12/comments/3/edit?x=1", headers=headers, follow_redirects=False)
+    assert response.headers["location"] == "/clips/12?x=1#komentarze"
+    classic = host_client.get("/groups/new?view=classic", headers=headers, follow_redirects=False)
+    assert classic.json() == {"path": "/groups/new"}
+
+
+@pytest.mark.parametrize("path", ["/videos/5/download", "/videos/5/stream", "/login/extra", "/sets/3/clips/4/download",
+                                  "/matches/12/videos-panel", "/clips/12/comments", "/clips/12/comments/3"])
 def test_shell_leaves_the_other_classic_addresses_alone(host_client, path):
     response = host_client.get(path, headers={"Accept": "text/html", "Host": "v2.example.com"}, follow_redirects=False)
     assert response.json() == {"path": path}

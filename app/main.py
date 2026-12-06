@@ -21,9 +21,9 @@ from app.models import Job, User
 from app.routers import (admin, auth, clips, clips_v2, describe, feedback, groups, matches, notifications, standalone,
                          referees, scoresheets, self_assessments, settings, share, share_links, sheets, training_sets, unsubscribe, uploads, videos,
                          watch as watch_routes)
-from app.web import BASE, back_url, render
+from app.web import BASE, back_url, render, templates
 from app.routers import frontend
-from app.frontend_shell import VaryAccept, VueShell
+from app.frontend_shell import VaryAccept, VueShell, request_host
 
 
 logfilter.install()
@@ -111,9 +111,18 @@ ERROR_MESSAGES = {404: "Nie ma takiej strony lub została usunięta.",
                   422: "Przesłane dane są niepoprawne. Wróć i sprawdź formularz."}
 
 
+def _on_vue_host(request: Request) -> bool:
+    return config.VUE_ALL_HOSTS or request_host(dict(request.scope["headers"])) in config.VUE_HOSTS
+
+
 def error_page(request: Request, status_code: int, detail: str | None = None):
     generic = not detail or detail in ("Not Found", "Method Not Allowed")
     message = ERROR_MESSAGES.get(status_code, "Nie można wykonać operacji.") if generic else detail
+    if _on_vue_host(request):  # no classic menu, no session lookup: nothing here may lead into the classic UI
+        return templates.TemplateResponse(
+            request, "error_standalone.html", {"heading": ERROR_HEADINGS.get(status_code, "Nie można wykonać operacji"),
+                                               "message": message},
+            status_code=status_code, headers={"Cache-Control": "no-store"})
     with SessionLocal() as db:  # open while rendering: the header reads the user's lazy attributes
         attach_user_if_missing(request, db)
         return render(request, "error.html", status_code=status_code, message=message,

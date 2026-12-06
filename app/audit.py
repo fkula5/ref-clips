@@ -144,6 +144,10 @@ DOWNLOADS: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", "/matches/{match_id}/scoresheets/{scoresheet_id}/download"): ("download.scoresheet", "Pobranie protokołu meczu"),
 }
 
+# GET pages are not audited, except this emergency exit: the Vue shell flags a `?view=classic` request that it
+# would otherwise have answered, so the owner sees whether anyone still falls back to the classic UI.
+CLASSIC_VIEW = ("view.classic", "Użycie klasycznego widoku (?view=classic)")
+
 # Not user operations: tus chunks (one per ~50 MB, upload start and finish are logged instead), read-only
 # POSTs of the note parser and per-notification reads that fire on every click.
 SKIPPED = {
@@ -184,7 +188,7 @@ _CREATED_KIND = {"matches": "match", "clips": "clip", "videos": "video", "sets":
                  "sheets": "sheet", "self-assessments": "self_assessment"}
 
 ACTION_LABELS: dict[str, str] = {}
-for _action, _label in (*LABELS.values(), *DOWNLOADS.values(), *STATUS_LABELS.values(), UPLOAD_FINISHED,
+for _action, _label in (*LABELS.values(), *DOWNLOADS.values(), *STATUS_LABELS.values(), UPLOAD_FINISHED, CLASSIC_VIEW,
                         ("auth.login", "Logowanie"), ("auth.login_failed", "Nieudane logowanie")):
     ACTION_LABELS.setdefault(_action, _label)
 ACTION_LABELS[OTHER] = "Inne operacje"
@@ -256,15 +260,20 @@ def build_event(scope: dict, status: int, location: str | None) -> dict | None:
     key = (method, template)
     if key in SKIPPED:
         return None
+    state = scope.get("state") or {}
     if method == "GET":
-        if key not in DOWNLOADS or status >= 400:
+        if status >= 400:
             return None
-        action, label = DOWNLOADS[key]
+        if key in DOWNLOADS:
+            action, label = DOWNLOADS[key]
+        elif state.get("classic_view") and state.get("user"):  # anonymous requests only end in a login redirect
+            action, label = CLASSIC_VIEW[0], f"{CLASSIC_VIEW[1]}: {template}"
+        else:
+            return None
     elif method in MUTATING:
         action, label = STATUS_LABELS.get((*key, status)) or LABELS.get(key) or (OTHER, f"{method} {template}")
     else:
         return None
-    state = scope.get("state") or {}
     extra = state.get("audit", {})
     user_id = extra["user_id"] if "user_id" in extra else _user_id(state["user"]) if state.get("user") else None
     return {

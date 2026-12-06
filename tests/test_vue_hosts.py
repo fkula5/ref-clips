@@ -177,3 +177,39 @@ def test_watch_room_websocket_accepts_the_vue_host_and_rejects_foreign_origins(m
     assert origin_allowed(V2, "https://example.test")  # the public URL is allowed as before
     assert not origin_allowed(V2, "https://evil.test")
     assert not origin_allowed(V2, None)
+
+
+def test_classic_view_on_a_vue_host_is_recorded_in_the_audit_log(hosts_run):
+    # Only the signed-in requests that the shell would have answered and the page served (the admin has no
+    # self-assessments, so that 403 is not recorded); anonymous ones end in a login redirect.
+    expected = [("view.classic", f"Użycie klasycznego widoku (?view=classic): {template}", "Admin (admin@example.com)")
+                for template in ("/admin/retention", "/admin/activity", "/admin/audit", "/groups/new")]
+    assert hosts_run[V2]["classic_events"] == [list(e) for e in expected]
+    assert hosts_run[CLASSIC]["classic_events"] == []
+
+
+def test_classic_only_pages_redirect_to_the_vue_pages_on_the_vue_host_only(hosts_run):
+    seen = hosts_run[V2]["user"]
+    assert (seen["/groups/new"]["status"], seen["/groups/new"]["location"]) == (302, "/groups")
+    assert seen["/sets/new"]["location"] == "/training-sets"
+    classic_page = seen["/groups/new?view=classic"]
+    assert classic_page["status"] == 200 and "<form" in classic_page["text"]
+    assert hosts_run[CLASSIC]["user"]["/groups/new"]["status"] == 200
+
+
+def test_error_pages_on_the_vue_host_are_standalone_and_lead_back_to_the_app(hosts_run):
+    for who in ("user", "anon", "form"):
+        page = hosts_run[V2]["errors"][who]
+        assert page["status"] == 404 and page["type"].startswith("text/html"), who
+        assert "Nie znaleziono" in page["text"] and 'href="/matches">Wróć do aplikacji</a>' in page["text"], who
+        assert "prefers-color-scheme: dark" in page["text"] and "<link" not in page["text"], who
+        assert "/static/" not in page["text"] and "view=classic" not in page["text"] and "/login" not in page["text"], who
+    assert hosts_run[V2]["errors"]["json"]["type"].startswith("application/json")
+
+
+def test_error_pages_on_the_classic_host_keep_the_classic_layout(hosts_run):
+    for who in ("user", "anon"):
+        page = hosts_run[CLASSIC]["errors"][who]
+        assert page["status"] == 404 and "Nie znaleziono" in page["text"], who
+        assert "Wróć do aplikacji" not in page["text"] and "/static/" in page["text"], who
+    assert "Lista meczów" in hosts_run[CLASSIC]["errors"]["user"]["text"]

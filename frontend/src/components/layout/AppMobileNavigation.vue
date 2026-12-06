@@ -4,7 +4,7 @@ import { primaryLinks, useNavigation } from './navigation'
 
 defineProps<{ loggingOut: boolean }>()
 defineEmits<{ logout: [] }>()
-const { accountLinks, classicLinks, isActive } = useNavigation()
+const { accountLinks, isActive } = useNavigation()
 const open = ref(false)
 const menuId = useId()
 </script>
@@ -27,10 +27,6 @@ const menuId = useId()
           <q-separator spaced />
           <q-item v-for="link in accountLinks" :key="link.name" v-close-popup clickable exact
             :to="{ name: link.name, params: link.params }" :active="isActive(link.name, link.children)" active-class="mobile-menu-active">
-            <q-item-section avatar><q-icon :name="link.icon" /></q-item-section>
-            <q-item-section>{{ link.label }}</q-item-section>
-          </q-item>
-          <q-item v-for="link in classicLinks" :key="link.href" clickable tag="a" :href="link.href">
             <q-item-section avatar><q-icon :name="link.icon" /></q-item-section>
             <q-item-section>{{ link.label }}</q-item-section>
           </q-item>
