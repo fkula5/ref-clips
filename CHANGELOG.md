@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.27.0](https://github.com/fkula5/ref-clips/compare/v1.26.2...v1.27.0) (2026-12-06)
+
+
+### Features
+
+* **security:** serve a strict Content-Security-Policy from the app ([#110](https://github.com/fkula5/ref-clips/issues/110)) ([7d9771d](https://github.com/fkula5/ref-clips/commit/7d9771d7d06772faab3bccce509f0d4f86a24402))
+
+
+### Bug Fixes
+
+* **audit:** record the created object for JSON create requests ([#113](https://github.com/fkula5/ref-clips/issues/113)) ([8a5a967](https://github.com/fkula5/ref-clips/commit/8a5a9672d4c45a789aff034464bb1d1d962272ac))
+
 ## [1.26.2](https://github.com/fkula5/ref-clips/compare/v1.26.1...v1.26.2) (2026-12-06)
 
 
