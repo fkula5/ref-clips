@@ -107,7 +107,6 @@ Environment variables:
 | `REFCLIPS_FFMPEG_STALL_SECONDS` | after how many seconds without progress a stalled ffmpeg is killed and the job ends with an error (default 900, `0` = no watchdog) |
 | `REFCLIPS_TEST_UPLOAD_CHUNK_KB` | **UI tests only:** size of a tus chunk in KB (default 50 MB); do not set in production |
 | `REFCLIPS_FRONTEND_DIST` | folder with the built Vue interface (default `app/frontend_dist`; the Docker image contains it). **Required:** the server refuses to start without `index.html` there |
-| `REFCLIPS_CLASSIC_UI` | **tests only, temporary:** `1` turns the Vue interface off and serves the classic pages without a frontend build; used by the classic tests until the classic UI is removed. Do not set in production |
 | `REFCLIPS_V2_FEATURES` | `1` enables the hidden version 2 features (clip boundary correction, ZIP export) |
 
 ## Running in Docker (local tests)

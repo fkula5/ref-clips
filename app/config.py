@@ -65,9 +65,6 @@ ENABLE_V2_FEATURES = _flag("REFCLIPS_V2_FEATURES")
 
 # The built Vue interface (Docker image: app/frontend_dist). app/main.py refuses to start without it.
 FRONTEND_DIST = Path(os.environ.get("REFCLIPS_FRONTEND_DIST") or BASE_DIR / "app" / "frontend_dist")
-# Temporary: turns the Vue shell off and keeps the server-rendered classic pages (no build needed). It exists only
-# for the classic tests until the classic UI is removed; never set it in production.
-CLASSIC_UI = _flag("REFCLIPS_CLASSIC_UI")
 
 GB = 1024 ** 3
 
