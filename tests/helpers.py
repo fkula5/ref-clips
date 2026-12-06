@@ -8,6 +8,7 @@ from app.storage import storage
 from app.timeutil import utcnow
 
 PASSWORD = "correct-horse-battery"
+JSON = {"Accept": "application/json"}
 
 
 @lru_cache(maxsize=1)

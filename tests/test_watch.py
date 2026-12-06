@@ -1,4 +1,5 @@
 import asyncio
+import re
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
 
@@ -138,7 +139,7 @@ def test_share_link_redirects_into_the_player_with_the_token_in_the_fragment(mak
     assert (res.status_code, res.headers["location"]) == (303, f"/videos/{video.id}#room={room}")
     assert client.get("/watch/nope").status_code == 404
     login = anon_client.get(f"/watch/{room}", follow_redirects=False)
-    assert login.status_code == 303 and login.headers["location"].startswith("/login")
+    assert login.status_code == 303 and re.match(r"/(auth/)?login\?next=", login.headers["location"])
 
 
 # --- protocol ------------------------------------------------------------------------------------

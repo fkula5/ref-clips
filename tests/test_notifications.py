@@ -1,4 +1,3 @@
-import re
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -8,7 +7,7 @@ from sqlalchemy import select
 from app import config, notify, worker
 from app.models import Clip, Comment, Notification, Rating, Sheet, TrainingGroup
 from app.timeutil import utcnow
-from tests.helpers import make_match, make_ready_video, make_user, mark_periods
+from tests.helpers import JSON, make_match, make_ready_video, make_user, mark_periods
 
 NAMES = ("coach", "coach2", "crew", "author", "commenter", "outsider", "admin")
 
@@ -38,9 +37,15 @@ def w(db, make_client):
 
 
 def post(w, who, url, **data):
-    r = w.c[who].post(url, data=data, follow_redirects=False)
-    assert r.status_code in (200, 303), r.text
+    r = w.c[who].post(url, data=data, headers=JSON)
+    assert r.status_code in (200, 204), r.text
     return r
+
+
+def get(w, who, url, **params):
+    r = w.c[who].get(url, params=params, headers=JSON)
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def rate(w, who, verdict, comment=""):
@@ -60,8 +65,7 @@ def comment_on(w, who, scope):
 
 
 def publish_sheet(w, **extra):
-    r = post(w, "coach", f"/matches/{w.match.id}/sheets")
-    sheet_id = int(re.search(r"/sheets/(\d+)/edit", r.headers["location"])[1])
+    sheet_id = post(w, "coach", f"/matches/{w.match.id}/sheets").json()["id"]
     post(w, "coach", f"/sheets/{sheet_id}/edit", action="save", result="70:60")
     post(w, "coach", f"/sheets/{sheet_id}/edit", action="publish", difficulty="normalny", **extra)
     return sheet_id
@@ -161,30 +165,28 @@ def unread(w, who="crew"):
     return notify.unread_count(w.db, w.u[who].id)
 
 
-def list_items(page):
-    items = re.findall(r'<li class="notif( unread)?">(.*?)</li>', page, re.S)
-    return [(bool(flag), " ".join(re.sub(r"<[^>]+>", " ", body).split())) for flag, body in items]
-
-
 def test_list_is_newest_first_and_marks_unread_ones(w, feed):
     w.db.add(Notification(recipient_id=w.u["author"].id, kind="clip_comment", match_id=w.match.id, clip_id=w.clip.id))
     w.db.commit()
-    page = w.c["crew"].get("/notifications").text
-    (sheet_unread, sheet), (comment_unread, comment), (rating_unread, rating) = list_items(page)
-    assert sheet_unread and sheet.startswith("Osoba coach : opublikowany arkusz oceny w meczu Legia – Wisła")
-    assert not comment_unread and "Osoba coach2 : komentarz do meczu Legia – Wisła" in comment
-    assert rating_unread and "Osoba coach : nowa ocena klipu Q2 · 0:20 w meczu Legia – Wisła : nieprawidłowa" in rating
-    assert unread(w) == 2 and "Oznacz wszystkie jako przeczytane" in page
+    data = get(w, "crew", "/notifications")
+    sheet, comment, rating = data["items"]
+    assert (sheet["unread"], sheet["actor"], sheet["kind"], sheet["context"]) == (
+        True, "Osoba coach", "opublikowany arkusz oceny", "Legia – Wisła")
+    assert (comment["unread"], comment["actor"], comment["kind"], comment["context"]) == (
+        False, "Osoba coach2", "komentarz do meczu", "Legia – Wisła")
+    assert (rating["unread"], rating["actor"], rating["kind"], rating["context"], rating["verdict"]) == (
+        True, "Osoba coach", "nowa ocena klipu", "Legia – Wisła", "nieprawidłowa")
+    assert rating["moment"] == "Q2 · 0:20" and data["unread"] == 2 == unread(w)
 
 
 def test_list_is_paginated_and_never_cached(w, feed, monkeypatch):
-    assert "Brak powiadomień" in w.c["outsider"].get("/notifications").text
+    assert get(w, "outsider", "/notifications")["items"] == []
     monkeypatch.setattr(config, "NOTIFICATION_PAGE_SIZE", 2)
-    first = w.c["crew"].get("/notifications")
+    first = w.c["crew"].get("/notifications", headers=JSON)
     assert first.headers["cache-control"] == "no-store"
-    assert len(list_items(first.text)) == 2 and "strona 1 z 2" in first.text
-    assert 'href="/notifications?page=2"' in first.text
-    assert len(list_items(w.c["crew"].get("/notifications?page=2").text)) == 1
+    assert len(first.json()["items"]) == 2 and (first.json()["page"], first.json()["pages"]) == (1, 2)
+    second = get(w, "crew", "/notifications", page=2)
+    assert len(second["items"]) == 1 and second["page"] == 2
 
 
 @pytest.mark.parametrize("count,label", [
@@ -195,15 +197,12 @@ def test_bell_label_uses_polish_plural(count, label):
     assert notify.bell_label(count) == label
 
 
-def test_bell_fragment_and_page_show_unread_count(w, feed):
-    fragment = w.c["crew"].get("/notifications/bell", headers={"HX-Request": "true"})
-    assert 'aria-label="Powiadomienia: 2 nowe"' in fragment.text and 'class="bell-count"' in fragment.text
-    assert "<html" not in fragment.text and fragment.headers["cache-control"] == "no-store"
-    assert 'aria-label="Powiadomienia: 2 nowe"' in w.c["crew"].get("/").text
-    quiet = w.c["outsider"].get("/notifications/bell").text
-    assert 'aria-label="Powiadomienia"' in quiet and "bell-count" not in quiet
+def test_bell_shows_the_unread_count_and_is_never_cached(w, feed):
+    bell = w.c["crew"].get("/notifications/bell", headers=JSON)
+    assert bell.json() == {"unread": 2} and bell.headers["cache-control"] == "no-store"
+    assert get(w, "outsider", "/notifications/bell") == {"unread": 0}
     post(w, "crew", "/notifications/read-all")
-    assert 'aria-label="Powiadomienia"' in w.c["crew"].get("/notifications/bell").text
+    assert get(w, "crew", "/notifications/bell") == {"unread": 0}
 
 
 def test_opening_marks_read_and_goes_to_the_target(w, feed):
@@ -211,11 +210,11 @@ def test_opening_marks_read_and_goes_to_the_target(w, feed):
     assert w.c["crew"].get(f"/notifications/{rating.id}/open").status_code == 405  # GET changes nothing
     assert unread(w) == 2
     r = post(w, "crew", f"/notifications/{rating.id}/open")
-    assert (r.status_code, r.headers["location"]) == (303, f"/clips/{w.clip.id}#oceny")
+    assert r.json() == {"target": f"/clips/{w.clip.id}#oceny"} and r.headers["cache-control"] == "no-store"
     assert unread(w) == 1
     r = post(w, "crew", f"/notifications/{sheet.id}/open")
-    assert r.headers["location"] == f"/sheets/{sheet.sheet_id}" and unread(w) == 0
-    assert w.c["crew"].get(r.headers["location"]).status_code == 200
+    assert r.json() == {"target": f"/sheets/{sheet.sheet_id}"} and unread(w) == 0
+    assert get(w, "crew", r.json()["target"])["id"] == sheet.sheet_id
 
 
 @pytest.mark.parametrize("kind,target", [
@@ -230,7 +229,7 @@ def test_target_anchor_per_kind(w, kind, target):
 def test_mark_read_and_mark_all_touch_only_own_notifications(w, feed):
     w.db.add(Notification(recipient_id=w.u["author"].id, kind="clip_comment", match_id=w.match.id, clip_id=w.clip.id))
     w.db.commit()
-    assert post(w, "crew", f"/notifications/{feed[0].id}/read").headers["location"] == "/notifications"
+    assert post(w, "crew", f"/notifications/{feed[0].id}/read").status_code == 204
     assert unread(w) == 1
     post(w, "crew", "/notifications/read-all")
     assert (unread(w), unread(w, "author")) == (0, 1)
@@ -239,7 +238,7 @@ def test_mark_read_and_mark_all_touch_only_own_notifications(w, feed):
 @pytest.mark.parametrize("action", ["open", "read"])
 def test_someone_elses_or_missing_notification_is_404(w, feed, action):
     for who, notification_id in (("outsider", feed[0].id), ("admin", feed[0].id), ("crew", 99999)):
-        assert w.c[who].post(f"/notifications/{notification_id}/{action}").status_code == 404
+        assert w.c[who].post(f"/notifications/{notification_id}/{action}", headers=JSON).status_code == 404
     assert unread(w) == 2
 
 
@@ -247,9 +246,9 @@ def test_writes_need_login_and_csrf(w, feed, anon_client):
     urls = [f"/notifications/{feed[0].id}/open", f"/notifications/{feed[0].id}/read", "/notifications/read-all"]
     client = w.c["crew"]
     for url in urls:
-        assert anon_client.post(url).status_code == 401
+        assert anon_client.post(url, headers=JSON).status_code == 401
         client.headers["X-CSRF-Token"] = "zly-token"
-        assert client.post(url).status_code == 403
+        assert client.post(url, headers=JSON).status_code == 403
     assert unread(w) == 2
 
 
@@ -348,9 +347,7 @@ def test_marking_a_target_read_needs_a_target(w, targets):
     assert notify.mark_target_read(w.db, w.u["crew"].id) == 0 and len(unread_ids(w)) == 3
 
 
-VIEWS = {  # url -> (what viewing reads, what it leaves)
-    "clip": "/clips/{clip}", "match": "/matches/{match}", "sheet": "/sheets/{sheet}",
-}
+VIEWS = {"clip": "/api/frontend/clips/{clip}", "match": "/api/frontend/matches/{match}", "sheet": "/sheets/{sheet}"}
 
 
 @pytest.mark.parametrize("target", ["clip", "match", "sheet"])
@@ -360,23 +357,22 @@ def test_viewing_a_target_page_reads_its_notifications_and_the_bell_shows_it(w, 
     rest = seed(w, other)
     theirs = seed(w, same, who="author")
     url = VIEWS[target].format(clip=w.clip.id, match=w.match.id, sheet=targets.sheets[0].id)
-    page = w.c["crew"].get(url).text
+    assert w.c["crew"].get(url, headers=JSON).status_code == 200
     assert unread_ids(w) == {n.id for n in rest}
-    assert f'aria-label="{notify.bell_label(len(rest))}"' in page
+    assert get(w, "crew", "/notifications/bell") == {"unread": len(rest)}
     assert unread_ids(w, "author") == {n.id for n in theirs}
 
 
 def test_group_list_reads_group_notifications(w, targets):
     seed(w, [dict(kind="group_added", group_id=g.id) for g in targets.groups], who="admin")
     rest = seed(w, about(w, targets, "clip")[1], who="admin")
-    w.c["admin"].get("/groups")
+    w.c["admin"].get("/groups", headers=JSON)
     assert unread_ids(w, "admin") == {n.id for n in rest}
 
 
-@pytest.mark.parametrize("headers", [{"HX-Request": "true"}, {"Purpose": "prefetch"},
-                                     {"Sec-Purpose": "prefetch;prerender"}],
-                         ids=["htmx fragment", "prefetch", "speculative prerender"])
-def test_fragment_refreshes_and_prefetches_do_not_read(w, targets, headers):
+@pytest.mark.parametrize("headers", [{"Purpose": "prefetch"}, {"Sec-Purpose": "prefetch;prerender"}],
+                         ids=["prefetch", "speculative prerender"])
+def test_prefetches_do_not_read(w, targets, headers):
     rows = seed(w, about(w, targets, "clip")[0])
-    assert w.c["crew"].get(f"/clips/{w.clip.id}", headers=headers).status_code == 200
+    assert w.c["crew"].get(f"/api/frontend/clips/{w.clip.id}", headers=headers).status_code == 200
     assert unread_ids(w) == {n.id for n in rows}
