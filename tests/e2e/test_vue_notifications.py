@@ -133,8 +133,6 @@ def test_two_comment_notifications_on_one_clip_are_read_when_the_list_is_seen_ag
     expect(referee.get_by_role("link", name="Powiadomienia", exact=True)).to_be_visible()
 
 
-@pytest.mark.xfail(strict=True, reason="AppHeader refreshes the bell only after a navigation and every 60 s, not when the "
-                                       "tab comes back to the front")
 def test_the_bell_refreshes_when_the_tab_comes_back_to_the_front(vue_ui, vue_server, clip):
     referee = vue_ui.page("referee")
     referee.goto("/matches")
@@ -144,8 +142,6 @@ def test_the_bell_refreshes_when_the_tab_comes_back_to_the_front(vue_ui, vue_ser
     expect(referee.get_by_role("link", name="Powiadomienia, nieprzeczytane: 1")).to_be_visible()
 
 
-@pytest.mark.xfail(strict=True, reason="AppHeader does not refresh the bell on pageshow, so a page restored from the "
-                                       "back-forward cache keeps a stale count")
 def test_the_bell_refreshes_when_the_page_is_restored_from_the_back_forward_cache(vue_ui, vue_server, clip):
     vue_server.add_comment(clip, "coach", "Komentarz")
     referee = vue_ui.page("referee")

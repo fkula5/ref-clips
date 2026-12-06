@@ -83,7 +83,7 @@ function changePage(page: number) {
 }
 
 function changeFilters(filters: Record<string, string>, tags: string[]) {
-  return router.replace({ query: { ...route.query, ...Object.fromEntries(FILTERS.map(name => [name, filters[name]])), tag: tags, page: undefined } })
+  return router.push({ query: { ...route.query, ...Object.fromEntries(FILTERS.map(name => [name, filters[name]])), tag: tags, page: undefined } })
 }
 </script>
 
