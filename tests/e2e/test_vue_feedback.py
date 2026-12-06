@@ -1,4 +1,5 @@
 """Ratings and comments on the Vue host: who may rate, comment, edit and delete (ported from test_feedback.py)."""
+import re
 import shutil
 
 import pytest
@@ -180,3 +181,30 @@ def test_match_comments_follow_the_permissions(vue_ui, clip_world):
     admin.get_by_role("dialog").get_by_role("button", name="Usuń komentarz").click()
     expect(admin.locator("#komentarze .q-item")).to_have_count(0)
     expect(admin.locator("#komentarze")).to_contain_text("Brak komentarzy.")
+
+
+def test_the_rating_filter_in_the_clip_library(vue_ui, vue_server, clip_world):
+    match_id, rated = clip_world
+    video_id = vue_server.clip(rated).video_id
+    vue_server.insert_clip(video_id, 60.0, official="U1", category="aut", described=True, description="Bez oceny")
+    coach = vue_ui.page("coach")
+    coach.goto(f"/clips/{rated}")
+    choose(coach, "Ocena", "dyskusyjna")
+    coach.get_by_role("button", name="Zapisz ocenę").click()
+    expect(rating_items(coach)).to_have_count(1)
+
+    page = vue_ui.page("referee")
+    page.goto(f"/clips?match_id={match_id}")
+    expect(page.locator(".clip-result")).to_have_count(2)
+    expect(page.locator(".clip-result").filter(has_text="Przekroczenie linii")).to_contain_text("Oceny 1")
+    expect(page.locator(".clip-result").filter(has_text="Bez oceny")).to_contain_text("Oceny 0")
+    choose(page, "Ocena", "bez ocen")
+    page.get_by_role("button", name="Filtruj").click()
+    expect(page).to_have_url(re.compile("rating=none"))
+    expect(page.locator(".clip-result")).to_have_count(1)
+    expect(page.locator(".clip-result")).to_contain_text("Bez oceny")
+    page.goto(f"/clips?match_id={match_id}&rating=any")
+    expect(page.locator(".clip-result")).to_have_count(1)
+    expect(page.locator(".clip-result")).to_contain_text("Przekroczenie linii")
+    page.goto(f"/clips?match_id={match_id}&rating=incorrect")
+    expect(page.get_by_text("Brak klipów dla wybranych filtrów.")).to_be_visible()
