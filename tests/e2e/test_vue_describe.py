@@ -148,20 +148,20 @@ def test_the_draft_preview_stops_at_the_end_of_the_clip_and_space_and_r_drive_it
     match_id, _, (c1, _) = setup_match(vue_server, times=(20.0, 45.0))
     page = open_describe(vue_ui, match_id, f"?clip={c1}")
     expect(page.get_by_text("Klip czeka na wycięcie")).to_be_visible()
-    page.wait_for_function(f"{PREVIEW}.readyState >= 1")
-    page.wait_for_function(f"Math.abs({PREVIEW}.currentTime - 19) < 0.3")  # start = marker - 1 s margin
+    page.wait_for_function(f"() => {PREVIEW}.readyState >= 1")
+    page.wait_for_function(f"() => Math.abs({PREVIEW}.currentTime - 19) < 0.3")  # start = marker - 1 s margin
     assert page.evaluate(f"{PREVIEW}.paused")
     page.keyboard.press(" ")
-    page.wait_for_function(f"!{PREVIEW}.paused")
+    page.wait_for_function(f"() => !{PREVIEW}.paused")
     page.keyboard.press(" ")
-    page.wait_for_function(f"{PREVIEW}.paused")
+    page.wait_for_function(f"() => {PREVIEW}.paused")
     page.keyboard.press(" ")
-    page.wait_for_function(f"{PREVIEW}.paused && {PREVIEW}.currentTime >= 20.9", timeout=15_000)
+    page.wait_for_function(f"() => {PREVIEW}.paused && {PREVIEW}.currentTime >= 20.9", timeout=15_000)
     assert page.evaluate(f"{PREVIEW}.currentTime") < 21.6, "the preview ran past the end of the clip"
     page.keyboard.press(" ")
-    page.wait_for_function(f"!{PREVIEW}.paused && {PREVIEW}.currentTime < 20.5")
+    page.wait_for_function(f"() => !{PREVIEW}.paused && {PREVIEW}.currentTime < 20.5")
     page.keyboard.press("r")
-    page.wait_for_function(f"{PREVIEW}.currentTime < 20.2")
+    page.wait_for_function(f"() => {PREVIEW}.currentTime < 20.2")
 
 
 def test_the_queue_follows_a_recording_scope(vue_ui, vue_server):
@@ -289,7 +289,7 @@ def test_the_preview_of_a_cut_clip_plays_the_clip_file(vue_ui, vue_server):
     wait_until(page, lambda: vue_server.clip(clip_id).status == "cut", timeout=60, message="the worker did not cut the clip")
     page.goto(f"/matches/{match_id}/describe?clip={clip_id}")
     expect(page.locator("video")).to_have_attribute("src", re.compile(rf"/clips/{clip_id}/file\?v=1"))
-    page.wait_for_function(f"{PREVIEW}.readyState >= 1 && {PREVIEW}.duration > 20")
+    page.wait_for_function(f"() => {PREVIEW}.readyState >= 1 && {PREVIEW}.duration > 20")
     expect(page.get_by_text("Klip czeka na wycięcie")).to_have_count(0)
 
 
@@ -315,10 +315,10 @@ def test_the_recording_page_counts_undescribed_markers_and_leads_to_the_queue_an
     match_id, video_id, _ = setup_match(vue_server, times=(), content="Q1,Q2")
     page = vue_ui.page("admin")
     page.goto(f"/recordings/{video_id}")
-    page.wait_for_function("document.querySelector('.recording-studio video')?.readyState >= 1")
+    page.wait_for_function("() => document.querySelector('.recording-studio video')?.readyState >= 1")
     expect(page.get_by_role("link", name=re.compile("Opisz znaczniki"))).to_have_count(0)
     page.evaluate("document.querySelector('.recording-studio video').currentTime = 12")
-    page.wait_for_function("document.querySelector('.recording-studio video').currentTime > 11.5")
+    page.wait_for_function("() => document.querySelector('.recording-studio video').currentTime > 11.5")
     page.keyboard.press("z")
     expect(page.get_by_role("link", name="Opisz znaczniki (1)")).to_be_visible()
     vue_server.wait_marker_window_over(page, video_id)

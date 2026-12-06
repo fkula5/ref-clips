@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException
 
 from app import audit, config, health, logfilter, permissions, watch
 from app import video as vid
+from app.csp import ContentSecurityPolicyMiddleware
 from app.auth import PROTECTED, PUBLIC, SessionRefreshMiddleware, require
 from app.privacy import SharePrivacyHeadersMiddleware
 from app.db import get_db
@@ -49,6 +50,7 @@ if not (frontend_dist / "index.html").is_file():
 app.add_middleware(VueShell, directory=frontend_dist)
 app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
 app.add_middleware(VaryAccept)  # outside the Vue shell: it answers the same URLs as the JSON routes
+app.add_middleware(ContentSecurityPolicyMiddleware)
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
 
 app.include_router(auth.public_router, dependencies=PUBLIC)

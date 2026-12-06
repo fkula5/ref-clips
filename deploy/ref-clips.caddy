@@ -25,9 +25,8 @@
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "SAMEORIGIN"
-		# Only protection against embedding in a foreign frame. Deliberately no script-src/default-src:
-		# templates have inline scripts and styles (onclick, <script>, style="...").
-		Content-Security-Policy "frame-ancestors 'self'"
+		# No Content-Security-Policy here: the app sets the strict one itself (app/csp.py) on every response,
+		# so the e2e suite runs under the same policy, and Caddy's `header` would override it.
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server
 	}

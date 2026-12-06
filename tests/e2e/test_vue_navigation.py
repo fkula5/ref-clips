@@ -55,7 +55,7 @@ def test_back_restores_the_scroll_position_of_the_list(vue_ui, world):
     assert page.evaluate("window.scrollY") < 50  # a new page starts at the top
     page.go_back()
     expect(page.locator("#klipy")).to_be_visible()
-    page.wait_for_function(f"Math.abs(window.scrollY - {before}) < 5")
+    page.wait_for_function(f"() => Math.abs(window.scrollY - {before}) < 5")
 
 
 @pytest.mark.parametrize("path, anchor", [
@@ -68,14 +68,14 @@ def test_an_anchor_in_the_address_scrolls_once_the_page_has_loaded(vue_ui, world
     page = vue_ui.page("admin", viewport={"width": 1280, "height": 500})
     page.goto(path.format(match=world.match_id, clip=world.clip_ids[0], video=world.video_id))
     expect(page.locator(anchor)).to_be_visible()
-    page.wait_for_function("selector => { const b = document.querySelector(selector).getBoundingClientRect(); return b.top >= 0 && b.top < innerHeight }", arg=anchor)
+    page.wait_for_function("() => selector => { const b = document.querySelector(selector).getBoundingClientRect(); return b.top >= 0 && b.top < innerHeight }", arg=anchor)
     assert page.evaluate("window.scrollY") > 0
 
 
 def test_the_sheet_anchor_of_a_match_scrolls(vue_ui, world):
     page = vue_ui.page("coach", viewport={"width": 1280, "height": 500})
     page.goto(f"/matches/{world.match_id}#arkusz")
-    page.wait_for_function("document.getElementById('arkusz') && document.getElementById('arkusz').getBoundingClientRect().top < innerHeight")
+    page.wait_for_function("() => document.getElementById('arkusz') && document.getElementById('arkusz').getBoundingClientRect().top < innerHeight")
 
 
 def test_an_expired_session_goes_to_the_login_page_and_back(vue_ui, world):
@@ -123,14 +123,14 @@ def test_arrow_keys_on_the_clip_page_seek_by_1_and_5_seconds(vue_ui, world):
     page = vue_ui.page("admin")
     page.goto(f"/clips/{world.own_id}")
     video = page.locator("video")
-    page.wait_for_function("document.querySelector('video')?.readyState >= 1")
+    page.wait_for_function("() => document.querySelector('video')?.readyState >= 1")
     page.evaluate("const v = document.querySelector('video'); v.pause(); v.currentTime = 10")
-    page.wait_for_function("Math.abs(document.querySelector('video').currentTime - 10) < 0.2")
+    page.wait_for_function("() => Math.abs(document.querySelector('video').currentTime - 10) < 0.2")
     expect(video).to_be_visible()
     page.keyboard.press("ArrowRight")
-    page.wait_for_function("Math.abs(document.querySelector('video').currentTime - 11) < 0.2")
+    page.wait_for_function("() => Math.abs(document.querySelector('video').currentTime - 11) < 0.2")
     page.keyboard.press("Shift+ArrowLeft")
-    page.wait_for_function("Math.abs(document.querySelector('video').currentTime - 6) < 0.2")
+    page.wait_for_function("() => Math.abs(document.querySelector('video').currentTime - 6) < 0.2")
     page.get_by_role("button", name="Edytuj opis").click()
     page.get_by_label("Opis").first.focus()
     page.keyboard.press("ArrowLeft")  # typing in a field must not seek

@@ -25,7 +25,7 @@ def cut_clip(vue_ui, time_sec, *, marks=(("Q1", 10.0), ("Q2", 40.0)), role="admi
 def wait_clip_ready(page: Page) -> None:
     # the page polls while the worker cuts and swaps the player in by itself
     expect(page.locator("video-player video")).to_be_visible(timeout=60_000)
-    page.wait_for_function(f"{CLIP_VIDEO}.readyState >= 1 && {CLIP_VIDEO}.duration > 0")
+    page.wait_for_function(f"() => {CLIP_VIDEO}.readyState >= 1 && {CLIP_VIDEO}.duration > 0")
 
 
 def download_name(page: Page) -> str:
@@ -61,11 +61,11 @@ def test_the_clip_plays_a_30_s_file_with_the_quarter_and_time_since_its_start(vu
     expect(page.get_by_role("link", name="Pobierz MP4")).to_have_attribute("href", f"/clips/{clip_id}/download")
 
     page.evaluate(f"{CLIP_VIDEO}.play()")
-    page.wait_for_function(f"{CLIP_VIDEO}.currentTime > 0.5")
+    page.wait_for_function(f"() => {CLIP_VIDEO}.currentTime > 0.5")
     page.get_by_role("link", name="Pokaż w pełnym nagraniu").click()
     expect(page).to_have_url(re.compile(rf"/recordings/{video_id}\?t=30$"))
-    page.wait_for_function("document.querySelector('.recording-studio video')?.readyState >= 1")
-    page.wait_for_function("Math.abs(document.querySelector('.recording-studio video').currentTime - 30) < 0.5")
+    page.wait_for_function("() => document.querySelector('.recording-studio video')?.readyState >= 1")
+    page.wait_for_function("() => Math.abs(document.querySelector('.recording-studio video').currentTime - 30) < 0.5")
 
 
 def test_a_clip_near_the_recording_start_is_shorter_and_its_quarter_is_unknown(vue_ui):

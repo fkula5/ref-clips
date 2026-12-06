@@ -87,7 +87,7 @@ def test_admin_removes_the_full_recording_early_while_the_clips_still_play(vue_u
     expect(row).to_have_count(1)
     expect(row).to_contain_text("1 klipów")
     page.goto(f"/clips/{clip_id}")
-    page.wait_for_function("document.querySelector('video')?.readyState >= 1")
+    page.wait_for_function("() => document.querySelector('video')?.readyState >= 1")
     expect(page.get_by_role("link", name="Pokaż w pełnym nagraniu")).to_be_visible()
 
     page.goto("/admin/retention")
@@ -116,7 +116,7 @@ def test_admin_removes_the_full_recording_early_while_the_clips_still_play(vue_u
 
     clip_page = vue_ui.page("admin")
     clip_page.goto(f"/clips/{clip_id}")
-    clip_page.wait_for_function("document.querySelector('video')?.readyState >= 1 && document.querySelector('video').duration > 0")
+    clip_page.wait_for_function("() => document.querySelector('video')?.readyState >= 1 && document.querySelector('video').duration > 0")
     clip_page.evaluate("document.querySelector('video').play()")
-    clip_page.wait_for_function("document.querySelector('video')?.currentTime > 0.5")
+    clip_page.wait_for_function("() => document.querySelector('video')?.currentTime > 0.5")
     expect(clip_page.get_by_role("link", name="Pokaż w pełnym nagraniu")).to_have_count(0)

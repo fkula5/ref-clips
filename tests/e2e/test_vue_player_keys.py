@@ -10,7 +10,7 @@ from tests.e2e.test_vue_player import VIDEO, marker_heading, open_recording, see
 
 
 def wait_time(page: Page, seconds: float, tolerance: float = 0.2) -> None:
-    page.wait_for_function(f"Math.abs({VIDEO}.currentTime - {seconds}) <= {tolerance}")
+    page.wait_for_function(f"() => Math.abs({VIDEO}.currentTime - {seconds}) <= {tolerance}")
 
 
 def rate_label(page: Page):
@@ -39,9 +39,9 @@ def test_arrow_keys_seek_by_1_and_5_s_and_comma_and_period_step_one_frame(vue_ui
     assert page.evaluate(f"{VIDEO}.paused") is True
 
     page.evaluate(f"{VIDEO}.play()")  # a frame step stops a running recording
-    page.wait_for_function(f"!{VIDEO}.paused")
+    page.wait_for_function(f"() => !{VIDEO}.paused")
     page.keyboard.press(".")
-    page.wait_for_function(f"{VIDEO}.paused")
+    page.wait_for_function(f"() => {VIDEO}.paused")
 
 
 def test_the_frame_buttons_step_the_recording_too(vue_ui):
@@ -76,9 +76,9 @@ def test_bracket_keys_change_the_speed_within_its_limits_and_space_toggles_playb
     assert page.evaluate(f"{VIDEO}.playbackRate") == 0.25
 
     page.keyboard.press(" ")
-    page.wait_for_function(f"!{VIDEO}.paused")
+    page.wait_for_function(f"() => !{VIDEO}.paused")
     page.keyboard.press(" ")
-    page.wait_for_function(f"{VIDEO}.paused")
+    page.wait_for_function(f"() => {VIDEO}.paused")
 
 
 def test_the_help_opens_with_the_question_mark_or_the_button_and_closes_with_escape(vue_ui):
@@ -134,7 +134,7 @@ def test_arrow_keys_still_seek_after_the_timeline_was_clicked(vue_ui):
     timeline.scroll_into_view_if_needed()
     box = timeline.bounding_box()
     page.mouse.click(box["x"] + box["width"] * 0.4, box["y"] + box["height"] * 0.5)
-    page.wait_for_function(f"{VIDEO}.currentTime > 15")
+    page.wait_for_function(f"() => {VIDEO}.currentTime > 15")
     seek_to(page, 20)
     page.keyboard.press("ArrowRight")
     wait_time(page, 21)
