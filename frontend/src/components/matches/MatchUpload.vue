@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { Upload, DetailedError } from 'tus-js-client'
 import { ApiError, errorMessage, request } from '../../api/client'
+import { parseMatchNotes } from '../../api/matches'
+import type { NoteParseRow } from '../../api/matches'
 import { fetchUploadSpace } from '../../api/standalone'
 import type { UploadSpace } from '../../api/standalone'
 import { useSession } from '../../composables/useSession'
@@ -24,8 +27,37 @@ const unfinished = ref('')
 const cancelling = ref(false)
 const confirmation = ref(false)
 const spaceNote = ref('')
+const sent = ref(0)
+const total = ref(0)
+const cancelConfirmation = ref(false)
+const leaveConfirmation = ref(false)
+const notesPreview = ref<NoteParseRow[] | null>(null)
+const previewError = ref('')
+const previewing = ref(false)
+let leaveDecision: ((leave: boolean) => void) | undefined
 let active: Upload | undefined
 let attempt = 0
+
+const percent = computed(() => Math.floor(progress.value * 100))
+const megabytes = (bytes: number) => (bytes / 1048576).toFixed(bytes >= 10485760 ? 0 : 1).replace('.', ',')
+const readyNotes = computed(() => notesPreview.value?.filter(row => row.ok).length ?? 0)
+
+watch(notes, () => { notesPreview.value = null; previewError.value = '' })
+
+async function previewNotes() {
+  previewError.value = ''
+  notesPreview.value = null
+  const text = notes.value.trimEnd()
+  if (!text.trim() || previewing.value) return
+  previewing.value = true
+  try {
+    notesPreview.value = await parseMatchNotes(props.id, text, await csrfHeaders())
+  } catch (err) {
+    previewError.value = `Nie udało się zrobić podglądu: ${errorMessage(err)}`
+  } finally {
+    previewing.value = false
+  }
+}
 
 const gb = (bytes: number) => `${(Math.floor(bytes / 1073741824 * 10) / 10).toString().replace('.', ',')} GB`
 
@@ -67,6 +99,8 @@ async function start() {
   }
   const current = ++attempt
   progress.value = 0
+  sent.value = 0
+  total.value = selected.size
   const content = props.settings.periods.filter(period => periods.value.includes(period)).join(',') || 'full'
   const text = notes.value.trimEnd()
   const fingerprint = JSON.stringify([user.value?.id, props.id, selected.name, selected.size, selected.lastModified, content, label.value.trim()])
@@ -102,8 +136,11 @@ async function start() {
         return code === undefined || code === 423 || (code >= 500 && code !== 501 && code !== 507)
           || (code === 409 && err.originalRequest?.getMethod() === 'PATCH')
       },
-      onProgress(sent, total) {
-        if (attempt === current) progress.value = total ? sent / total : 0
+      onProgress(done, size) {
+        if (attempt !== current) return
+        progress.value = size ? done / size : 0
+        sent.value = done
+        total.value = size
       },
       onSuccess() {
         if (attempt !== current) return
@@ -112,6 +149,7 @@ async function start() {
         status.value = `${selected.name}: nagranie przesłane. Konwersja ruszy w tle.`
         files.value = files.value?.slice(1) ?? null
         notes.value = ''
+        notesPreview.value = null
         label.value = ''
         periods.value = []
         emit('uploaded')
@@ -159,6 +197,28 @@ async function pause() {
   }
 }
 
+async function cancelCurrent() {
+  if (cancelling.value) return
+  if (!uploading.value) {
+    cancelConfirmation.value = false
+    return
+  }
+  ++attempt
+  const upload = active
+  active = undefined
+  cancelling.value = true
+  try {
+    await upload?.abort(true)
+    status.value = 'Przesyłanie zostało anulowane. Przesłana część pliku została usunięta.'
+  } catch (err) {
+    error.value = errorMessage(err)
+  } finally {
+    uploading.value = false
+    cancelling.value = false
+    cancelConfirmation.value = false
+  }
+}
+
 async function cancelPrevious() {
   if (!unfinished.value || cancelling.value) return
   cancelling.value = true
@@ -177,7 +237,36 @@ async function cancelPrevious() {
   }
 }
 
+function warn(event: BeforeUnloadEvent) {
+  if (uploading.value) event.preventDefault()
+}
+
+function confirmLeave(): Promise<boolean> | boolean {
+  if (!uploading.value) return true
+  leaveDecision?.(false)
+  return new Promise<boolean>(resolve => {
+    leaveDecision = resolve
+    leaveConfirmation.value = true
+  })
+}
+
+function decideLeave(leave: boolean) {
+  leaveDecision?.(leave)
+  leaveDecision = undefined
+  leaveConfirmation.value = false
+}
+
+// Closing the dialog any other way (Esc, backdrop) counts as staying on the page.
+watch(leaveConfirmation, open => { if (!open) decideLeave(false) })
+
+onBeforeRouteLeave(confirmLeave)
+// Another match in the same route component only changes the param, so it is not a leave for the router.
+onBeforeRouteUpdate((to, from) => to.path === from.path || confirmLeave())
+
+onMounted(() => window.addEventListener('beforeunload', warn))
+
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', warn)
   ++attempt
   void active?.abort().catch(() => undefined)
 })
@@ -192,14 +281,45 @@ onBeforeUnmount(() => {
     <q-input v-model="label" outlined label="Etykieta (opcjonalnie)" maxlength="100" :disable="uploading" />
     <q-select v-model="periods" :options="settings.periods" outlined multiple use-chips label="Kwarty w pliku" hint="Jeśli nie wybierzesz kwart, nagranie zostanie zapisane jako cały mecz." :disable="uploading" />
     <q-input v-if="settings.can_add_notes" v-model="notes" outlined type="textarea" label="Notatki do znaczników (opcjonalnie)" :maxlength="settings.notes_max_chars" :disable="uploading" />
+    <div v-if="settings.can_add_notes && notes.trim()">
+      <q-btn outline color="primary" label="Podgląd notatek" :loading="previewing" :disable="uploading" @click="previewNotes" />
+      <p v-if="previewError" class="text-negative q-mt-sm q-mb-none" role="alert">{{ previewError }}</p>
+      <div v-if="notesPreview" class="q-mt-sm">
+        <p v-if="!notesPreview.length" class="muted" role="status">Brak linii do zaimportowania.</p>
+        <template v-else>
+          <p role="status">{{ readyNotes }} z {{ notesPreview.length }} linii zamieni się w klipy; linie bez czasu zostaną pominięte. Klipy powstaną jako nieopisane — opis zatwierdzisz później.</p>
+          <q-markup-table flat bordered dense wrap-cells>
+            <thead>
+              <tr><th class="text-left">Linia</th><th class="text-left">Czas</th><th class="text-left">Sędzia</th><th class="text-left">Kategoria</th><th class="text-left">Opis</th><th class="text-left">Uwagi</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in notesPreview" :key="row.line_no" :class="{ 'text-negative': !row.ok }">
+                <td>{{ row.line_no }}</td>
+                <td>{{ row.ok ? row.clock : '—' }}</td>
+                <td>{{ row.official || '—' }}</td>
+                <td>{{ row.category || '—' }}</td>
+                <td>{{ row.description }}</td>
+                <td>{{ row.warnings.join('; ') }}</td>
+              </tr>
+            </tbody>
+          </q-markup-table>
+        </template>
+      </div>
+    </div>
     <q-banner v-if="error" class="error-banner" role="alert">{{ error }}</q-banner>
     <p v-if="status" role="status">{{ status }}</p>
-    <q-linear-progress v-if="uploading" :value="progress" size="8px" />
+    <div v-if="uploading">
+      <q-linear-progress :value="progress" size="8px" aria-label="Postęp przesyłania nagrania" :aria-valuetext="`${percent}%`" />
+      <p class="q-mt-xs q-mb-none" aria-hidden="true">{{ percent }}% ({{ megabytes(sent) }} / {{ megabytes(total) }} MB)</p>
+    </div>
     <div class="row q-gutter-sm">
       <q-btn type="submit" color="primary" label="Prześlij nagranie" :disable="!file || uploading" />
-      <q-btn v-if="uploading" flat label="Wstrzymaj" @click="pause" />
+      <q-btn v-if="uploading" flat label="Wstrzymaj" :disable="cancelling" @click="pause" />
+      <q-btn v-if="uploading" flat color="negative" label="Anuluj przesyłanie" :disable="cancelling" @click="cancelConfirmation = true" />
       <q-btn v-if="unfinished && !uploading" flat color="negative" label="Anuluj poprzednie przesyłanie" @click="confirmation = true" />
     </div>
     <ConfirmAction v-model="confirmation" title="Anulować niedokończone przesyłanie?" message="Przesłana część poprzedniego pliku zostanie usunięta." label="Anuluj przesyłanie" :busy="cancelling" @confirm="cancelPrevious" />
+    <ConfirmAction v-model="cancelConfirmation" title="Anulować przesyłanie?" message="Przesłana dotąd część pliku zostanie usunięta, a przesyłanie trzeba będzie zacząć od początku." label="Tak, anuluj" :busy="cancelling" @confirm="cancelCurrent" />
+    <ConfirmAction v-model="leaveConfirmation" title="Opuścić stronę?" message="Trwa przesyłanie nagrania. Jeśli wyjdziesz, zostanie wstrzymane. Wznowisz je, wybierając ten sam plik i klikając „Prześlij nagranie”." label="Wyjdź" :busy="false" @confirm="decideLeave(true)" />
   </q-form>
 </template>
