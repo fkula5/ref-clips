@@ -9,13 +9,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import flash, permissions, sheets
+from app import permissions, sheets
 from app.auth import current_user, require
 from app.db import get_db
 from app.loaders import get_match
 from app.models import SHEET_DIFFICULTIES, Match, Sheet, User
 from app.sheets import SheetError
-from app.web import mark_seen, render
+from app.web import mark_seen
 
 router = APIRouter()
 
@@ -49,15 +49,6 @@ async def posted_values(request: Request) -> dict[str, str]:
     return {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
 
 
-def render_form(request: Request, db: Session, sheet: Sheet, *, values: dict[str, str] | None = None,
-                errors: list[str] | None = None, status_code: int = 200):
-    """After a failed save `values` is what the user typed; it is shown instead of the stored text."""
-    shown = {**sheets.form_values(sheet), **(values or {})}
-    return render(request, "sheet_form.html", status_code=status_code, sheet=sheet, match=sheet.match,
-                  grid=sheets.grid(sheet), values=shown, errors=errors or [], unsaved=bool(errors),
-                  changes=[] if sheet.is_published else sheets.crew_changes(sheet))
-
-
 def _data(sheet: Sheet, user: User) -> JSONResponse:
     return JSONResponse({
         "id": sheet.id, "match": {"id": sheet.match_id, "title": sheet.match.title},
@@ -76,37 +67,30 @@ def _data(sheet: Sheet, user: User) -> JSONResponse:
 
 
 @router.post("/matches/{match_id}/sheets")
-def open_sheet(request: Request, db: Session = Depends(get_db), match: Match = Depends(get_match),
+def open_sheet(db: Session = Depends(get_db), match: Match = Depends(get_match),
                user: User = require(permissions.can_create_sheet)):
     try:
-        sheet, created = sheets.create(db, match, user)
+        sheet, _ = sheets.create(db, match, user)
     except SheetError as exc:
         raise HTTPException(exc.status_code, str(exc)) from None
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"id": sheet.id, "editing": True})
-    return flash.redirect_with_page_notice(
-        f"/sheets/{sheet.id}/edit", "Założono arkusz jako szkic." if created else "Wracasz do swojego arkusza.")
+    return JSONResponse({"id": sheet.id, "editing": True})
 
 
 @router.get("/sheets/{sheet_id}")
 def show_sheet(request: Request, db: Session = Depends(get_db), sheet: Sheet = view_sheet,
                user: User = Depends(current_user)):
     mark_seen(request, db, sheet_id=sheet.id)
-    if request.headers.get("accept") == "application/json":
-        return _data(sheet, user)
-    return render(request, "sheet.html", sheet=sheet, match=sheet.match, grid=sheets.grid(sheet))
+    return _data(sheet, user)
 
 
 @router.get("/sheets/{sheet_id}/edit")
-def edit_form(request: Request, db: Session = Depends(get_db), sheet: Sheet = edit_sheet):
-    if request.headers.get("accept") == "application/json":
-        return _data(sheet, request.state.user)
-    return render_form(request, db, sheet)
+def edit_form(request: Request, sheet: Sheet = edit_sheet):
+    return _data(sheet, request.state.user)
 
 
 @router.post("/sheets/{sheet_id}/edit")
-def save_sheet(request: Request, db: Session = Depends(get_db), sheet: Sheet = edit_sheet,
+def save_sheet(db: Session = Depends(get_db), sheet: Sheet = edit_sheet,
                user: User = Depends(current_user), posted: dict[str, str] = Depends(posted_values)):
     """`action` is save, publish, or refresh (crew of a draft)."""
     action = posted.get("action", "save")
@@ -115,38 +99,18 @@ def save_sheet(request: Request, db: Session = Depends(get_db), sheet: Sheet = e
     if action == "publish" and not permissions.can_publish_sheet(user, sheet):
         raise HTTPException(403, "Brak uprawnień do tej operacji")
     try:
-        published = sheets.save(db, sheet, posted, publish=action == "publish")
+        sheets.save(db, sheet, posted, publish=action == "publish")
         notes = sheets.refresh_crew(db, sheet) if action == "refresh" else []
     except SheetError as exc:
         db.rollback()
-        if request.headers.get("accept") == "application/json":
-            raise HTTPException(exc.status_code, " ".join(exc.errors)) from exc
-        return render_form(request, db, sheet, values=posted, errors=exc.errors, status_code=exc.status_code)
+        raise HTTPException(exc.status_code, " ".join(exc.errors)) from exc
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"id": sheet.id, "editing": not sheet.is_published, "notes": notes})
-    if published:
-        empty, total = sheets.empty_count(sheet)
-        return flash.redirect_with_page_notice(
-            f"/sheets/{sheet.id}", "Opublikowano arkusz." + (f" Puste pola: {empty} z {total}." if empty else ""))
-    if action == "refresh":
-        return flash.redirect_with_page_notice(f"/sheets/{sheet.id}/edit", " ".join(["Odświeżono obsadę arkusza.", *notes]))
-    if sheet.is_published:
-        return flash.redirect_with_page_notice(f"/sheets/{sheet.id}", "Zapisano zmiany w arkuszu.")
-    return flash.redirect_with_page_notice(f"/sheets/{sheet.id}/edit", "Zapisano szkic.")
-
-
-@router.get("/sheets/{sheet_id}/delete")
-def confirm_delete(request: Request, sheet: Sheet = delete_sheet_dep):
-    empty, total = sheets.empty_count(sheet)
-    return render(request, "sheet_delete.html", sheet=sheet, match=sheet.match, filled=total - empty)
+    return JSONResponse({"id": sheet.id, "editing": not sheet.is_published, "notes": notes})
 
 
 @router.post("/sheets/{sheet_id}/delete")
-def delete_sheet(request: Request, db: Session = Depends(get_db), sheet: Sheet = delete_sheet_dep):
+def delete_sheet(db: Session = Depends(get_db), sheet: Sheet = delete_sheet_dep):
     match_id = sheet.match_id
     db.delete(sheet)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"match_id": match_id})
-    return flash.redirect_with_page_notice(f"/matches/{match_id}#arkusz", "Usunięto arkusz.")
+    return JSONResponse({"match_id": match_id})
