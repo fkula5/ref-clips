@@ -1,4 +1,3 @@
-import re
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -9,7 +8,7 @@ from sqlalchemy import event, select
 from app import config, groups, match_list, notify
 from app.db import engine
 from app.models import Clip, GroupMember, Match, Notification, Rating, TrainingGroup, User, Video
-from tests.helpers import make_match, make_ready_video, make_user
+from tests.helpers import JSON, make_match, make_ready_video, make_user
 
 NOW = datetime(2026, 11, 11, 12, 0)
 
@@ -34,10 +33,22 @@ def w(db, make_client):
     return SimpleNamespace(c=clients, u=users, g=group, db=db)
 
 
-def post(w, who, url, status=303, **data):
-    r = w.c[who].post(url, data=data, follow_redirects=False)
+def post(w, who, url, status=200, **data):
+    r = w.c[who].post(url, data=data, headers=JSON)
     assert r.status_code == status, r.text[:300]
     return r
+
+
+def get(w, who, url, status=200, **params):
+    r = w.c[who].get(url, params=params, headers=JSON)
+    assert r.status_code == status, r.text[:300]
+    return r.json()
+
+
+def reject(w, who, url, status, **data):
+    r = w.c[who].post(url, data=data, headers=JSON)
+    assert r.status_code == status, r.text[:300]
+    return r.json()["detail"]
 
 
 def names(w, role=None):
@@ -71,45 +82,43 @@ def count_statements():
         event.remove(engine, "before_cursor_execute", listener)
 
 
-def test_create_makes_the_creator_a_coach_and_errors_keep_typed_values(w):
+def test_create_makes_the_creator_a_coach_and_form_errors_save_nothing(w):
     r = post(w, "other", "/groups", name=" Nowa ", description="")
     created = w.db.scalar(select(TrainingGroup).where(TrainingGroup.name == "Nowa"))
-    assert r.headers["location"] == f"/groups/{created.id}"
+    assert r.json() == {"id": created.id}
     assert [(m.user_id, m.role) for m in created.members] == [(w.u["other"].id, "coach")]
     for url in ("/groups", f"/groups/{w.g.id}/edit"):
-        r = w.c["coach"].post(url, data={"name": "  ", "description": "wpisany opis"})
-        assert r.status_code == 422 and "Podaj nazwę grupy" in r.text and "wpisany opis" in r.text
+        assert "Podaj nazwę grupy" in reject(w, "coach", url, 422, name="  ", description="wpisany opis")
     post(w, "admin", f"/groups/{w.g.id}/edit", name="Zmieniona", description="")
     w.db.refresh(w.g)
     assert (w.g.name, w.g.description) == ("Zmieniona", "")
 
 
 @pytest.mark.parametrize("who,method,url,status", [
-    ("r1", "get", "/groups/new", 403), ("r1", "post", "/groups", 403),
+    ("r1", "post", "/groups", 403),
     ("r1", "get", "/groups/{g}", 404), ("r1", "get", "/groups/{g}/review", 404),
-    ("r1", "get", "/groups/{g}/edit", 404), ("r1", "post", "/groups/{g}/edit", 404),
+    ("r1", "post", "/groups/{g}/edit", 404),
     ("r1", "post", "/groups/{g}/referees", 404), ("r1", "post", "/groups/{g}/referees/{r2}/remove", 404),
     ("r1", "post", "/groups/{g}/delete", 404),
-    ("other", "get", "/groups/{g}", 404), ("other", "post", "/groups/{g}/referees", 404),
+    ("other", "get", "/groups/{g}", 404), ("other", "get", "/groups/{g}/review", 404),
+    ("other", "post", "/groups/{g}/edit", 404), ("other", "post", "/groups/{g}/referees", 404),
     ("other", "post", "/groups/{g}/coaches", 404), ("other", "post", "/groups/{g}/delete", 404),
 ])
 def test_only_group_coaches_and_admins_reach_a_group(w, who, method, url, status):
     url = url.format(g=w.g.id, r2=w.u["r2"].id)
     form = {"data": {"name": "x", "user_id": str(w.u["r3"].id)}} if method == "post" else {}
-    r = getattr(w.c[who], method)(url, **form)
+    r = getattr(w.c[who], method)(url, headers=JSON, **form)
     assert r.status_code == status
     assert names(w, "referee") == {"r1", "r2"} and w.g.name == "Grupa A" and w.db.get(TrainingGroup, w.g.id)
 
 
 def test_group_lists_per_role(w, db):
     groups.create_group(db, w.u["other"], "Grupa B", "")
-    seen = {who: set(re.findall(r"Grupa [AB]", w.c[who].get("/groups").text)) for who in ("coach", "admin", "r1", "r3")}
-    assert seen == {"coach": {"Grupa A"}, "admin": {"Grupa A", "Grupa B"}, "r1": {"Grupa A"}, "r3": set()}
-    page = w.c["r1"].get("/groups").text
-    assert "Osoba coach" in page and "Osoba r2" not in page  # the leaders, not the other referees
-    assert 'href="/groups/' not in page and "Nowa grupa" not in page
-    assert "Nowa grupa" in w.c["coach"].get("/groups").text
-    assert "Nie należysz jeszcze do żadnej grupy" in w.c["r3"].get("/groups").text
+    listed = {who: {item["name"]: item["viewable"] for item in get(w, who, "/groups")["items"]}
+              for who in ("coach", "admin", "r1", "r3")}
+    assert listed == {"coach": {"Grupa A": True}, "admin": {"Grupa A": True, "Grupa B": True},
+                      "r1": {"Grupa A": False}, "r3": {}}
+    assert [get(w, who, "/groups")["can_create"] for who in ("coach", "admin", "r1", "r3")] == [True, True, False, False]
 
 
 @pytest.mark.parametrize("kind,target", [
@@ -124,28 +133,39 @@ def test_group_lists_per_role(w, db):
 def test_add_member_rejections_change_nothing(w, db, kind, target):
     inactive = make_user(db, ("referee",), email="off@example.com", name="Osoba off", active=False)
     user_id = {"inactive": inactive.id, "missing": 9999}.get(target) or w.u[target].id
-    r = w.c["coach"].post(f"/groups/{w.g.id}/{kind}", data={"user_id": str(user_id)})
-    assert r.status_code == 422 and 'id="group-error"' in r.text
+    assert reject(w, "coach", f"/groups/{w.g.id}/{kind}", 422, user_id=str(user_id))
     assert names(w) == {"coach", "r1", "r2"} and db.scalar(select(Notification)) is None
 
 
 def test_pickers_list_only_active_accounts_with_the_role_who_are_not_members(w, db):
     make_user(db, ("referee",), email="off@example.com", name="Osoba off", active=False)
-    page = w.c["coach"].get(f"/groups/{w.g.id}").text
-    referee_picker, coach_picker = re.findall(r'<select name="user_id" required>(.*?)</select>', page, re.S)
-    assert re.findall(r">(Osoba \w+)<", referee_picker) == ["Osoba r3"]
-    assert re.findall(r">(Osoba \w+)<", coach_picker) == ["Osoba lead2", "Osoba other"]
+    candidates = get(w, "coach", f"/groups/{w.g.id}")["candidates"]
+    assert [c["label"] for c in candidates["referee"]] == ["Osoba r3"]
+    assert [c["label"] for c in candidates["coach"]] == ["Osoba lead2", "Osoba other"]
+    assert candidates["referee"][0]["value"] == str(w.u["r3"].id)
+
+
+def test_pickers_are_empty_when_no_account_qualifies_or_for_non_managers(w, db):
+    assert get(w, "r1", f"/groups/{w.g.id}", status=404)["detail"]
+    for name in ("lead2", "other"):
+        w.u[name].is_active = False
+    db.commit()
+    candidates = get(w, "coach", f"/groups/{w.g.id}")["candidates"]
+    assert [c["label"] for c in candidates["referee"]] == ["Osoba r3"] and candidates["coach"] == []
+    w.u["r3"].is_active = False
+    db.commit()
+    assert get(w, "admin", f"/groups/{w.g.id}")["candidates"] == {"referee": [], "coach": []}
 
 
 def test_adding_and_removing_members(w):
     post(w, "coach", f"/groups/{w.g.id}/referees", user_id=str(w.u["r3"].id))
     post(w, "admin", f"/groups/{w.g.id}/coaches", user_id=str(w.u["lead2"].id))
     assert names(w, "referee") == {"r1", "r2", "r3"} and names(w, "coach") == {"coach", "lead2"}
-    assert w.c["lead2"].get(f"/groups/{w.g.id}").status_code == 200  # a new coach has the same rights
+    assert get(w, "lead2", f"/groups/{w.g.id}")["can_manage"] is True  # a new coach has the same rights
     post(w, "lead2", f"/groups/{w.g.id}/referees/{w.u['r3'].id}/remove")
     assert names(w, "referee") == {"r1", "r2"}
     for who in ("r3", "coach"):  # not a member any more / a coach is not removed as a referee
-        assert w.c["coach"].post(f"/groups/{w.g.id}/referees/{w.u[who].id}/remove").status_code == 404
+        assert w.c["coach"].post(f"/groups/{w.g.id}/referees/{w.u[who].id}/remove", headers=JSON).status_code == 404
 
 
 def test_removing_a_referee_leaves_their_matches_and_clips(w, db):
@@ -157,10 +177,11 @@ def test_removing_a_referee_leaves_their_matches_and_clips(w, db):
 
 def test_deleting_a_group_removes_memberships_and_notifications_but_not_accounts(w, db):
     post(w, "coach", f"/groups/{w.g.id}/referees", user_id=str(w.u["r3"].id))
-    assert w.c["coach"].get(f"/groups/{w.g.id}/delete").status_code == 200 and db.scalar(select(TrainingGroup))
+    assert db.scalar(select(Notification)) is not None
     post(w, "coach", f"/groups/{w.g.id}/delete")
     assert db.scalar(select(TrainingGroup)) is None and db.scalar(select(GroupMember)) is None
     assert db.scalar(select(Notification)) is None and db.get(User, w.u["r1"].id) is not None
+    assert get(w, "coach", f"/groups/{w.g.id}", status=404)["detail"]
 
 
 @pytest.mark.parametrize("days,expected", [
@@ -190,18 +211,18 @@ def test_described_clips_are_credited_to_the_describer_not_the_author(w, db):
     assert (rows["Osoba r2"].markers, rows["Osoba r2"].described, rows["Osoba r2"].last) == (0, 1, ago(1))
 
 
-def test_page_highlights_referees_without_activity_in_the_chosen_period(w, db, monkeypatch):
+def test_group_view_reports_the_period_and_activity_of_each_referee(w, db, monkeypatch):
     monkeypatch.setattr(groups, "utcnow", lambda: NOW)
     match, video = crew_match(w, "r1", "Ktoś")
     add_clip(w, match, video, "r2", at=ago(30))
 
-    def flagged(days):
-        page = w.c["coach"].get(f"/groups/{w.g.id}?days={days}").text
-        return re.findall(r'(Osoba r\d)(?:</a>)?\s*<span class="chip warn">brak aktywności', page)
+    def inactive(days):
+        data = get(w, "coach", f"/groups/{w.g.id}", days=days)
+        return data["days"], [r["name"] for r in data["activity"] if not (r["recordings"] or r["markers"] or r["described"])]
 
-    assert flagged(14) == ["Osoba r1", "Osoba r2"] and flagged(90) == ["Osoba r1"]
-    assert flagged("bogus") == flagged(14) and "ostatnie 14 dni" in w.c["coach"].get(f"/groups/{w.g.id}?days=5").text
-    assert "<option value=\"90\" selected>" in w.c["coach"].get(f"/groups/{w.g.id}?days=90").text
+    assert inactive(14) == (14, ["Osoba r1", "Osoba r2"]) and inactive(90) == (90, ["Osoba r1"])
+    assert inactive("bogus") == inactive(14) and inactive(5)[0] == 14
+    assert get(w, "coach", f"/groups/{w.g.id}")["periods"] == [7, 14, 30, 90]
 
 
 def test_group_pages_do_not_query_per_referee_or_per_clip(w, db):
@@ -209,7 +230,7 @@ def test_group_pages_do_not_query_per_referee_or_per_clip(w, db):
 
     def statements(url):
         with count_statements() as seen:
-            assert w.c["coach"].get(url).status_code == 200
+            assert w.c["coach"].get(url, headers=JSON).status_code == 200
         return len(seen)
 
     add_clip(w, match, video, "r1")
@@ -240,21 +261,24 @@ def test_review_queue_lists_described_unrated_clips_of_the_groups_matches_newest
     assert queue("coach") == [new.id, rated_by_other.id, old.id]
     assert queue("lead2") == [new.id, rated_by_me.id, old.id]
     assert groups.review_count(db, w.g, w.u["coach"].id) == 3
-    page = w.c["coach"].get(f"/groups/{w.g.id}/review").text
-    assert page.count('class="btn small"') == 3
-    assert f"/groups/{w.g.id}/review" in w.c["coach"].get(f"/groups/{w.g.id}").text
-    w.c["coach"].post(f"/clips/{new.id}/rating", data={"verdict": "incorrect", "comment": ""})
+    review = get(w, "coach", f"/groups/{w.g.id}/review")
+    assert [item["id"] for item in review["items"]] == [new.id, rated_by_other.id, old.id]
+    assert review["items"][0]["description"] == "nowy" and review["group"]["id"] == w.g.id
+    assert get(w, "coach", f"/groups/{w.g.id}")["review_count"] == 3
+    post(w, "coach", f"/clips/{new.id}/rating", status=204, verdict="incorrect", comment="")
     assert queue("coach") == [rated_by_other.id, old.id]
+    assert [item["id"] for item in get(w, "coach", f"/groups/{w.g.id}/review")["items"]] == [rated_by_other.id, old.id]
+    assert get(w, "coach", f"/groups/{w.g.id}")["review_count"] == 2
 
 
 def test_review_queue_is_paginated_and_a_page_past_the_end_shows_the_last(w, db, monkeypatch):
     monkeypatch.setattr(config, "REVIEW_PAGE_SIZE", 2)
     match, video = crew_match(w, "r1", "Ktoś")
     clips = [add_clip(w, match, video, at=ago(days)) for days in (3, 2, 1)]  # oldest first
-    page = lambda **params: w.c["coach"].get(f"/groups/{w.g.id}/review", params=params).text  # noqa: E731
+    page = lambda **params: get(w, "coach", f"/groups/{w.g.id}/review", **params)  # noqa: E731
     first, last = page(), page(page=99)
-    assert "strona 1 z 2" in first and f'href="/groups/{w.g.id}/review?page=2"' in first
-    assert "strona 2 z 2" in last and last.count("Otwórz klip") == 1 and f'/clips/{clips[0].id}' in last
+    assert (first["page"], first["pages"], len(first["items"])) == (1, 2, 2)
+    assert (last["page"], last["pages"]) == (2, 2) and [item["id"] for item in last["items"]] == [clips[0].id]
 
 
 def test_group_filter_combines_with_other_filters_and_pagination_on_matches(w, db):
@@ -266,8 +290,7 @@ def test_group_filter_combines_with_other_filters_and_pagination_on_matches(w, d
     db.commit()
 
     def listed(**params):
-        return [int(i) for i in re.findall(r'<td data-label="Mecz"[^>]*><a href="/matches/(\d+)"',
-                                           w.c["r3"].get("/", params=params).text)]
+        return [item["id"] for item in get(w, "r3", "/api/frontend/matches", **params)["items"]]
 
     assert listed(group=w.g.id) == [member_match.id, second.id]  # open to every logged-in user
     assert listed(group=w.g.id, level="I liga") == [member_match.id]
@@ -294,99 +317,54 @@ def test_group_filter_on_clips_combines_with_the_described_filter(w, db):
     add_clip(w, elsewhere, other_video)
 
     def listed(**params):
-        return {int(i) for i in re.findall(r'href="/clips/(\d+)', w.c["r3"].get("/clips", params=params).text)}
+        return {item["id"] for item in get(w, "r3", "/api/frontend/clips", **params)["items"]}
 
     assert listed(group=w.g.id) == {described.id, undescribed.id}
     assert listed(group=w.g.id, described="1") == {described.id}
-    assert re.search(rf"/clips/\d+\?group={w.g.id}", w.c["r3"].get("/clips", params={"group": w.g.id}).text)
 
 
 def test_adding_notifies_once_removing_does_not_and_rejections_do_not(w, db):
     for kind, who, target in (("referees", "coach", "r3"), ("coaches", "admin", "lead2")):
         post(w, who, f"/groups/{w.g.id}/{kind}", user_id=str(w.u[target].id))
-    w.c["coach"].post(f"/groups/{w.g.id}/referees", data={"user_id": str(w.u["r3"].id)})  # duplicate
+    reject(w, "coach", f"/groups/{w.g.id}/referees", 422, user_id=str(w.u["r3"].id))  # duplicate
     post(w, "coach", f"/groups/{w.g.id}/referees/{w.u['r3'].id}/remove")
     rows = db.scalars(select(Notification).order_by(Notification.id)).all()
     assert [(n.recipient_id, n.kind, n.actor_id, n.group_id, n.match_id) for n in rows] == [
         (w.u["r3"].id, "group_added", w.u["coach"].id, w.g.id, None),
         (w.u["lead2"].id, "group_added", w.u["admin"].id, w.g.id, None)]
-    page = w.c["r3"].get("/notifications").text
-    assert "Osoba coach" in page and "dodano Cię do grupy „Grupa A”" in page
-    assert w.c["r3"].post(f"/notifications/{rows[0].id}/open", follow_redirects=False).headers["location"] == "/groups"
+    (shown,) = get(w, "r3", "/notifications")["items"]
+    assert (shown["actor"], shown["kind"], shown["context"]) == ("Osoba coach", "dodano Cię do grupy", "Grupa A")
+    assert post(w, "r3", f"/notifications/{rows[0].id}/open").json() == {"target": "/groups"}
     assert (notify.unread_count(db, w.u["r3"].id), notify.unread_count(db, w.u["lead2"].id)) == (0, 1)
-
-
-@pytest.mark.parametrize("role, option, who", [("referee", "r3", "coach"), ("coach", "lead2", "coach"),
-                                               ("coach", "lead2", "admin")])
-def test_the_picker_form_posts_to_a_real_route(w, role, option, who):
-    page = w.c[who].get(f"/groups/{w.g.id}").text
-    forms = re.findall(r'<form method="post" action="([^"]+)" class="card form row member-add">', page)
-    action = next(a for a in forms if a.endswith("/referees" if role == "referee" else "/coaches"))
-    r = w.c[who].post(action, data={"user_id": str(w.u[option].id)}, follow_redirects=False)
-    assert r.status_code == 303, r.text[:300]
-    assert option in names(w, role)
-
-
-def test_without_candidates_the_sections_stay_with_a_hint_instead_of_the_picker(w, db):
-    for name in ("r3", "lead2", "other"):
-        w.u[name].is_active = False
-    db.commit()
-    page = w.c["coach"].get(f"/groups/{w.g.id}").text
-    assert "<h2>Dodaj sędziego</h2>" in page and "<h2>Szkoleniowcy</h2>" in page
-    assert "member-add" not in page
-    assert "Brak kont sędziów spoza grupy. Rolę sędziego nadaje admin w Administracji → Użytkownicy." in page
-    assert "Brak kont szkoleniowców spoza grupy. Rolę szkoleniowca nadaje admin w Administracji → Użytkownicy." in page
-    assert 'href="/admin/users"' not in page.split("<h2>Dodaj sędziego</h2>")[1]  # only admins get the link
-
-
-def test_the_hint_links_to_the_user_admin_page_for_admins(w, db):
-    for name in ("r3", "lead2", "other"):
-        w.u[name].is_active = False
-    db.commit()
-    tail = w.c["admin"].get(f"/groups/{w.g.id}").text.split("<h2>Dodaj sędziego</h2>")[1]
-    assert tail.count('<a href="/admin/users">Administracji → Użytkownicy</a>') == 2
-
-
-def test_with_candidates_there_are_pickers_and_no_hint(w):
-    page = w.c["coach"].get(f"/groups/{w.g.id}").text
-    assert page.count("member-add") == 2 and "Brak kont" not in page
-
-
-def test_a_hint_replaces_only_the_picker_that_has_no_candidates(w, db):
-    for name in ("lead2", "other"):
-        w.u[name].is_active = False
-    db.commit()
-    page = w.c["coach"].get(f"/groups/{w.g.id}").text
-    assert page.count("member-add") == 1 and "Brak kont szkoleniowców" in page and "Brak kont sędziów" not in page
 
 
 def test_a_coach_removes_another_coach_and_the_removed_one_loses_access(w):
     post(w, "admin", f"/groups/{w.g.id}/coaches", user_id=str(w.u["lead2"].id))
     r = post(w, "coach", f"/groups/{w.g.id}/coaches/{w.u['lead2'].id}/remove")
-    assert r.headers["location"] == f"/groups/{w.g.id}"
-    assert names(w, "coach") == {"coach"} and w.c["lead2"].get(f"/groups/{w.g.id}").status_code == 404
-    assert w.c["coach"].get(r.headers["location"]).status_code == 200
+    assert "left" not in r.json()
+    assert names(w, "coach") == {"coach"} and w.c["lead2"].get(f"/groups/{w.g.id}", headers=JSON).status_code == 404
+    assert get(w, "coach", f"/groups/{w.g.id}")["can_manage"] is True
 
 
 def test_an_admin_who_is_not_a_member_removes_a_coach_and_stays_on_the_group(w):
     post(w, "admin", f"/groups/{w.g.id}/coaches", user_id=str(w.u["lead2"].id))
     r = post(w, "admin", f"/groups/{w.g.id}/coaches/{w.u['coach'].id}/remove")
-    assert r.headers["location"] == f"/groups/{w.g.id}" and names(w, "coach") == {"lead2"}
+    assert "left" not in r.json() and names(w, "coach") == {"lead2"}
 
 
 @pytest.mark.parametrize("who", ["coach", "admin"])
 def test_the_last_coach_cannot_be_removed(w, who):
-    r = w.c[who].post(f"/groups/{w.g.id}/coaches/{w.u['coach'].id}/remove")
-    assert r.status_code == 422 and "musi zostać co najmniej jeden szkoleniowiec" in r.text
+    detail = reject(w, who, f"/groups/{w.g.id}/coaches/{w.u['coach'].id}/remove", 422)
+    assert "musi zostać co najmniej jeden szkoleniowiec" in detail
     assert names(w, "coach") == {"coach"}
 
 
-def test_a_coach_who_removes_themself_is_sent_to_the_group_list(w):
+def test_a_coach_who_removes_themself_leaves_the_group(w):
     post(w, "coach", f"/groups/{w.g.id}/coaches", user_id=str(w.u["lead2"].id))
     r = post(w, "coach", f"/groups/{w.g.id}/coaches/{w.u['coach'].id}/remove")
-    assert r.headers["location"] == "/groups"
-    assert names(w, "coach") == {"lead2"} and w.c["coach"].get(f"/groups/{w.g.id}").status_code == 404
-    assert "Opuszczono grupę" in w.c["coach"].get("/groups").text
+    assert r.json() == {"left": True}
+    assert names(w, "coach") == {"lead2"} and w.c["coach"].get(f"/groups/{w.g.id}", headers=JSON).status_code == 404
+    assert get(w, "coach", "/groups")["items"] == []
 
 
 def test_an_admin_who_is_also_a_coach_stays_on_the_group_after_removing_themself(w, db):
@@ -395,19 +373,19 @@ def test_an_admin_who_is_also_a_coach_stays_on_the_group_after_removing_themself
     db.commit()
     post(w, "admin", f"/groups/{w.g.id}/coaches", user_id=str(user.id))
     r = post(w, "admin", f"/groups/{w.g.id}/coaches/{user.id}/remove")
-    assert r.headers["location"] == f"/groups/{w.g.id}"
+    assert "left" not in r.json()
 
 
 @pytest.mark.parametrize("who, status", [("r1", 404), ("other", 404), ("r3", 404)])
 def test_only_managers_remove_coaches(w, who, status):
     post(w, "admin", f"/groups/{w.g.id}/coaches", user_id=str(w.u["lead2"].id))
-    r = w.c[who].post(f"/groups/{w.g.id}/coaches/{w.u['lead2'].id}/remove")
+    r = w.c[who].post(f"/groups/{w.g.id}/coaches/{w.u['lead2'].id}/remove", headers=JSON)
     assert r.status_code == status and names(w, "coach") == {"coach", "lead2"}
 
 
 def test_removing_someone_who_is_not_a_coach_of_the_group_is_a_404(w):
     for who in ("r1", "other"):  # a referee member / an account outside the group
-        assert w.c["coach"].post(f"/groups/{w.g.id}/coaches/{w.u[who].id}/remove").status_code == 404
+        assert w.c["coach"].post(f"/groups/{w.g.id}/coaches/{w.u[who].id}/remove", headers=JSON).status_code == 404
     assert names(w) == {"coach", "r1", "r2"}
 
 
@@ -415,11 +393,5 @@ def test_removing_a_coach_needs_the_csrf_token(w):
     post(w, "admin", f"/groups/{w.g.id}/coaches", user_id=str(w.u["lead2"].id))
     client = w.c["coach"]
     client.headers.pop("X-CSRF-Token")
-    assert client.post(f"/groups/{w.g.id}/coaches/{w.u['lead2'].id}/remove").status_code == 403
+    assert client.post(f"/groups/{w.g.id}/coaches/{w.u['lead2'].id}/remove", headers=JSON).status_code == 403
     assert names(w, "coach") == {"coach", "lead2"}
-
-
-def test_the_group_page_offers_removal_of_every_coach_with_a_confirmation(w):
-    page = w.c["coach"].get(f"/groups/{w.g.id}").text
-    assert f'action="/groups/{w.g.id}/coaches/{w.u["coach"].id}/remove"' in page
-    assert "siebie z grupy? Stracisz" in page  # the question is JSON-escaped in the attribute
