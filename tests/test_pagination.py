@@ -1,4 +1,3 @@
-import re
 from datetime import datetime, timedelta
 
 import pytest
@@ -50,9 +49,9 @@ def world(db, client, monkeypatch):
     return clips, old, new
 
 
-def listed(client, url="/clips", **params):
-    page = client.get(url, params=params).text
-    return [int(i) for i in re.findall(r'<td data-label="Sędzia" class="main-cell"><a href="/clips/(\d+)', page)], page
+def listed(client, url="/api/frontend/clips", **params):
+    data = client.get(url, params=params).json()
+    return [item["id"] for item in data["items"]], data
 
 
 @pytest.mark.parametrize("params,pages", [
@@ -65,12 +64,9 @@ def listed(client, url="/clips", **params):
 def test_clip_list_pages_keep_every_filter(client, world, params, pages):
     clips, *_ = world
     for number, names in enumerate(pages, start=1):
-        ids, page = listed(client, **params, page=number)
+        ids, data = listed(client, **params, page=number)
         assert ids == [clips[n].id for n in names]
-        assert f"strona {number} z {len(pages)}" in page
-    if len(pages) > 1:
-        link = re.search(r'href="(/clips\?[^"]*page=2)"', listed(client, **params)[1]).group(1)
-        assert all(f"{k}={v}" in link for k, v in params.items())
+        assert (data["page"], data["pages"]) == (number, len(pages))
     assert listed(client, **params, page=len(pages) + 1)[0] == [clips[n].id for n in pages[-1]]
 
 
@@ -81,47 +77,49 @@ def test_clip_list_page_out_of_range_or_invalid(client, world, page, expected):
     assert ids == [world[0][n].id for n in expected]
 
 
-def test_empty_clip_list_has_no_pager(client, db):
-    _, page = listed(client, page=3)
-    assert "Brak klipów" in page and "strona" not in page
+def test_empty_clip_list_has_one_empty_page(client, db):
+    ids, data = listed(client, page=3)
+    assert ids == [] and (data["page"], data["pages"], data["total"]) == (1, 1, 0)
 
 
 def test_clip_page_neighbours_cross_the_list_page_boundary(client, world):
     clips, *_ = world
 
     def neighbours(clip, **params):
-        page = client.get(f"/clips/{clip.id}", params=params).text
-        return [re.search(rf'id="{side}-clip"[^>]*href="([^"]*)"', page) and
-                re.search(rf'id="{side}-clip"[^>]*href="([^"]*)"', page).group(1) for side in ("prev", "next")]
+        data = client.get(f"/api/frontend/clips/{clip.id}", params=params).json()
+        return [data["previous"] and data["previous"]["id"], data["next"] and data["next"]["id"]]
 
     # old2 ends page 2 of the list and old3 is alone on page 3, yet they are neighbours
-    assert neighbours(clips["old2"]) == [f"/clips/{clips['old1'].id}", f"/clips/{clips['old3'].id}"]
-    assert neighbours(clips["old3"], described="1", page=3)[0] == f"/clips/{clips['old1'].id}?described=1"
+    assert neighbours(clips["old2"]) == [clips["old1"].id, clips["old3"].id]
+    assert neighbours(clips["old3"], described="1", page=3)[0] == clips["old1"].id
 
 
 def test_sharing_selection_works_on_the_second_page(client, world):
     clips, *_ = world
     _, page2 = listed(client, page=2)
-    assert f'class="share-check" name="clip_ids" value="{clips["old1"].id}"' in page2
-    assert "share-bar hidden" not in page2 and 'form="share-form"' in page2
+    assert {item["id"]: item["shareable"] for item in page2["items"]}[clips["old1"].id] is True
     ids = [clips["new1"].id, clips["old3"].id]  # one clip from the first page, one from the last
-    r = client.post("/share-links", data={"clip_ids": ids, "days": "7"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/share-links/created"
+    r = client.post("/share-links", data={"clip_ids": ids, "days": "7"}, headers={"Accept": "application/json"})
+    assert r.status_code == 201 and "/s/" in r.json()["url"]
 
 
 def test_match_clip_tab_is_paginated_and_polls_its_own_page(client, db, world, monkeypatch):
     clips, old, _ = world
-    page = client.get(f"/matches/{old.id}", params={"described": "1"}).text
-    assert "Klipy: 2 · strona 1 z 1" in page and "Klipy (3, nieopisane: 1)" in page
-    second = client.get(f"/matches/{old.id}", params={"page": 2}).text
-    assert "strona 2 z 2" in second and f'href="/clips/{clips["old3"].id}"' in second
-    assert f'hx-get="/matches/{old.id}?page=2" hx-target="#clips-list"' in client.get(f"/matches/{old.id}").text
+
+    def tab(**params):
+        return client.get(f"/api/frontend/matches/{old.id}", params=params).json()["clips"]
+
+    filtered = tab(described="1")
+    assert (filtered["total"], filtered["page"], filtered["pages"]) == (2, 1, 1)
+    assert (filtered["all_total"], filtered["undescribed"]) == (3, 1)
+    second = tab(page=2)
+    assert (second["page"], second["pages"]) == (2, 2) and [i["id"] for i in second["items"]] == [clips["old3"].id]
     clips["old3"].status = "queued"
     db.commit()
     monkeypatch.setattr(config, "CLIP_PAGE_SIZE", 1)
-    polling = client.get(f"/matches/{old.id}", params={"page": 2, "described": "1"}).text
-    assert re.search(rf'<div id="clips-list" hx-get="/matches/{old.id}\?described=1&amp;page=2" hx-trigger="every 3s"',
-                     polling)
+    path = f"/api/frontend/matches/{old.id}"
+    assert client.get(path, params={"page": 2, "described": "1"}).json()["pending"] is True
+    assert client.get(path, params={"page": 1, "described": "1"}).json()["pending"] is False
 
 
 def test_retention_video_list_pages_by_deadline(client, db, monkeypatch):
@@ -131,10 +129,11 @@ def test_retention_video_list_pages_by_deadline(client, db, monkeypatch):
     db.commit()
 
     def shown(**params):
-        page = client.get("/admin/retention", params=params).text
-        return [int(i) for i in re.findall(r'<tr data-video="(\d+)"', page)], page
+        data = client.get("/admin/retention", params=params, headers={"Accept": "application/json"}).json()
+        return [item["id"] for item in data["items"]], data
 
-    assert shown()[0] == [soon.id, later.id] and "Nagrania (3)" in shown()[1]
-    ids, page = shown(page=2)
-    assert ids == [none.id] and "strona 2 z 2" in page and 'href="/admin/retention">‹ Poprzednie' in page
+    ids, data = shown()
+    assert ids == [soon.id, later.id] and data["total"] == 3
+    ids, data = shown(page=2)
+    assert ids == [none.id] and (data["page"], data["pages"]) == (2, 2)
     assert shown(page=50)[0] == [none.id]
