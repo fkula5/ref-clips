@@ -155,8 +155,9 @@ def test_coach_builds_a_set_from_the_clip_page_and_a_referee_views_it_with_names
     set_url = coach.url
     coach.get_by_role("link", name="Oglądaj").first.click()
     coach.get_by_label("Notatka", exact=True).fill("Zwróć uwagę na kroki rozbiegowe")
-    coach.get_by_role("button", name="Zapisz notatkę").click()
-    expect(coach.get_by_label("Notatka", exact=True)).to_have_value("Zwróć uwagę na kroki rozbiegowe")
+    with coach.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/note")) as saved:
+        coach.get_by_role("button", name="Zapisz notatkę").click()
+    assert saved.value.ok
     coach.reload()
     expect(coach.get_by_label("Notatka", exact=True)).to_have_value("Zwróć uwagę na kroki rozbiegowe")
     viewer_url = coach.url
