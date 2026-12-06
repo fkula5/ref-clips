@@ -237,6 +237,15 @@ class Server:
             db.add(PeriodMark(video_id=video_id, period=period, time_sec=time_sec))
             db.commit()
 
+    def create_clip(self, video_id: int, time_sec: float, author: str = "admin") -> int:
+        """A clip the worker really cuts from the sample recording."""
+        from app import services
+        with self.db() as db:
+            video = db.get(Video, video_id)
+            clip = services.create_clip(db, video, db.get(User, self.users[author]), time_sec=time_sec)
+            db.commit()
+            return clip.id
+
     def insert_clip(self, video_id: int, time_sec: float, *, author: str = "admin", official: str | None = None,
                     category: str | None = None, custom: str | None = None, whole_team: bool = False,
                     description: str = "", described: bool = False, status: str = "cut",
