@@ -6,7 +6,7 @@ import TagPicker from '../components/clips/TagPicker.vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchLibrary } from '../api/clips'
-import { ApiError, errorMessage } from '../api/client'
+import { errorMessage } from '../api/client'
 import { useSession } from '../composables/useSession'
 import type { ClipLibrary } from '../types/api'
 
@@ -85,12 +85,7 @@ watch([() => route.query, refresh], async ([query], _, onCleanup) => {
     }
   } catch (err) {
     if (controller.signal.aborted) return
-    if (err instanceof ApiError && err.status === 401) {
-      session.clear()
-      await router.replace({ name: 'login', query: { next: route.fullPath } })
-    } else {
-      error.value = errorMessage(err)
-    }
+    error.value = errorMessage(err)
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }

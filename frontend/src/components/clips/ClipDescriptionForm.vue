@@ -81,8 +81,8 @@ async function save() {
 <template>
   <q-banner v-if="editor.blocker" class="error-banner" role="alert">
     {{ editor.blocker.message }}
-    <template v-if="editor.blocker.url" #action>
-      <q-btn flat label="Otwórz odtwarzacz" :to="editor.blocker.url.replace('/videos/', '/recordings/')" />
+    <template v-if="editor.blocker.video_id" #action>
+      <q-btn flat label="Otwórz odtwarzacz" :to="{ name: 'recording', params: { id: editor.blocker.video_id }, hash: '#poczatki-kwart' }" />
     </template>
   </q-banner>
   <q-form v-else ref="form" class="q-gutter-sm" @submit="save">

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import LoadingSkeleton from './LoadingSkeleton.vue'
-import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, ref, watch } from 'vue'
 import { request } from '../../api/client'
 import { useResource } from '../../composables/useResource'
 import type { ClipFeedback } from '../../types/api'
@@ -9,7 +8,6 @@ import ConfirmAction from './ConfirmAction.vue'
 
 interface CommentPage { items: ClipFeedback[]; older_before: number | null }
 const props = defineProps<{ base: string }>()
-const route = useRoute()
 const { data, error, loading, saving, refresh, save } = useResource<CommentPage>(() => `${props.base}/comments`)
 const older = ref<ClipFeedback[]>([])
 const cursor = ref<number | null>(null)
@@ -59,9 +57,6 @@ async function loadOlder() {
   }
 }
 
-onMounted(() => {
-  if (route.hash === '#komentarze') form.value?.closest('section')?.scrollIntoView()
-})
 </script>
 
 <template>

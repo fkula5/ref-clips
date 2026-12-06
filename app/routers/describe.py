@@ -55,7 +55,7 @@ def editor_data(db: Session, clip: Clip, user: User) -> dict:
         }
     return {
         "values": form_values(clip),
-        "blocker": {"message": blocker.message, "url": blocker.url} if blocker else None,
+        "blocker": {"message": blocker.message, "video_id": clip.video_id if blocker.url else None} if blocker else None,
         "officials": [{"value": str(o.id), "label": o.label} for o in clip.match.officials],
         "categories": [{"value": str(c.id), "label": c.name, "custom": c.is_custom}
                        for c in services.categories_for(db, clip)],

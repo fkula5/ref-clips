@@ -1,6 +1,8 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import type { RouteRecordRaw } from 'vue-router'
+import type { RouteLocationNormalized, RouteRecordRaw } from 'vue-router'
+import { setUnauthorizedHandler } from '../api/client'
 import { useSession } from '../composables/useSession'
+import { focusPageHeading, scrollBehavior } from './scroll'
 
 const formerPaths = [
   ['mecze', 'matches'],
@@ -83,7 +85,19 @@ const router = createRouter({
       ],
     },
   ],
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior,
+})
+
+function loginLocation(to: RouteLocationNormalized) {
+  const keepRoom = to.name === 'recording' && to.hash.startsWith('#room=')
+  return { name: 'login', query: { next: keepRoom ? to.fullPath.split('#')[0] : to.fullPath }, hash: keepRoom ? to.hash : '' }
+}
+
+setUnauthorizedHandler(() => {
+  const current = router.currentRoute.value
+  if (!current.meta.requiresAuth) return
+  useSession().clear()
+  void router.replace(loginLocation(current))
 })
 
 router.beforeEach(async to => {
@@ -95,12 +109,14 @@ router.beforeEach(async to => {
     return { name: 'connection-error' }
   }
   if (to.meta.requiresAuth && !session.user.value) {
-    const keepRoom = to.name === 'recording' && to.hash.startsWith('#room=')
-    return { name: 'login', query: { next: keepRoom ? to.fullPath.split('#')[0] : to.fullPath }, hash: keepRoom ? to.hash : '' }
+    return loginLocation(to)
   }
   if (to.name === 'login' && session.user.value) return { name: 'matches' }
 })
 
-router.afterEach(to => { document.title = `${String(to.meta.title || 'Analiza meczu')} — Ref Clips` })
+router.afterEach((to, from, failure) => {
+  document.title = `${String(to.meta.title || 'Analiza meczu')} — Ref Clips`
+  if (!failure && from.matched.length && to.path !== from.path) focusPageHeading()
+})
 
 export default router

@@ -2,7 +2,7 @@
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ApiError, errorMessage } from '../api/client'
+import { errorMessage } from '../api/client'
 import { fetchMatchDetail } from '../api/matches'
 import MatchClips from '../components/matches/MatchClips.vue'
 import MatchRecordings from '../components/matches/MatchRecordings.vue'
@@ -54,12 +54,7 @@ watch([() => route.params.id, () => route.query.page, tagQuery, refresh], async 
     if (!controller.signal.aborted) match.value = detail
   } catch (err) {
     if (controller.signal.aborted) return
-    if (err instanceof ApiError && err.status === 401) {
-      session.clear()
-      await router.replace({ name: 'login', query: { next: route.fullPath } })
-    } else {
-      error.value = errorMessage(err)
-    }
+    error.value = errorMessage(err)
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }

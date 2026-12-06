@@ -100,7 +100,7 @@ def test_clip_detail_exposes_feedback_and_only_available_media(db, make_client):
     assert data["stream_url"] is None
     assert data["status_key"] == "queued"
     assert data["unavailable"] is False
-    assert data["recording_url"] == f"/videos/{recording.id}?t=74.0"
+    assert data["recording"] == {"video_id": recording.id, "t": 74.0}
     assert data["ratings"][0]["verdict"] == "prawidłowa"
     assert data["comments"][0]["text"] == "Sprawdź ustawienie.\nDruga linia."
 
@@ -119,7 +119,9 @@ def test_vue_writes_use_existing_match_and_feedback_rules(db, make_client):
     coach, user = make_client("coach")
     referee, _ = make_client("referee")
     json = {"Accept": "application/json"}
-    form = coach.get("/matches/new", headers=json).json()["values"]
+    new_form = coach.get("/matches/new", headers=json).json()
+    assert new_form["can_manage_leagues"] is True
+    form = new_form["values"]
     response = coach.post("/matches", data=form, headers=json)
     assert response.status_code == 422
     assert isinstance(response.json()["detail"], str)
@@ -227,7 +229,7 @@ def test_clips_without_a_match_are_flagged_and_have_their_own_editor_and_no_matc
     detail = client.get(f"{BASE}/clips/{clip.id}").json()
     assert detail["standalone"] is True and detail["adjust"] is None and detail["league"] == "II liga"
     assert detail["editor"]["standalone"] is True and detail["editor"]["header"]["levels"] == [{"value": "II liga", "label": "II liga"}]
-    assert detail["previous"] is None and detail["next"] is None and detail["recording_url"] is None
+    assert detail["previous"] is None and detail["next"] is None and detail["recording"] is None
     library = {item["id"]: item for item in client.get(f"{BASE}/clips").json()["items"]}
     assert library[clip.id]["standalone"] is True
     assert client.get(f"{BASE}/clips/{regular.id}").json()["standalone"] is False

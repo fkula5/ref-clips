@@ -2,7 +2,7 @@
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ApiError, errorMessage } from '../api/client'
+import { errorMessage } from '../api/client'
 import { fetchNotifications } from '../api/notifications'
 import type { NotificationPage } from '../api/notifications'
 import { useSession } from '../composables/useSession'
@@ -16,13 +16,8 @@ const loading = ref(false)
 const busy = ref(false)
 const refresh = ref(0)
 
-async function fail(err: unknown) {
-  if (err instanceof ApiError && err.status === 401) {
-    session.clear()
-    await router.replace({ name: 'login', query: { next: route.fullPath } })
-  } else {
-    error.value = errorMessage(err)
-  }
+function fail(err: unknown) {
+  error.value = errorMessage(err)
 }
 
 watch([() => route.query.page, refresh], async ([current], _, onCleanup) => {
@@ -35,7 +30,7 @@ watch([() => route.query.page, refresh], async ([current], _, onCleanup) => {
     const data = await fetchNotifications(typeof current === 'string' ? current : '1', controller.signal)
     if (!controller.signal.aborted) page.value = data
   } catch (err) {
-    if (!controller.signal.aborted) await fail(err)
+    if (!controller.signal.aborted) fail(err)
   } finally {
     if (!controller.signal.aborted) loading.value = false
   }
@@ -68,7 +63,7 @@ async function change(path: string, open = false) {
       refresh.value++
     }
   } catch (err) {
-    await fail(err)
+    fail(err)
   } finally {
     busy.value = false
   }

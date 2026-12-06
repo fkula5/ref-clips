@@ -87,7 +87,7 @@ export interface ClipDescription {
 
 export interface ClipEditor {
   values: ClipDescription
-  blocker: { message: string; url: string | null } | null
+  blocker: { message: string; video_id: number | null } | null
   officials: SelectOption[]
   categories: (SelectOption & { custom: boolean })[]
   standalone: boolean
@@ -115,7 +115,7 @@ export interface ClipDetail extends MatchClip {
   } | null
   set_choices: { id: number; name: string; has_clip: boolean }[] | null
   stream_url: string | null
-  recording_url: string | null
+  recording: { video_id: number; t: number } | null
   league: string | null
   convert_percent: number | null
   editor: ClipEditor | null
@@ -192,6 +192,7 @@ export interface MatchFormData {
   values: MatchFormValues
   levels: string[]
   extra_level: string | null
+  can_manage_leagues: boolean
   referees: SelectOption[]
 }
 

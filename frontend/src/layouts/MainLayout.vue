@@ -14,6 +14,12 @@ const session = useSession()
 const loggingOut = ref(false)
 const error = ref('')
 
+function skipToContent() {
+  const target = document.getElementById('main-content')
+  target?.focus()
+  target?.scrollIntoView()
+}
+
 async function logout() {
   loggingOut.value = true
   error.value = ''
@@ -27,6 +33,7 @@ async function logout() {
 
 <template>
   <q-layout view="lHh Lpr lFf" class="workspace">
+    <a class="skip-link" href="#main-content" @click.prevent="skipToContent">Przejdź do treści</a>
     <AppHeader>
       <template #mobile-navigation>
         <AppMobileNavigation v-if="$q.screen.lt.md" :logging-out="loggingOut" @logout="logout" />
@@ -35,7 +42,9 @@ async function logout() {
     <AppSidebar v-if="!$q.screen.lt.md" :logging-out="loggingOut" @logout="logout" />
     <q-page-container>
       <q-banner v-if="error" class="error-banner q-ma-md" role="alert">{{ error }}</q-banner>
-      <RouterView />
+      <main id="main-content" tabindex="-1">
+        <RouterView />
+      </main>
     </q-page-container>
   </q-layout>
 </template>
