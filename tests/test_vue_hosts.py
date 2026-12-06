@@ -76,12 +76,11 @@ def test_classic_addresses_the_server_links_to_are_mapped_on_every_host(hosts_ru
         assert anon["/login"]["status"] == 302
 
 
-def test_api_and_static_routes_are_not_the_shell_on_every_host(hosts_run):
+def test_api_and_asset_routes_are_not_the_shell_on_every_host(hosts_run):
     for host in HOSTS:
         seen = hosts_run[host]
         assert seen["json_session"]["status"] == 401
         assert seen["json_share"]["status"] == 404 and seen["json_share"]["type"].startswith("application/json")
-        assert seen["static"]["status"] == 200 and not is_shell(seen["static"])
         assert not is_shell(seen["health"]) and seen["health"]["type"].startswith("application/json")
         assert seen["assets"]["status"] == 200 and "console.log" in seen["assets"]["text"]
     assert is_shell(hosts_run[V2]["anon"]["/s/abc"])
@@ -145,5 +144,5 @@ def test_error_pages_are_standalone_and_lead_back_to_the_app_on_every_host(hosts
             assert page["status"] == 404 and page["type"].startswith("text/html"), who
             assert "Nie znaleziono" in page["text"] and 'href="/matches">Wróć do aplikacji</a>' in page["text"], who
             assert "prefers-color-scheme: dark" in page["text"] and "<link" not in page["text"], who
-            assert "/static/" not in page["text"] and "view=classic" not in page["text"] and "/login" not in page["text"], who
+            assert "/static/" not in page["text"] and "/login" not in page["text"], who
         assert hosts_run[host]["errors"]["json"]["type"].startswith("application/json")

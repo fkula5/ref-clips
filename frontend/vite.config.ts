@@ -5,8 +5,8 @@ import { quasar, transformAssetUrls } from '@quasar/vite-plugin'
 
 const target = process.env.FRONTEND_API_TARGET || 'http://127.0.0.1:8000'
 const legacyPaths = [
-  '/api', '/matches', '/clips', '/groups', '/sets', '/admin', '/static',
-  '/login', '/logout', '/forgot-password', '/set-password', '/videos',
+  '/api', '/matches', '/clips', '/groups', '/sets', '/admin',
+  '/login', '/forgot-password', '/set-password', '/videos',
   '/uploads', '/notifications', '/settings', '/referees', '/sheets',
   '/self-assessments', '/scoresheets', '/watch', '/share-links', '/s/',
   '/unsubscribe/',

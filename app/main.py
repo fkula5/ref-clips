@@ -21,7 +21,7 @@ from app.models import Job, User
 from app.routers import (admin, auth, clips, clips_v2, describe, feedback, groups, matches, notifications, standalone,
                          referees, scoresheets, self_assessments, settings, share, share_links, sheets, training_sets, unsubscribe, uploads, videos,
                          watch as watch_routes)
-from app.web import BASE, templates
+from app.web import templates
 from app.routers import frontend
 from app.frontend_shell import VaryAccept, VueShell
 
@@ -37,17 +37,6 @@ async def lifespan(_app: FastAPI):
     sweeper.cancel()
 
 
-class CachedStaticFiles(StaticFiles):
-    """Hashed URLs (`asset()`) change with the content, so they may be cached for good; plain ones revalidate."""
-
-    async def get_response(self, path, scope):
-        response = await super().get_response(path, scope)
-        if response.status_code in (200, 304):
-            versioned = b"v=" in scope.get("query_string", b"")
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if versioned else "no-cache"
-        return response
-
-
 # No public API docs: every page except login needs a session.
 app = FastAPI(title="ref-clips", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionRefreshMiddleware)
@@ -61,7 +50,6 @@ app.add_middleware(VueShell, directory=frontend_dist)
 app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
 app.add_middleware(VaryAccept)  # outside the Vue shell: it answers the same URLs as the JSON routes
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
-app.mount("/static", CachedStaticFiles(directory=BASE / "static"), name="static")
 
 app.include_router(auth.public_router, dependencies=PUBLIC)
 app.include_router(frontend.public_router)

@@ -83,7 +83,7 @@ class VaryAccept:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"].startswith(("/static/", "/assets/")):
+        if scope["type"] != "http" or scope["path"].startswith("/assets/"):
             await self.app(scope, receive, send)
             return
 

@@ -64,7 +64,6 @@ def main():
         seen["json_session"] = snapshot(anon.get("/api/frontend/session", follow_redirects=False))
         seen["json_share"] = snapshot(anon.get("/s/abc", headers={"Accept": "application/json"}, follow_redirects=False))
         seen["assets"] = snapshot(anon.get("/assets/app.js", follow_redirects=False))
-        seen["static"] = snapshot(anon.get("/static/app.css", follow_redirects=False))
         seen["health"] = snapshot(anon.get("/health", follow_redirects=False))
 
         # Sign in the way the Vue app does: bootstrap CSRF cookie, then the JSON login.
