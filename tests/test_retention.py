@@ -9,7 +9,7 @@ from app import config, retention, services, worker
 from app.models import Clip, Job, Setting, Video
 from app.storage import storage
 from app.timeutil import utcnow
-from tests.helpers import make_match, make_ready_video, mark_periods
+from tests.helpers import JSON, make_match, make_ready_video, mark_periods
 
 
 def ready(db, *, expires_in_days=-1.0, match=None, **kw):
@@ -33,29 +33,39 @@ def fresh(db, model, id_):
     return db.get(model, id_)
 
 
+def post_json(client, path, **data):
+    return client.post(path, data=data, headers=JSON)
+
+
+def retention_json(client) -> dict:
+    r = client.get("/admin/retention", headers=JSON)
+    assert r.status_code == 200
+    return r.json()
+
+
 def test_retention_page_shows_setting_and_default(client, db):
-    page = client.get("/admin/retention").text
-    assert 'name="days"' in page and 'value="30"' in page and "przelicz termin" in page
+    data = retention_json(client)
+    assert data["days"] == 30 and data["min"] == config.RETENTION_DAYS_MIN and data["max"] == config.RETENTION_DAYS_MAX
 
 
 @pytest.mark.parametrize("raw", ["0", "366", "-5", "abc", "", "1.5", "99999999999999999999"])
 def test_retention_days_validation(client, db, raw):
-    r = client.post("/admin/retention", data={"days": raw})
-    assert r.status_code == 422 and "Liczba dni retencji" in r.text
+    r = post_json(client, "/admin/retention", days=raw)
+    assert r.status_code == 422 and "Liczba dni retencji" in r.json()["detail"]
     assert services.retention_days(db) == 30
 
 
 def test_retention_days_bounds_accepted(client, db):
     for value in ("1", "365", " 14 "):
-        assert client.post("/admin/retention", data={"days": value}).status_code == 200
+        assert post_json(client, "/admin/retention", days=value).status_code == 200
     assert services.retention_days(db) == 14
 
 
 def test_changing_days_does_not_touch_existing_videos_by_default(client, db):
     video = ready(db, expires_in_days=20)
     before = video.expires_at
-    r = client.post("/admin/retention", data={"days": "5"})
-    assert r.status_code == 200 and "dotyczy nowych nagrań" in r.text
+    r = post_json(client, "/admin/retention", days="5")
+    assert r.status_code == 200 and "dotyczy nowych nagrań" in r.json()["notice"]
     assert fresh(db, Video, video.id).expires_at == before
     assert services.retention_days(db) == 5
     assert timedelta(days=4, hours=23) < services.video_expiry(db) - utcnow() <= timedelta(days=5)
@@ -68,15 +78,15 @@ def test_recalculate_sets_upload_date_plus_days(client, db):
     purged.purged_at = utcnow()
     purged_expiry = purged.expires_at
     db.commit()
-    r = client.post("/admin/retention", data={"days": "7", "recalculate": "1"})
-    assert r.status_code == 200 and "Przeliczono termin 1 istniejących" in r.text
+    r = post_json(client, "/admin/retention", days="7", recalculate="1")
+    assert r.status_code == 200 and "Przeliczono termin 1 istniejących" in r.json()["notice"]
     old = fresh(db, Video, old.id)
     assert old.expires_at == old.created_at + timedelta(days=7)
     assert fresh(db, Video, purged.id).expires_at == purged_expiry
     old.created_at = utcnow() - timedelta(days=40)
     db.commit()
-    r = client.post("/admin/retention", data={"days": "7", "recalculate": "1"})
-    assert "1 jest już po nowym terminie" in r.text
+    r = post_json(client, "/admin/retention", days="7", recalculate="1")
+    assert "1 jest już po nowym terminie" in r.json()["notice"]
 
 
 def test_run_retention_removes_expired_draft_and_keeps_clips(db):
@@ -262,8 +272,8 @@ def test_purge_file_delete_failure_is_only_a_warning_and_orphan_is_cleaned_later
 def test_manual_purge_route_survives_file_delete_failure(client, db, monkeypatch):
     video = ready(db, expires_in_days=20)
     monkeypatch.setattr(storage, "delete", lambda k: (_ for _ in ()).throw(OSError("dysk")))
-    r = client.post(f"/admin/videos/{video.id}/purge", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/admin/retention"
+    r = post_json(client, f"/admin/videos/{video.id}/purge")
+    assert r.status_code == 200 and r.json()["target"] == "/admin/retention"
     assert fresh(db, Video, video.id).purged_at is not None
 
 
@@ -271,17 +281,17 @@ def test_manual_purge_removes_draft_and_keeps_clips(client, db):
     video = ready(db, expires_in_days=20)
     key = video.proxy_path
     clip = clip_for(db, video)
-    page = client.get("/admin/retention").text
-    assert "Usuń pełne nagranie teraz" in page and f'action="/admin/videos/{video.id}/purge"' in page
-    r = client.post(f"/admin/videos/{video.id}/purge")
-    assert r.status_code == 200 and "Usunięto pełne nagranie" in r.text and "Klipy zostają" in r.text
+    row = {item["id"]: item for item in retention_json(client)["items"]}[video.id]
+    assert row["blocker"] is None and row["clips"] == 1
+    r = post_json(client, f"/admin/videos/{video.id}/purge")
+    assert r.status_code == 200 and "Usunięto pełne nagranie" in r.json()["notice"] and "Klipy zostają" in r.json()["notice"]
     video = fresh(db, Video, video.id)
     assert video.purged_at is not None and video.proxy_path is None and not storage.exists(key)
     assert fresh(db, Clip, clip.id) is not None
-    assert f'action="/admin/videos/{video.id}/purge"' not in client.get("/admin/retention").text
-    r = client.post(f"/admin/videos/{video.id}/purge")
-    assert r.status_code == 409 and "już usunięte" in r.text
-    assert client.post("/admin/videos/9999/purge").status_code == 404
+    assert video.id not in [item["id"] for item in retention_json(client)["items"]]
+    r = post_json(client, f"/admin/videos/{video.id}/purge")
+    assert r.status_code == 409 and "już usunięte" in r.json()["detail"]
+    assert post_json(client, "/admin/videos/9999/purge").status_code == 404
 
 
 def test_manual_purge_refused_during_conversion_and_with_pending_cuts(client, db):
@@ -289,61 +299,56 @@ def test_manual_purge_refused_during_conversion_and_with_pending_cuts(client, db
     waiting = ready(db)
     clip_for(db, waiting, status="queued")
     clip_for(db, waiting, status="new")
-    r = client.post(f"/admin/videos/{converting.id}/purge")
-    assert r.status_code == 409 and "konwertowane" in r.text
-    r = client.post(f"/admin/videos/{waiting.id}/purge")
-    assert r.status_code == 409 and "2 klipy czekają na wycięcie" in r.text
+    r = post_json(client, f"/admin/videos/{converting.id}/purge")
+    assert r.status_code == 409 and "konwertowane" in r.json()["detail"]
+    r = post_json(client, f"/admin/videos/{waiting.id}/purge")
+    assert r.status_code == 409 and "2 klipy czekają na wycięcie" in r.json()["detail"]
     for video in (converting, waiting):
         assert fresh(db, Video, video.id).purged_at is None
     assert storage.exists(waiting.proxy_path)
-    page = client.get("/admin/retention").text
-    assert f'action="/admin/videos/{waiting.id}/purge"' not in page and "nie teraz" in page
+    rows = {item["id"]: item for item in retention_json(client)["items"]}
+    assert rows[waiting.id]["blocker"] and rows[waiting.id]["pending"] == 2 and rows[converting.id]["blocker"]
 
 
-def test_retention_admin_posts_redirect_and_flash_once(client, db):
+def test_retention_admin_posts_answer_with_a_notice_and_the_page_to_return_to(client, db):
     video = ready(db, expires_in_days=20)
-    r = client.post("/admin/retention", data={"days": "14"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/admin/retention"
-    page = client.get("/admin/retention").text
-    assert 'id="admin-notice"' in page and "14 dni" in page
-    assert 'id="admin-notice"' not in client.get("/admin/retention").text
+    r = post_json(client, "/admin/retention", days="14")
+    assert r.status_code == 200 and r.json()["target"] == "/admin/retention" and "14 dni" in r.json()["notice"]
+    assert "set-cookie" not in r.headers
+    assert services.retention_days(db) == 14 and retention_json(client)["days"] == 14
+    r = post_json(client, f"/admin/videos/{video.id}/purge")
+    assert r.json()["target"] == "/admin/retention" and "Usunięto pełne nagranie" in r.json()["notice"]
+    assert post_json(client, "/admin/retention", days="0").status_code == 422
     assert services.retention_days(db) == 14
-    r = client.post(f"/admin/videos/{video.id}/purge", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/admin/retention"
-    assert "Usunięto pełne nagranie" in client.get("/admin/retention").text
-    r = client.post("/admin/retention", data={"days": "0"}, follow_redirects=False)
-    assert r.status_code == 422 and 'value="0"' in r.text
-    r = client.post(f"/admin/videos/{video.id}/purge", follow_redirects=False)
-    assert r.status_code == 409
+    assert post_json(client, f"/admin/videos/{video.id}/purge").status_code == 409
 
 
 def test_write_routes_on_purged_video_return_clear_errors(client, db):
     video = mark_periods(db, ready(db))
     mark = video.marks[0]
     clip = clip_for(db, video, status="cut")
-    assert client.post(f"/admin/videos/{video.id}/purge").status_code == 200
+    assert post_json(client, f"/admin/videos/{video.id}/purge").status_code == 200
     expected = [
         client.post(f"/api/videos/{video.id}/markers", json={"time_sec": 5}),
         client.post(f"/api/videos/{video.id}/markers/undo"),
         client.post(f"/api/videos/{video.id}/quick-clip", json={"time_sec": 5, "text": "x"}),
         client.post(f"/api/videos/{video.id}/marks", json={"time_sec": 5}),
         client.delete(f"/api/marks/{mark.id}"),
-        client.get(f"/videos/{video.id}/notes"),
-        client.post(f"/videos/{video.id}/notes/preview", data={"text": "1:00 CC kroki"}),
-        client.post(f"/videos/{video.id}/notes/commit", data={"count": "0"}),
+        client.post(f"/api/videos/{video.id}/notes/preview", json={"text": "1:00 CC kroki"}),
+        client.post(f"/videos/{video.id}/notes/commit", data={"count": "0"}, headers=JSON),
         client.get(f"/videos/{video.id}/stream"),
-        client.post(f"/clips/{clip.id}/recut"),
+        client.post(f"/clips/{clip.id}/recut", headers=JSON),
     ]
     for r in expected:
         assert r.status_code == 409, (r.request.method, r.request.url, r.status_code, r.text[:100])
         assert "usunięte" in r.text or "nie ma już" in r.text, r.text[:200]
     assert fresh(db, Clip, clip.id) is not None and len(fresh(db, Video, video.id).marks) == 4
-    page = client.get(f"/videos/{video.id}").text
-    assert 'id="purged-banner"' in page and "<video" not in page
-    edit = client.get(f"/videos/{video.id}/edit").text
-    assert "zamrożone" in edit and "content_kind" not in edit
-    r = client.post(f"/videos/{video.id}/update", data={"label": "Nowa", "content_kind": "Q1"}, follow_redirects=False)
-    assert r.status_code == 303
+    state = client.get(f"/api/videos/{video.id}/state").json()
+    assert state["playable"] is False
+    edit = client.get(f"/videos/{video.id}/edit", headers=JSON).json()
+    assert edit["purged"] is True
+    r = client.post(f"/videos/{video.id}/update", data={"label": "Nowa", "content_kind": "Q1"}, headers=JSON)
+    assert r.status_code == 200 and r.json() == {"match_id": video.match_id}
     video = fresh(db, Video, video.id)
     assert video.label == "Nowa" and video.content == "full" and len(video.marks) == 4
 
@@ -354,13 +359,14 @@ def test_clip_of_purged_video_still_plays_and_can_be_described(client, db):
     with storage.open_write(clip_key) as fh:
         fh.write(b"klip")
     clip = clip_for(db, video, clip_path=clip_key, clip_version=1)
-    client.post(f"/admin/videos/{video.id}/purge")
+    post_json(client, f"/admin/videos/{video.id}/purge")
     assert client.get(f"/clips/{clip.id}/file").status_code == 200
-    page = client.get(f"/clips/{clip.id}").text
-    assert "kwarta nieustalona" in page and "klipu nie można opisać" not in page
+    detail = client.get(f"/api/frontend/clips/{clip.id}").json()
+    assert "kwarta nieustalona" in detail["period"] and detail["editor"]["blocker"] is None
+    assert detail["recording"] is None and detail["stream_url"]
     official = db.query(Clip).get(clip.id).match.official("CC")
-    r = client.post(f"/clips/{clip.id}/update", data={"official": str(official.id), "category_id": "1"}, follow_redirects=False)
-    assert r.status_code == 303 and fresh(db, Clip, clip.id).is_described
+    r = client.post(f"/clips/{clip.id}/update", headers=JSON, data={"official": str(official.id), "category_id": "1"})
+    assert r.status_code == 204 and fresh(db, Clip, clip.id).is_described
 
 
 def write_clip_file(key, age_seconds=0):
@@ -438,17 +444,15 @@ def test_days_left_and_note(db):
     assert retention.expiry_note([video], now) is None
 
 
-def test_expiry_note_in_match_list_match_page_panel_and_player(client, db):
+def test_expiry_note_in_match_detail(client, db):
     soon = ready(db, expires_in_days=3.5)
     far = ready(db, expires_in_days=25)
-    assert "dostępne jeszcze 4 dni" in client.get("/").text
-    page = client.get(f"/matches/{soon.match_id}").text
-    assert 'id="expiry-note"' in page and "pełne nagranie dostępne jeszcze 4 dni" in page
-    assert "Pełne nagranie dostępne jeszcze 4 dni" in page
-    assert 'id="expiry-banner"' in client.get(f"/videos/{soon.id}").text
-    far_page = client.get(f"/matches/{far.match_id}").text
-    assert 'id="expiry-note"' not in far_page and "Pełne nagranie dostępne do" in far_page
-    assert 'id="expiry-banner"' not in client.get(f"/videos/{far.id}").text
-    client.post(f"/admin/videos/{soon.id}/purge")
-    after = client.get(f"/matches/{soon.match_id}").text
-    assert 'id="expiry-note"' not in after and "pełne nagranie usunięte" in after
+    page = client.get(f"/api/frontend/matches/{soon.match_id}").json()
+    assert page["expiry"] == "pełne nagranie dostępne jeszcze 4 dni"
+    assert page["videos"][0]["expiry_note"] == "pełne nagranie dostępne jeszcze 4 dni"
+    far_page = client.get(f"/api/frontend/matches/{far.match_id}").json()
+    assert far_page["expiry"] is None and far_page["videos"][0]["expiry_note"] is None
+    assert far_page["videos"][0]["expires_on"]
+    post_json(client, f"/admin/videos/{soon.id}/purge")
+    after = client.get(f"/api/frontend/matches/{soon.match_id}").json()
+    assert after["expiry"] is None and after["videos"][0]["purged"] is True and after["videos"][0]["expires_on"] is None
