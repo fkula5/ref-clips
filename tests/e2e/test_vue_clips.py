@@ -85,7 +85,7 @@ def test_the_tag_dictionary_the_chips_the_badges_and_the_filters(vue_ui, vue_ser
     vue_server.tag_clip(world.other_id, filter_tag)
     vue_server.tag_clip(world.clip_id, filter_tag)
     library = vue_ui.page("coach")
-    library.goto("/clips")
+    library.goto(f"/clips?match_id={world.match_id}")  # other modules leave their clips on the shared server
     expect(library.locator(".clip-result")).to_have_count(2)
     library.get_by_label("XX Do filtra").check()
     library.get_by_role("button", name="Filtruj").click()

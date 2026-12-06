@@ -255,3 +255,30 @@ def test_forbidden_pages_answer_with_the_servers_message(vue_ui, vue_server):
     page.goto(f"/matches/{match_id}/edit")
     expect(page.get_by_role("alert")).to_be_visible()
     expect(page.get_by_label("Nazwa drużyny")).to_have_count(0)
+
+
+def test_more_than_ten_protocol_files_are_refused_before_sending(vue_ui, vue_server):
+    match_id = vue_server.make_match()
+    page = vue_ui.page("admin")
+    page.goto(f"/matches/{match_id}")
+    card = page.locator("#protokol")
+    card.locator("input[type=file]").set_input_files(
+        [{"name": f"s{i:02d}.png", "mimeType": "image/png", "buffer": PNG_1X1} for i in range(11)])
+    expect(page.get_by_role("alert")).to_contain_text("Sprawdź typ, rozmiar i liczbę plików")
+    expect(card.locator(".q-chip")).to_have_count(10)  # the eleventh is refused in the browser
+    with page.expect_response(lambda r: r.url.endswith(f"/matches/{match_id}/scoresheets")):
+        card.get_by_role("button", name="Dodaj pliki").click()
+    expect(card.locator(".q-list .q-item")).to_have_count(10)
+    assert [s.original_filename for s in vue_server.scoresheets_of(match_id)] == [f"s{i:02d}.png" for i in range(10)]
+    expect(card.get_by_role("button", name="Dodaj pliki")).to_have_count(0)  # the limit is reached: no form any more
+
+    other_id = vue_server.make_match()
+    for i in range(9):
+        vue_server.add_scoresheet(other_id, f"p{i}.png", PNG_1X1, "image/png")
+    page.goto(f"/matches/{other_id}")  # nine are stored: only one more fits
+    expect(page.locator("#protokol .q-list .q-item")).to_have_count(9)
+    page.locator("#protokol input[type=file]").set_input_files(
+        [{"name": f"n{i}.png", "mimeType": "image/png", "buffer": PNG_1X1} for i in range(2)])
+    expect(page.get_by_role("alert")).to_contain_text("liczbę plików")
+    expect(page.locator("#protokol .q-chip")).to_have_count(1)
+    assert len(vue_server.scoresheets_of(other_id)) == 9
