@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders deploy/ref-clips.caddy for the shared edge proxy: replaces the {$REFCLIPS_SITE},
 # {$REFCLIPS_EXTRA_HOSTS} and {$REFCLIPS_REDIRECT_HOSTS} placeholders with the values from .env and prints the
-# result. Extra hosts are served by the same block (e.g. v2.refclips.pl, the Vue interface); redirect hosts
+# result. Extra hosts are served by the same block (e.g. v2.refclips.pl); redirect hosts
 # answer with a redirect to the site. A name may appear only once across the three settings.
 # The edge Caddy has no access to ref-clips' .env, so Caddy's own {$VAR} expansion cannot be used.
 #

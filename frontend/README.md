@@ -139,11 +139,10 @@ python -m pytest tests/test_frontend_api.py tests/test_auth.py tests/test_match_
 ## Wdrożenie
 
 Obraz aplikacji zawiera kompilację Vue w `app/frontend_dist` (etap `frontend-build` w `Dockerfile`:
-przypięty obraz Node, `npm ci --ignore-scripts`, `npm run build`; `--build-arg WITH_FRONTEND=0` pomija
-etap). Produkcyjnie interfejs Vue działa tylko na wskazanych adresach: ustaw
-`REFCLIPS_VUE_HOSTS=v2.refclips.pl` (nazwy hostów oddzielone spacją lub przecinkiem, bez portu), a
-główny adres zostaje przy klasycznym interfejsie. Lokalnie `REFCLIPS_VUE_FRONTEND=1` włącza Vue na
-każdym adresie. Kroki wdrożenia drugiego adresu: `docs/wdrozenie.md`.
+przypięty obraz Node, `npm ci --ignore-scripts`, `npm run build`). Interfejs Vue jest domyślny na każdym
+adresie aplikacji, a kompilacja jest wymagana: bez `index.html` w `app/frontend_dist` (lub w katalogu z
+`REFCLIPS_FRONTEND_DIST`) serwer nie startuje. Lokalnie zbuduj ją (`npm run build`) i skopiuj `dist/` do
+`app/frontend_dist/`. Dodatkowy adres `v2.refclips.pl` opisuje `docs/wdrozenie.md`.
 
 FastAPI serwuje kompilację, trasy Vue oraz API pod tym samym adresem. Powłoka Vue odpowiada tylko na
 trasy, które Vue zna; pozostałe adresy (pobrania plików, strony poza aplikacją) zostają klasyczne
