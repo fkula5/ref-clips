@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.26.0](https://github.com/fkula5/ref-clips/compare/v1.25.0...v1.26.0) (2026-12-06)
+
+
+### Features
+
+* serve the Vue interface on every host ([#93](https://github.com/fkula5/ref-clips/issues/93)) ([94db5c3](https://github.com/fkula5/ref-clips/commit/94db5c39630025fbbb9ae8c3e4451560c3d53daa))
+
+
+### Bug Fixes
+
+* **vue:** polish typography, tokens and interaction states ([#94](https://github.com/fkula5/ref-clips/issues/94)) ([17b95ff](https://github.com/fkula5/ref-clips/commit/17b95ff13178f5305abe275aeeba4af778795b18))
+
 ## [1.25.0](https://github.com/fkula5/ref-clips/compare/v1.24.0...v1.25.0) (2026-12-06)
 
 
