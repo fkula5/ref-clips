@@ -30,7 +30,7 @@ async function create() {
   try {
     const result = await submit<{ url: string }>(`/share-links/videos/${props.id}`, { days: String(days.value) })
     url.value = result.url
-    created.value = `Link do nagrania jest gotowy. Skopiuj go teraz: po odświeżeniu strony nie da się go odczytać (możesz go wtedy unieważnić i utworzyć nowy).`
+    created.value = `Link do nagrania jest gotowy. Skopiuj go teraz, bo po odświeżeniu strony nie da się go odczytać (możesz go wtedy unieważnić i utworzyć nowy).`
     emit('saved')
   } catch (err) {
     error.value = errorMessage(err)
