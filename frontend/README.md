@@ -4,7 +4,7 @@ Interfejs Vue obejmuje mecze, nagrania, wspólne oglądanie, kolejkę opisywania
 grupy i zestawy szkoleniowe, profile sędziów, arkusze ocen, samooceny, protokoły,
 powiadomienia, administrację oraz strony publiczne. Dane i walidacja pochodzą z FastAPI.
 
-## Co jest w Vue, a co zostaje klasyczne
+## Co jest w Vue, a co zostaje po stronie serwera
 
 W Vue: logowanie, odzyskiwanie i ustawianie hasła, wypisanie z podsumowań, publiczne linki do klipów i do
 całych nagrań (`/s/<kod>`), mecze (lista, filtry, szczegóły, dodawanie, edycja, usuwanie, wgrywanie nagrań,
@@ -18,9 +18,8 @@ i zestawy szkoleniowe, arkusze ocen, samooceny, profile sędziów, powiadomienia
 i „Dziennik”).
 
 Samoocena meczu spoza systemu (`/self-assessments/new`, wpisywany nagłówek i klipy ręczne, podgląd, wysyłka, PDF
-i ZIP po wysłaniu) też jest w Vue. Nic ważnego nie zostaje klasyczne: pobrania plików (MP4, ZIP, PDF) są zwykłymi
+i ZIP po wysłaniu) też jest w Vue. Interfejs klasyczny został usunięty. Serwer renderuje już tylko pobrania i strony poza aplikacją: pobrania plików (MP4, ZIP, PDF) są zwykłymi
 odnośnikami do serwera, a eksport ZIP i poprawianie granic klipów działają tylko przy `REFCLIPS_V2_FEATURES=1`.
-Parametr `?view=classic` otwiera dowolną stronę w klasycznym interfejsie.
 
 ## Struktura frontendu
 
@@ -50,8 +49,7 @@ Analiza nagrania ma adres `/recordings/:id`, a zestawy szkoleniowe `/training-se
 Dotychczasowe polskie adresy przekierowują do nowych tras z zachowaniem filtrów i fragmentu URL.
 Vue Router używa historii przeglądarki; filtry i strona listy są w query string.
 Gdy adres widoku pokrywa się z endpointem FastAPI, żądania dokumentu HTML
-otwierają Vue, a żądania API trafiają do FastAPI. Odnośniki do poprzedniego
-interfejsu używają parametru `?view=classic`.
+otwierają Vue, a żądania API trafiają do FastAPI.
 Ochrona tras w przeglądarce uzupełnia uprawnienia sprawdzane przez backend.
 
 ## Uruchomienie lokalne
@@ -145,8 +143,8 @@ adresie aplikacji, a kompilacja jest wymagana: bez `index.html` w `app/frontend_
 `app/frontend_dist/`. Dodatkowy adres `v2.refclips.pl` opisuje `docs/wdrozenie.md`.
 
 FastAPI serwuje kompilację, trasy Vue oraz API pod tym samym adresem. Powłoka Vue odpowiada tylko na
-trasy, które Vue zna; pozostałe adresy (pobrania plików, strony poza aplikacją) zostają klasyczne
-na tym samym adresie. Parametr `?view=classic` otwiera dowolną stronę w klasycznym interfejsie. Adresy, do których prowadzą linki z serwera (`/sets/…`,
+trasy, które Vue zna; pozostałe adresy (pobrania plików, strony poza aplikacją) obsługuje FastAPI
+na tym samym adresie. Adresy, do których prowadzą linki z serwera (`/sets/…`,
 `/videos/…`, `/settings/notifications`, `/login`), są przekierowywane na odpowiedniki Vue.
 Sesja i ciasteczko CSRF są przypisane do hosta, więc na drugim adresie loguje się osobno.
 Publiczne linki, e-maile i digest nadal używają `REFCLIPS_PUBLIC_URL`. Pliki wideo, pobrania i

@@ -54,12 +54,11 @@ def test_shell_serves_implemented_routes_on_every_host(hosts_run):
             assert hosts_run[host]["user"][path]["text"] == SHELL, (host, path)
 
 
-def test_pages_without_a_vue_screen_and_the_classic_view_stay_classic(hosts_run):
+def test_pages_without_a_vue_screen_stay_server_side_and_view_classic_gets_the_shell(hosts_run):
     for host in HOSTS:
         seen = hosts_run[host]
         assert seen["anon"]["/clips/12/file"]["location"].startswith("/login?next=")  # files are not Vue screens
-        assert seen["user"]["/self-assessments/new?view=classic"]["text"] != SHELL
-        assert seen["user"]["/admin/retention?view=classic"]["text"] != SHELL
+        assert seen["user"]["/admin/retention?view=classic"]["text"] == SHELL
         for path in ("/s/abc/zip", "/s/abc/clips/1/file"):
             assert not is_shell(seen["anon"][path]), path
 
@@ -77,12 +76,11 @@ def test_classic_addresses_the_server_links_to_are_mapped_on_every_host(hosts_ru
         assert anon["/login"]["status"] == 302
 
 
-def test_api_and_static_routes_are_not_the_shell_on_every_host(hosts_run):
+def test_api_and_asset_routes_are_not_the_shell_on_every_host(hosts_run):
     for host in HOSTS:
         seen = hosts_run[host]
         assert seen["json_session"]["status"] == 401
         assert seen["json_share"]["status"] == 404 and seen["json_share"]["type"].startswith("application/json")
-        assert seen["static"]["status"] == 200 and not is_shell(seen["static"])
         assert not is_shell(seen["health"]) and seen["health"]["type"].startswith("application/json")
         assert seen["assets"]["status"] == 200 and "console.log" in seen["assets"]["text"]
     assert is_shell(hosts_run[V2]["anon"]["/s/abc"])
@@ -132,15 +130,6 @@ def test_watch_room_websocket_accepts_every_host_and_rejects_foreign_origins(mon
     assert not origin_allowed(V2, None)
 
 
-def test_classic_view_is_recorded_in_the_audit_log_on_every_host(hosts_run):
-    # Only the signed-in requests that the shell would have answered and the page served (the admin has no
-    # self-assessments, so that 403 is not recorded); anonymous ones end in a login redirect.
-    expected = [("view.classic", f"Użycie klasycznego widoku (?view=classic): {template}", "Admin (admin@example.com)")
-                for template in ("/admin/retention", "/admin/activity", "/admin/audit")]
-    for host in HOSTS:
-        assert hosts_run[host]["classic_events"] == [list(e) for e in expected], host
-
-
 def test_classic_only_pages_redirect_to_the_vue_pages(hosts_run):
     for host in HOSTS:
         seen = hosts_run[host]["user"]
@@ -155,5 +144,5 @@ def test_error_pages_are_standalone_and_lead_back_to_the_app_on_every_host(hosts
             assert page["status"] == 404 and page["type"].startswith("text/html"), who
             assert "Nie znaleziono" in page["text"] and 'href="/matches">Wróć do aplikacji</a>' in page["text"], who
             assert "prefers-color-scheme: dark" in page["text"] and "<link" not in page["text"], who
-            assert "/static/" not in page["text"] and "view=classic" not in page["text"] and "/login" not in page["text"], who
+            assert "/static/" not in page["text"] and "/login" not in page["text"], who
         assert hosts_run[host]["errors"]["json"]["type"].startswith("application/json")

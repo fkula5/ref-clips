@@ -119,12 +119,6 @@ def test_deleted_user_keeps_rejection_record(db, make_client):
     assert db.query(UploadRejection).one().user_id is None
 
 
-def test_human_bytes_filter():
-    from app.web import human_bytes
-    assert [human_bytes(v) for v in (None, 0, 1023, 1024, 1536, 5 * 1024 ** 3)] == [
-        "—", "0 B", "1023 B", "1,0 KB", "1,5 KB", "5,0 GB"]
-
-
 def test_video_row_size_counts_original_when_present(db):
     video = ready(db, expires_in_days=2, proxy_bytes=100, size_bytes=900, original_path="uploads/a.mp4")
     assert disk.video_rows(db)[0][0].size == 1000

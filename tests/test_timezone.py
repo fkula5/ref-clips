@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from app import config, timeutil
-from app.web import env as app_env
 
 
 @pytest.fixture()
@@ -49,13 +48,6 @@ def test_another_timezone_from_config(monkeypatch):
 def test_invalid_timezone_falls_back_to_warsaw(monkeypatch):
     monkeypatch.setattr(config, "TIMEZONE", "Nie/Ma_Takiej")
     assert timeutil.local(datetime(2026, 7, 15, 10, 30)) == "15.07.2026 12:30"
-
-
-def test_local_filter_in_templates(warsaw):
-    assert "local" in app_env.filters
-    out = app_env.from_string('{{ t|local("%d.%m.%Y %H:%M") }}|{{ n|local("%d.%m.%Y") }}|{{ d|local("%d.%m.%Y") }}').render(
-        t=datetime(2026, 7, 15, 22, 30), n=None, d=date(2026, 7, 15))
-    assert out == "16.07.2026 00:30||15.07.2026"
 
 
 def test_templates_do_not_use_strftime():

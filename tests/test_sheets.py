@@ -188,7 +188,6 @@ def test_publishing_needs_a_difficulty_and_reports_empty_fields(world, db):
     r = post_edit(world, sheet_id, action="publish", difficulty="trudny", **{key: "Tekst"})
     assert r.status_code == 200 and r.json()["editing"] is False
     sheet = load(db, sheet_id)
-    assert sheets.empty_count(sheet) == (24, 25)  # 20 cells + 4 overall/recommendation + the note
     assert sheet.status == "published" and sheet.difficulty == "trudny" and not sheet.edited_after_publishing
     shown = world["coach"].get(f"/sheets/{sheet_id}", headers=JSON).json()
     assert shown["published"] is True and shown["author"] == "Trener Autor"

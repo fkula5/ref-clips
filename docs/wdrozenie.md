@@ -281,10 +281,10 @@ The Vue interface (`frontend/`) is the only interface the app serves, on every h
 
    `REFCLIPS_EXTRA_HOSTS` makes the edge Caddy serve the host from the same block as `REFCLIPS_SITE` (same headers, log redaction and upload limits, no redirect). `REFCLIPS_PUBLIC_URL` stays `https://refclips.pl`: share links, invitations, password-reset mails and the digest keep pointing at the main site. A leftover `REFCLIPS_VUE_HOSTS` or `REFCLIPS_VUE_FRONTEND` line from earlier versions is ignored and can be deleted.
 3. **Apply** as under "Own domain", step 3: `bash deploy/install-site.sh deploy/ref-clips.caddy .env`, then `docker compose up -d` (the app reads `.env` only when created). The next deploy renders the site file by itself.
-4. **Check:** `curl -sI https://v2.refclips.pl/health` gives `200`; `curl -s -H 'Accept: text/html' https://v2.refclips.pl/matches` and the same request to `https://refclips.pl/matches` both return the Vue page (`<div id="app">`); `curl -s -H 'Accept: text/html' 'https://v2.refclips.pl/clips?view=classic'` is not the Vue page (`?view=classic` opens any page in the classic interface).
+4. **Check:** `curl -sI https://v2.refclips.pl/health` gives `200`; `curl -s -H 'Accept: text/html' https://v2.refclips.pl/matches` and the same request to `https://refclips.pl/matches` both return the Vue page (`<div id="app">`).;
 5. **Behaviour:**
    - **Accounts and sessions** are the same, but cookies are per host, so everyone signs in once on each host name. No cookie sets a `Domain`, and the CSRF token is checked against the session, not against the host.
-   - **Pages the Vue interface does not have** stay server-rendered on the same host: file downloads and the like. The Vue shell only answers the routes it implements; `?view=classic` opens any page in the classic interface.
+   - **Pages the Vue interface does not have** stay server-rendered on the same host: file downloads and the like. The Vue shell only answers the routes it implements.
    - `deploy/check-log-leaks.sh` needs no change: the extra host shares the log filter of the block, so `/s/<code>`, `/set-password/<token>`, `/watch/<id>` and `/unsubscribe/<token>` are redacted for every host.
 
 ## Other sites on this server

@@ -217,7 +217,6 @@ def test_routes_that_serve_html_and_json_vary_on_accept(anon_client, client):
     for response in (anon_client.get("/set-password/abc"), anon_client.get(BASE + "/session"), client.get("/health"),
                      client.get("/matches/new", headers={"Accept": "application/json"})):
         assert "accept" in response.headers.get("vary", "").lower()
-    assert "vary" not in anon_client.get("/static/app.css").headers
 
 
 def test_clips_without_a_match_are_flagged_and_have_their_own_editor_and_no_match_links(db, make_client):

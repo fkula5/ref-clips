@@ -162,7 +162,7 @@ PUBLIC_PATHS = {"/forgot-password", "/set-password/{token}", "/health", "/s/{cod
 
 
 def test_every_route_requires_login_except_public_ones(anon_client):
-    """Sweep of all app routes without a session: apart from login and static files none may answer
+    """Sweep of all app routes without a session: apart from login none may answer
     anything but 401.
     """
     checked = 0
@@ -177,9 +177,8 @@ def test_every_route_requires_login_except_public_ones(anon_client):
     assert checked > 25
 
 
-def test_static_files_are_public(anon_client):
-    assert anon_client.get("/static/app.css").status_code == 200
-    assert anon_client.get("/static/vendor/htmx-2.0.4.min.js").status_code == 200  # HTMX is served locally, no CDN
+def test_static_files_are_gone(anon_client):
+    assert anon_client.get("/static/app.css").status_code == 404
 
 
 def test_api_docs_are_not_exposed(anon_client):
@@ -194,7 +193,7 @@ def test_csrf_missing_or_wrong_token_is_rejected(make_client, db):
     url = f"/matches/{match.id}/delete"
     assert client.post(url, headers=JSON).status_code == 403
     assert client.post(url, headers={**JSON, "X-CSRF-Token": "zly-token"}).status_code == 403
-    assert client.post(url, headers=JSON, data={"csrf_token": "zly-token"}).status_code == 403
+    assert client.post(url, headers=JSON, data={"csrf_token": good}).status_code == 403  # only the header counts
     assert client.post("/api/videos/1/marks", json={"time_sec": 1}).status_code == 403
     assert db.get(type(match), match.id) is not None
     assert client.post(url, headers={**JSON, "X-CSRF-Token": good}).status_code == 204

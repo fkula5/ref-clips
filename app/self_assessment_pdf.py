@@ -11,7 +11,7 @@ from app.web import env
 
 @cache
 def _css() -> str:
-    return (config.BASE_DIR / "app" / "static" / "self_assessment_report.css").read_text(encoding="utf-8")
+    return (config.BASE_DIR / "app" / "templates" / "self_assessment_report.css").read_text(encoding="utf-8")
 
 
 def _deny(url: str, *args, **kwargs):
