@@ -52,7 +52,10 @@ class VueShell:
             await self.app(scope, receive, send)
             return
         normalized = scope["path"].rstrip("/") or "/"
-        if b"text/html" not in dict(scope["headers"]).get(b"accept", b"") or SERVER_OWNED.fullmatch(normalized):
+        # The login page answers any Accept: a session that expires while a <video> or download fetches a file
+        # is redirected there by a request that does not ask for text/html.
+        wants_page = b"text/html" in dict(scope["headers"]).get(b"accept", b"") or normalized.startswith("/auth/")
+        if not wants_page or SERVER_OWNED.fullmatch(normalized):
             await self.app(scope, receive, send)
             return
         for pattern, replacement in ALIASES:

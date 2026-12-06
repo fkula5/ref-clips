@@ -117,3 +117,9 @@ def test_the_query_string_does_not_change_the_answer(shell_client):
 def test_shell_does_not_map_addresses_for_api_clients(shell_client):
     response = shell_client.get("/sets/3", headers={"Accept": "application/json"}, follow_redirects=False)
     assert response.json()["path"] == "/sets/3"
+
+
+def test_the_login_page_answers_a_media_request_redirected_there_by_an_expired_session(shell_client):
+    for accept in ("*/*", "video/webm,video/*;q=0.9,*/*;q=0.5", ""):
+        response = shell_client.get("/auth/login?next=/clips/1/file", headers={"Accept": accept})
+        assert response.status_code == 200 and response.text == "<div id='app'></div>", accept
