@@ -1,12 +1,11 @@
-"""Public pages: no login, session or CSRF (read-only). Routes do not use `current_user`, `render()` or
-base.html: no session cookie is read or set, and no user data is shown even if the browser is logged
-in. URLs carry the stable position of the clip in the link, never the clip id or file path; a recording
+"""Public pages: no login, session or CSRF (read-only). Routes do not use `current_user`: no session cookie
+is read or set, and no user data is shown even if the browser is logged in. URLs carry the stable position of the clip in the link, never the clip id or file path; a recording
 link has one fixed `/s/{code}/video...` set of routes. Privacy headers come from `app.privacy`.
 """
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
@@ -48,37 +47,25 @@ def share_page(request: Request, code: str, db: Session = Depends(get_db)):
     view = share.open_link(db, code)
     if view is None:
         recording = share.open_video_link(db, code)
-        json_requested = request.headers.get("accept") == "application/json"
         if recording is None:
-            if json_requested:
-                return JSONResponse({"detail": "Link nie istnieje, wygasł albo został unieważniony."},
-                                    status_code=404, headers=NO_STORE)
-            return gone_response(request)
-        if json_requested:
-            if recording.problem:
-                return JSONResponse({"detail": share.VIDEO_PROBLEMS[recording.problem]
-                                     + " Poproś osobę, która przesłała link, o nowy."}, status_code=410, headers=NO_STORE)
-            if request.method == "GET":
-                share.count_view(db, recording.link.id)
-            return JSONResponse({
-                "recording": True, "title": recording.title, "level": recording.level, "content": recording.content,
-                "filename": recording.filename, "expires": local(recording.link.expires_at), "fps": recording.fps,
-            }, headers=NO_STORE)
+            return JSONResponse({"detail": "Link nie istnieje, wygasł albo został unieważniony."},
+                                status_code=404, headers=NO_STORE)
         if recording.problem:
-            return recording_gone_response(request, recording.problem)
+            return JSONResponse({"detail": share.VIDEO_PROBLEMS[recording.problem]
+                                 + " Poproś osobę, która przesłała link, o nowy."}, status_code=410, headers=NO_STORE)
         if request.method == "GET":
             share.count_view(db, recording.link.id)
-        return templates.TemplateResponse(request, "share_video.html", {"code": code, "rec": recording},
-                                          headers=NO_STORE)
+        return JSONResponse({
+            "recording": True, "title": recording.title, "level": recording.level, "content": recording.content,
+            "filename": recording.filename, "expires": local(recording.link.expires_at), "fps": recording.fps,
+        }, headers=NO_STORE)
     if request.method == "GET":  # only page visits count; files, Range, HEAD and ZIP do not
         share.count_view(db, view.link.id)
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({
-            "single": view.single,
-            "clips": [{"position": entry.position, "category": entry.category,
-                       "level": entry.level, "filename": entry.filename} for entry in view.clips],
-        }, headers=NO_STORE)
-    return templates.TemplateResponse(request, "share.html", {"code": code, "view": view}, headers=NO_STORE)
+    return JSONResponse({
+        "single": view.single,
+        "clips": [{"position": entry.position, "category": entry.category,
+                   "level": entry.level, "filename": entry.filename} for entry in view.clips],
+    }, headers=NO_STORE)
 
 
 def _playable_recording(request: Request, db: Session, code: str):

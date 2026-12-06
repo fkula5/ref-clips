@@ -242,7 +242,8 @@ def test_recording_gone_after_the_link_was_made_shows_a_clear_message(world, ano
     world.db.commit()
     for suffix in ("", "/video/file", "/video/download"):
         r = anon_client.get(f"/s/{code}{suffix}")
-        assert r.status_code == 410 and "Nagranie jest niedostępne" in r.text and "<video" not in r.text, (how, suffix)
+        assert r.status_code == 410 and "Poproś osobę, która przesłała link, o nowy." in r.text, (how, suffix)
+        assert ("Nagranie jest niedostępne" in r.text) == bool(suffix)  # the page itself answers JSON
         assert r.headers["cache-control"] == "no-store" and r.headers["x-robots-tag"] == "noindex, nofollow"
         assert "Traceback" not in r.text and "set-cookie" not in r.headers
     world.db.refresh(link)
