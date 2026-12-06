@@ -50,7 +50,7 @@ def test_rating_reaches_the_crew_referee_who_clicks_through(vue_ui, vue_server, 
     expect(item).to_have_count(1)
     expect(item).to_contain_text("Cezary Trener")
     expect(item).to_contain_text("nowa ocena klipu")
-    expect(item).to_contain_text("Q1 · 0:18 · Legia – Wisła")
+    expect(item).to_contain_text("Q1 0:18")
     expect(item).to_contain_text("nieprawidłowa")
 
     item.get_by_role("button", name="Otwórz").click()

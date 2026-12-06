@@ -119,7 +119,7 @@ function changePage(page: number) {
             </q-item-section>
             <q-item-section side class="clip-result-meta">
               <q-badge class="state-badge" :data-status="clip.status_key" :label="clip.status" />
-              <span class="q-mt-xs text-caption info-context">Oceny {{ clip.ratings }} · Komentarze {{ clip.comments }}</span>
+              <span class="q-mt-xs text-caption info-context"><span class="meta-row"><span>Oceny {{ clip.ratings }}</span><span>Komentarze {{ clip.comments }}</span></span></span>
             </q-item-section>
           </q-item>
         </q-list>

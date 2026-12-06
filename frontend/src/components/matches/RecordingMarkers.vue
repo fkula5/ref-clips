@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { RecordingClip, RecordingState } from '../../api/recordings'
+import MetaRow from '../common/MetaRow.vue'
+import { metaParts } from '../../utils/meta'
 
 const props = defineProps<{ recording: RecordingState; busy: boolean; locked: boolean; highlighted?: number }>()
 defineEmits<{
@@ -49,9 +51,9 @@ const cutStatus = { new: 'Do wycięcia', queued: 'W kolejce', cut: 'Wycięty', e
         <q-item v-for="clip in recording.clips" :key="clip.id" :class="{ 'row-highlighted': clip.id === highlighted }">
           <q-item-section>
             <q-item-label class="marker-title"><span class="info-time">{{ clip.clock }}</span><strong>{{ clip.category || 'Znacznik' }}</strong></q-item-label>
-            <q-item-label caption class="info-context">
-              {{ clip.period && clip.period_clock ? `${clip.period} · ${clip.period_clock} od początku kwarty` : 'Kwarta nieustalona' }}
-              <span v-if="clip.official" class="info-person"> · {{ clip.official }}</span>
+            <q-item-label caption class="info-context meta-row">
+              <span>{{ clip.period && clip.period_clock ? `${clip.period} ${clip.period_clock} od początku kwarty` : 'Kwarta nieustalona' }}</span>
+              <MetaRow v-if="clip.official" class="info-person" :items="metaParts(clip.official)" />
             </q-item-label>
             <div class="row q-gutter-xs q-mt-xs">
               <q-badge class="state-badge" :data-status="clip.status" :label="cutStatus[clip.status]" :title="clip.error ?? undefined" />
@@ -71,6 +73,7 @@ const cutStatus = { new: 'Do wycięcia', queued: 'W kolejce', cut: 'Wycięty', e
 </template>
 
 <style scoped>
+h2 { overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
 .marker-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
 .period-section { scroll-margin-top: 90px; }
 .period-list { padding: 0; margin-bottom: 0; list-style: none; }

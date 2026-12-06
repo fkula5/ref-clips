@@ -6,6 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useResource } from '../composables/useResource'
 import type { SetClip } from '../types/training'
+import MetaRow from '../components/common/MetaRow.vue'
 
 const route = useRoute()
 const base = computed(() => `/sets/${route.params.id}/clips/${route.params.clipId}`)
@@ -24,7 +25,7 @@ async function saveNote() {
     <LoadingSkeleton v-if="loading && !data" variant="media" label="Ładowanie klipu szkoleniowego" class="q-mt-md" />
     <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
     <template v-if="data">
-      <header class="page-heading"><div><h1>{{ data.match }}</h1><p class="muted">{{ data.level }} · Klip {{ data.index }} z {{ data.total }}</p></div></header>
+      <header class="page-heading"><div><h1>{{ data.match }}</h1><p class="muted"><MetaRow :items="[data.level, `Klip ${data.index} z ${data.total}`]" /></p></div></header>
       <nav class="row q-gutter-sm q-mb-md" aria-label="Klipy w zestawie">
         <q-btn v-if="data.previous" outline label="Poprzedni klip" :to="{ name: 'set-clip', params: { id: data.set_id, clipId: data.previous } }" />
         <q-btn v-if="data.next" outline label="Następny klip" :to="{ name: 'set-clip', params: { id: data.set_id, clipId: data.next } }" />

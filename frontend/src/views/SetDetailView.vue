@@ -7,6 +7,7 @@ import TagBadges from '../components/clips/TagBadges.vue'
 import CatalogForm from '../components/training/CatalogForm.vue'
 import { useResource } from '../composables/useResource'
 import type { SetDetail } from '../types/training'
+import MetaRow from '../components/common/MetaRow.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -83,7 +84,7 @@ async function edit(values: Record<string, string>) {
             <q-item v-for="(clip, index) in data.items" :key="clip.id">
               <q-item-section>
                 <q-item-label>{{ index + 1 }}. {{ clip.match }}</q-item-label>
-                <q-item-label caption>{{ [clip.level, clip.official, clip.category].filter(Boolean).join(' · ') }}</q-item-label>
+                <q-item-label caption><MetaRow :items="[clip.level, clip.official, clip.category]" /></q-item-label>
                 <TagBadges v-if="clip.tags.length" :tags="clip.tags" class="q-mt-xs" />
                 <q-item-label v-if="clip.note" caption lines="2">{{ clip.note }}</q-item-label>
                 <div class="row q-gutter-xs q-mt-sm">

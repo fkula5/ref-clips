@@ -63,7 +63,7 @@ function durationProblem(selected: File, maxSeconds: number): Promise<string> {
 }
 
 function sizeProblem(selected: File, space: UploadSpace | null, max: number): string {
-  if (selected.size > max) return `Plik ma ${megabytes(selected.size)} MB — limit to ${Math.floor(max / 1048576)} MB. Przytnij albo zmniejsz plik.`
+  if (selected.size > max) return `Plik ma ${megabytes(selected.size)} MB, a limit to ${Math.floor(max / 1048576)} MB. Przytnij albo zmniejsz plik.`
   const resumes = space?.active && space.active.filename === selected.name && space.active.size === selected.size
   if (space && !resumes && selected.size > space.acceptable_bytes) {
     return `Na serwerze zmieści się teraz plik do ${space.acceptable_label}. Spróbuj później.`
@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
   <q-page class="matches-page document-page">
     <q-btn flat dense color="primary" icon="arrow_back" label="Klipy" :to="{ name: 'clips' }" class="q-mb-lg" />
     <header class="page-heading"><h1>Dodaj klip bez meczu</h1></header>
-    <p class="muted">Wgraj gotowy, już przycięty film z jedną sytuacją — np. na szkolenie. Aplikacja go nie przycina: klip to cały plik
+    <p class="muted">Wgraj gotowy, już przycięty film z jedną sytuacją (np. na szkolenie). Aplikacja go nie przycina: klip to cały plik
       <template v-if="form">(do {{ maxMinutes }} min i {{ maxMb }} MB)</template>. Powstanie bez meczu, ale będzie na liście klipów, w profilu sędziego,
       można go oceniać, komentować, dodać do zestawu i udostępnić.</p>
     <LoadingSkeleton v-if="loading && !form" variant="form" label="Ładowanie formularza klipu" />
@@ -310,7 +310,7 @@ onBeforeUnmount(() => {
             <q-btn flat label="Anuluj" :disable="busy" :to="{ name: 'clips' }" />
           </div>
           <p class="muted">Wgrywanie można przerwać i wznowić: wybierz ten sam plik i kliknij „Wgraj klip”.
-            Po wgraniu plik jest konwertowany tak jak nagrania — postęp zobaczysz tutaj, a potem otworzy się strona klipu.</p>
+            Po wgraniu plik jest konwertowany tak jak nagrania. Postęp zobaczysz tutaj, a potem otworzy się strona klipu.</p>
         </q-card-section>
       </q-form>
     </q-card>

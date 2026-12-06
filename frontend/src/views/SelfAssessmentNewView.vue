@@ -30,7 +30,7 @@ async function create() {
 <template>
   <q-page class="matches-page document-page">
     <q-btn flat dense color="primary" icon="arrow_back" label="Samooceny" :to="{ name: 'self-assessments' }" class="q-mb-lg" />
-    <header class="page-heading"><h1>Nowa samoocena — mecz spoza systemu</h1></header>
+    <header class="page-heading"><h1>Nowa samoocena: mecz spoza systemu</h1></header>
     <LoadingSkeleton v-if="loading && !data" variant="form" label="Sprawdzanie uprawnień" />
     <q-banner v-if="error" class="error-banner q-mb-md" role="alert">{{ error }}</q-banner>
     <q-card v-if="data" flat bordered>

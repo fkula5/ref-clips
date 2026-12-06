@@ -74,7 +74,7 @@ def test_upload_with_a_notes_preview_creates_the_recording_and_the_clips(vue_ui)
     expect(rows.nth(0)).to_contain_text("kroki")
     expect(rows.nth(1)).to_contain_text("Kasia Żółć")
     expect(rows.nth(1)).to_contain_text("blok / szarża")
-    expect(rows.nth(2)).to_contain_text("—")
+    expect(rows.nth(2)).to_contain_text("brak")
     expect(page.get_by_role("status").filter(has_text="2 z 3 linii zamieni się w klipy")).to_be_visible()
     page.get_by_label("Notatki do znaczników").fill(NOTES + "\n")  # editing the text drops the stale preview
     expect(page.get_by_role("button", name="Podgląd notatek")).to_be_visible()

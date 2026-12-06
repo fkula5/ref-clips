@@ -128,7 +128,7 @@ def test_m_opens_a_note_that_swallows_shortcuts_and_saves_a_described_marker(vue
     page.wait_for_timeout(300)
     assert vue_server_clips(vue_ui, video_id) == [] and vue_ui.server.marks_of(video_id) == {}
     assert page.evaluate("!document.fullscreenElement")
-    expect(page.get_by_text("Z szybkie cięcie")).to_have_count(0)  # "?" did not open the help
+    expect(page.get_by_text("szybkie cięcie")).to_have_count(0)  # "?" did not open the help
     assert page.evaluate(f"{VIDEO}.playbackRate") == 1
 
     note.fill("Roman kroki")
@@ -137,7 +137,8 @@ def test_m_opens_a_note_that_swallows_shortcuts_and_saves_a_described_marker(vue
     expect(page.get_by_text("Znacznik z notatką zapisany.")).to_be_visible()
     expect(marker_heading(page, 1)).to_be_visible()
     item = page.locator(".q-item").filter(has_text="kroki")
-    expect(item).to_contain_text("CC · Roman Sędzia")
+    expect(item).to_contain_text("CC")
+    expect(item).to_contain_text("Roman Sędzia")
     clip = vue_server_clips(vue_ui, video_id)[0]
     assert clip.official_id and clip.category_id and 24.5 < clip.time_sec < 27
 
@@ -149,9 +150,9 @@ def test_m_opens_a_note_that_swallows_shortcuts_and_saves_a_described_marker(vue
     assert len(vue_server_clips(vue_ui, video_id)) == 1
 
     page.keyboard.press("?")
-    expect(page.get_by_text("Z szybkie cięcie")).to_be_visible()
+    expect(page.get_by_text("szybkie cięcie")).to_be_visible()
     page.keyboard.press("?")
-    expect(page.get_by_text("Z szybkie cięcie")).to_have_count(0)
+    expect(page.get_by_text("szybkie cięcie")).to_have_count(0)
 
 
 def test_f_toggles_fullscreen_of_the_whole_studio_so_marking_still_works(vue_ui):
@@ -186,7 +187,7 @@ def test_a_referee_outside_the_crew_sees_the_recording_but_cannot_mark(vue_ui):
     expect(page.get_by_text("Do ustawienia: Q1, Q2.")).to_be_visible()  # they still see what is missing
     expect(page.get_by_text("Brak znaczników.")).to_be_visible()
     page.keyboard.press("?")
-    expect(page.get_by_text("Z szybkie cięcie")).to_be_visible()
+    expect(page.get_by_text("szybkie cięcie")).to_be_visible()
 
     for key in ("z", "m", "q", "Backspace"):
         page.keyboard.press(key)

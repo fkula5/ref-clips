@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useResource } from '../../composables/useResource'
 import ConfirmAction from '../common/ConfirmAction.vue'
+import MetaRow from '../common/MetaRow.vue'
 
 const labels = {
   drafts: 'Pełne nagrania', originals: 'Oryginały i przesyłane pliki', clips: 'Klipy',
@@ -104,8 +105,8 @@ async function purge() {
         <q-list separator class="q-mt-sm" aria-label="Odrzucone uploady">
           <q-item v-for="row in data.rejections" :key="row.id" class="rejection-row">
             <q-item-section>
-              <q-item-label>{{ row.filename || 'Plik' }} · {{ row.name || '—' }}</q-item-label>
-              <q-item-label caption>{{ row.date }} · Rozmiar {{ fileSize(row.size) }} · Wolne wtedy {{ fileSize(row.free) }}</q-item-label>
+              <q-item-label><MetaRow :items="[row.filename || 'Plik', row.name || 'brak nazwy']" /></q-item-label>
+              <q-item-label caption><MetaRow :items="[row.date, `Rozmiar ${fileSize(row.size)}`, `Wolne wtedy ${fileSize(row.free)}`]" /></q-item-label>
             </q-item-section>
             <q-item-section side>
               <q-btn flat dense color="negative" label="Usuń" :aria-label="`Usuń wpis o odrzuconym pliku ${row.filename || ''}`" :disable="saving" @click="change(`/admin/retention/rejections/${row.id}/delete`)" />
@@ -119,8 +120,8 @@ async function purge() {
           <q-item-section>
             <RouterLink v-if="video.match_id" class="row-link" :to="{ name: 'match-detail', params: { id: video.match_id } }">{{ video.match }}</RouterLink>
             <span v-else>{{ video.match }}</span>
-            <q-item-label>{{ video.name }} · {{ video.status }} · {{ size(video.size) }}</q-item-label>
-            <q-item-label caption>{{ video.clips }} klipów · {{ video.pending }} w kolejce · Wgrano {{ video.uploaded }} · Termin {{ video.expires || 'bez terminu' }}</q-item-label>
+            <q-item-label><MetaRow :items="[video.name, video.status, size(video.size)]" /></q-item-label>
+            <q-item-label caption><MetaRow :items="[`${video.clips} klipów`, `${video.pending} w kolejce`, `Wgrano ${video.uploaded}`, `Termin ${video.expires || 'bez terminu'}`]" /></q-item-label>
             <q-item-label v-if="video.blocker" caption>{{ video.blocker }}</q-item-label>
             <div v-else><q-btn flat dense color="negative" label="Usuń pełne nagranie" @click="pending = video; confirmPurge = true" /></div>
           </q-item-section>

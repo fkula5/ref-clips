@@ -65,6 +65,6 @@ async function submit(confirmed = false) {
         </q-form>
       </q-card-section>
     </q-card>
-    <ConfirmAction v-model="confirmation" title="Zmienić znaczniki kwart?" :message="warnings.join(' · ')" label="Zapisz i przelicz" :busy="saving" @confirm="submit(true)" />
+    <ConfirmAction v-model="confirmation" title="Zmienić znaczniki kwart?" :message="warnings.join(' ')" label="Zapisz i przelicz" :busy="saving" @confirm="submit(true)" />
   </q-page>
 </template>

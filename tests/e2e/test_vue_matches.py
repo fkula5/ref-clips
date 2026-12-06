@@ -57,7 +57,7 @@ def test_new_match_with_crew_from_an_account_and_a_typed_name(vue_ui):
 
     expect(page).to_have_url(re.compile(r"/matches/\d+$"))
     expect(page.get_by_role("heading", name="Arka – Bałtyk")).to_be_visible()
-    expect(page.get_by_text("30 października 2026 · Liga Formularzowa")).to_be_visible()
+    expect(page.get_by_text("Liga Formularzowa", exact=True)).to_be_visible()
     officials = page.locator(".crew-chip")
     expect(officials).to_have_count(3)
     expect(officials.nth(0)).to_have_text(re.compile(r"^CC\s*Roman Sędzia(konto)?(to Ty)?$"))

@@ -126,8 +126,8 @@ watch(() => clip.value?.pending, (pending, _, onCleanup) => {
         </div>
       </header>
       <nav v-if="clip.previous || clip.next" class="row q-gutter-sm q-mb-md" aria-label="Klipy w meczu">
-        <q-btn v-if="clip.previous" outline color="primary" :label="`Poprzedni klip · ${clip.previous.time}`" :to="{ name: 'clip-detail', params: { id: clip.previous.id }, query: route.query }" />
-        <q-btn v-if="clip.next" outline color="primary" :label="`Następny klip · ${clip.next.time}`" :to="{ name: 'clip-detail', params: { id: clip.next.id }, query: route.query }" />
+        <q-btn v-if="clip.previous" outline color="primary" :label="`Poprzedni klip (${clip.previous.time})`" :to="{ name: 'clip-detail', params: { id: clip.previous.id }, query: route.query }" />
+        <q-btn v-if="clip.next" outline color="primary" :label="`Następny klip (${clip.next.time})`" :to="{ name: 'clip-detail', params: { id: clip.next.id }, query: route.query }" />
       </nav>
       <q-banner v-if="actionError || clip.cut_error" class="error-banner q-mb-md" role="alert">
         {{ actionError || clip.cut_error }}
@@ -144,7 +144,7 @@ watch(() => clip.value?.pending, (pending, _, onCleanup) => {
         <q-card-section>
           <h2 class="text-h6 q-mb-sm">Opis akcji</h2>
           <dl class="clip-facts">
-            <div v-if="clip.standalone"><dt>Liga</dt><dd>{{ clip.league || '—' }}</dd></div>
+            <div v-if="clip.standalone"><dt>Liga</dt><dd>{{ clip.league || 'brak' }}</dd></div>
             <div v-else><dt>Kwarta</dt><dd><span class="info-time">{{ clip.period }}</span></dd></div>
             <div v-if="clip.official"><dt>Sędzia</dt><dd class="info-person">{{ clip.official }}</dd></div>
             <div v-if="clip.category"><dt>Kategoria</dt><dd><span class="info-category">{{ clip.category }}</span></dd></div>

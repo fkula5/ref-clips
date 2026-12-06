@@ -69,7 +69,7 @@ async function loadOlder() {
     <q-list v-else separator>
       <q-item v-for="comment in comments" :key="comment.id" class="q-px-none">
         <q-item-section>
-          <q-item-label>{{ comment.author }} · {{ comment.date }}</q-item-label>
+          <q-item-label class="meta-row"><span>{{ comment.author }}</span><span class="text-muted-token">{{ comment.date }}</span></q-item-label>
           <q-item-label class="comment-text">{{ comment.text }}</q-item-label>
           <div class="row q-gutter-xs q-mt-xs">
             <q-btn v-if="comment.can_edit" flat dense label="Edytuj" @click="formId = comment.id; text = comment.text; form?.scrollIntoView()" />

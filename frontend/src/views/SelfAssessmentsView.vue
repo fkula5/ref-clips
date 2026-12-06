@@ -23,7 +23,7 @@ const sections = computed(() => [
   <q-page class="matches-page">
     <header class="page-heading">
       <h1>{{ data?.staff ? 'Samooceny sędziów' : 'Moje samooceny' }}</h1>
-      <q-btn v-if="data?.can_create" color="primary" icon="add" label="Nowa samoocena — mecz spoza systemu" :to="{ name: 'self-assessment-new' }" />
+      <q-btn v-if="data?.can_create" color="primary" icon="add" label="Nowa samoocena: mecz spoza systemu" :to="{ name: 'self-assessment-new' }" />
     </header>
     <LoadingSkeleton v-if="loading && !data" variant="list" label="Ładowanie listy samoocen" />
     <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
@@ -35,10 +35,11 @@ const sections = computed(() => [
           <q-item v-for="item in section.items" :key="item.id" clickable :to="{ name: 'self-assessment', params: { id: item.id, mode: item.published || section.key === 'submitted' ? '' : 'edit' } }">
             <q-item-section>
               <q-item-label><strong>{{ item.title }}</strong></q-item-label>
-              <q-item-label caption>
-                <q-badge v-if="item.standalone" class="state-badge q-mr-xs" label="spoza systemu" />
-                <template v-if="item.level">{{ item.level }} · </template>
-                <template v-if="section.withAuthor">{{ item.author }} · </template>{{ item.published ? 'wysłana' : 'zapisano' }} {{ item.date }}
+              <q-item-label caption class="meta-row">
+                <q-badge v-if="item.standalone" class="state-badge" label="spoza systemu" />
+                <span v-if="item.level">{{ item.level }}</span>
+                <span v-if="section.withAuthor">{{ item.author }}</span>
+                <span>{{ item.published ? 'wysłana' : 'zapisano' }} {{ item.date }}</span>
               </q-item-label>
             </q-item-section>
             <q-item-section side><q-badge class="state-badge" :data-status="item.published ? 'ready' : 'queued'" :label="item.published ? 'Wysłana' : 'Szkic'" /></q-item-section>

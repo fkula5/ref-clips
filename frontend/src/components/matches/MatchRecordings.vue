@@ -54,7 +54,7 @@ async function change(id: number, action: 'retry' | 'delete') {
       <ul class="q-mt-sm q-mb-none">
         <li v-for="recording in needMarks" :key="recording.id">
           <RouterLink :to="{ name: 'recording', params: { id: recording.id }, hash: '#poczatki-kwart' }">{{ recording.name }}</RouterLink>
-          — brakuje: {{ recording.missing_periods.join(', ') }}
+          (brakuje: {{ recording.missing_periods.join(', ') }})
         </li>
       </ul>
     </q-banner>
@@ -75,7 +75,7 @@ async function change(id: number, action: 'retry' | 'delete') {
           </q-item-label>
           <q-item-label v-else-if="recording.queue_note" caption>{{ recording.queue_note }}</q-item-label>
           <q-item-label v-if="recording.status_key === 'queued' || recording.status_key === 'processing'" caption>
-            Po konwersji oryginał jest usuwany — zostaje wersja robocza.
+            Po konwersji oryginał jest usuwany. Zostaje wersja robocza.
           </q-item-label>
           <q-item-label v-if="recording.purged" caption>Klipy zostają.</q-item-label>
           <q-item-label v-else-if="recording.expires_on" caption class="recording-expiry" :class="{ 'expiry-soon': recording.expiry_note }">

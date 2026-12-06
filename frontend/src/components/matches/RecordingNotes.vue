@@ -97,7 +97,7 @@ function save() {
             <q-card-section>
               <q-checkbox v-model="draft.include" :label="`Dodaj wiersz ${preview.rows[i].line_no}`" :disable="busy" />
               <p>{{ preview.rows[i].raw }}</p>
-              <p v-if="preview.rows[i].warnings.length" class="muted">{{ preview.rows[i].warnings.join(' · ') }}</p>
+              <p v-if="preview.rows[i].warnings.length" class="muted">{{ preview.rows[i].warnings.join('; ') }}</p>
               <div class="row q-col-gutter-sm">
                 <q-input v-model="draft.time" class="col-12 col-sm-2" outlined dense label="Czas" :disable="busy" />
                 <q-select v-model="draft.official" class="col-12 col-sm-5" :options="preview.officials" outlined dense emit-value map-options label="Sędzia" :disable="busy" />

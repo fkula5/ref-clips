@@ -41,7 +41,7 @@ def test_share_a_recording_open_it_without_login_and_revoke(vue_ui, vue_server):
     visitor = vue_ui.page()
     visitor.goto(url)
     expect(visitor.get_by_role("heading", name="Udostępnione nagranie")).to_be_visible()
-    expect(visitor.get_by_role("heading", name="28.10.2026 · Legia – Wisła")).to_be_visible()
+    expect(visitor.get_by_role("heading", name="28.10.2026 Legia – Wisła")).to_be_visible()
     expect(visitor.get_by_text("III liga")).to_be_visible()
     expect(visitor.locator("video-player video")).to_be_visible()
     download = visitor.get_by_role("link", name="Pobierz MP4")

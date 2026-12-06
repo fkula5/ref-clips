@@ -11,6 +11,7 @@ import RecordingMarkers from '../components/matches/RecordingMarkers.vue'
 import ConfirmAction from '../components/common/ConfirmAction.vue'
 import { useSession } from '../composables/useSession'
 import { useWatchRoom } from '../composables/useWatchRoom'
+import MetaRow from '../components/common/MetaRow.vue'
 
 const route = useRoute()
 const session = useSession()
@@ -36,9 +37,9 @@ const hasRange = computed(() => rangeStart.value !== null && rangeEnd.value !== 
   && rangeEnd.value - rangeStart.value >= 0.5 && rangeEnd.value - rangeStart.value <= 240)
 const points = computed(() => [
   ...(recording.value?.periods.flatMap(({ period, mark }) => mark
-    ? [{ id: period, time: mark.time_sec, label: `Początek ${period} · ${mark.clock}`, period: true }] : []) ?? []),
+    ? [{ id: period, time: mark.time_sec, label: `Początek ${period}, ${mark.clock}`, period: true }] : []) ?? []),
   ...(recording.value?.clips.map(clip => ({
-    id: `clip-${clip.id}`, time: clip.time_sec, label: `${clip.clock} · ${clip.category || 'Znacznik'}`,
+    id: `clip-${clip.id}`, time: clip.time_sec, label: `${clip.clock}, ${clip.category || 'Znacznik'}`,
   })) ?? []),
 ])
 const {
@@ -231,8 +232,8 @@ async function removeMarker() {
               <q-btn flat label="Anuluj" @click="quickTime = null" />
             </q-form>
             <div v-if="recording.can_range" class="recording-tools range-tools">
-              <q-btn outline icon="first_page" :label="rangeStart === null ? 'Początek (I)' : `Początek · ${rangeStart.toFixed(2)} s`" :disable="!ready || locked || busy" @click="pickRange('start')" />
-              <q-btn outline icon="last_page" :label="rangeEnd === null ? 'Koniec (O)' : `Koniec · ${rangeEnd.toFixed(2)} s`" :disable="!ready || locked || busy" @click="pickRange('end')" />
+              <q-btn outline icon="first_page" :label="rangeStart === null ? 'Początek (I)' : `Początek: ${rangeStart.toFixed(2)} s`" :disable="!ready || locked || busy" @click="pickRange('start')" />
+              <q-btn outline icon="last_page" :label="rangeEnd === null ? 'Koniec (O)' : `Koniec: ${rangeEnd.toFixed(2)} s`" :disable="!ready || locked || busy" @click="pickRange('end')" />
               <q-btn flat icon="play_arrow" label="Podgląd zakresu" :disable="!hasRange || locked" @click="rangeStart !== null && rangeEnd !== null && player?.preview(rangeStart, rangeEnd)" />
               <q-btn outline icon="content_cut" label="Wytnij zakres" :disable="!hasRange || locked || busy || loading" @click="cutRange" />
               <q-btn v-if="rangeStart !== null || rangeEnd !== null" flat label="Wyczyść zakres" @click="clearRange" />
@@ -258,7 +259,7 @@ async function removeMarker() {
         <q-card v-if="room" flat bordered class="q-mb-md">
           <q-card-section>
             <h2 class="text-h6">Wspólne oglądanie</h2>
-            <p role="status">{{ roomStatus }}<template v-if="leader"> · {{ leading ? 'Ty sterujesz' : `Steruje ${leader.name}` }}</template></p>
+            <p role="status"><MetaRow :items="[roomStatus, leader && (leading ? 'Ty sterujesz' : `Steruje ${leader.name}`)]" /></p>
             <q-input :model-value="link" outlined readonly label="Link do pokoju" />
             <q-list v-if="people.length" separator>
               <q-item v-for="person in people" :key="person.id">

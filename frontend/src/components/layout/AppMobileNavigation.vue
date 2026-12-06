@@ -44,7 +44,8 @@ const menuId = useId()
 .mobile-menu-trigger { min-width: 44px; min-height: 44px; }
 
 .mobile-menu {
-  width: min(270px, calc(100vw - 24px));
+  width: min(270px, calc(100dvw - 24px));
+  max-width: 100%;
   color: var(--text-body);
 }
 

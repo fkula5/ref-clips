@@ -88,7 +88,7 @@ async function edit(values: Record<string, string>) {
             <q-item v-for="member in data.activity" :key="member.id">
               <q-item-section>
                 <q-item-label><RouterLink :to="{ name: 'referee', params: { id: member.id } }">{{ member.name }}</RouterLink></q-item-label>
-                <q-item-label caption>Nagrania {{ member.recordings }} · Znaczniki {{ member.markers }} · Opisane {{ member.described }}</q-item-label>
+                <q-item-label caption class="meta-row"><span>Nagrania {{ member.recordings }}</span><span>Znaczniki {{ member.markers }}</span><span>Opisane {{ member.described }}</span></q-item-label>
                 <q-item-label v-if="member.last" caption>Ostatnia aktywność: {{ member.last }}</q-item-label>
                 <div v-if="data.can_manage"><q-btn flat dense color="negative" label="Usuń z grupy" @click="ask(`/referees/${member.id}/remove`, 'Usunąć sędziego?', member.name)" /></div>
               </q-item-section>

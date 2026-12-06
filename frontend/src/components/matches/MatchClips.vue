@@ -72,3 +72,7 @@ function chooseTags(ids: string[]) {
     />
   </section>
 </template>
+
+<style scoped>
+h2 { overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
+</style>

@@ -6,6 +6,7 @@ import { useResource } from '../../composables/useResource'
 import { useSession } from '../../composables/useSession'
 import type { SelectOption } from '../../types/api'
 import ConfirmAction from '../common/ConfirmAction.vue'
+import MetaRow from '../common/MetaRow.vue'
 
 interface Account { id: number; name: string; email: string; roles: string[]; active: boolean; has_password: boolean }
 const router = useRouter()
@@ -87,8 +88,8 @@ async function createInvite(user: Account) {
       <q-list bordered separator class="surface-panel rounded-borders">
         <q-item v-for="user in data.items" :key="user.id">
           <q-item-section>
-            <q-item-label>{{ user.name }} · {{ user.active ? 'Aktywne' : 'Nieaktywne' }}</q-item-label>
-            <q-item-label caption>{{ user.email }} · {{ user.roles.map(role => data?.roles.find(option => option.value === role)?.label ?? role).join(', ') }}</q-item-label>
+            <q-item-label><MetaRow :items="[user.name, user.active ? 'Aktywne' : 'Nieaktywne']" /></q-item-label>
+            <q-item-label caption><MetaRow :items="[user.email, user.roles.map(role => data?.roles.find(option => option.value === role)?.label ?? role).join(', ')]" /></q-item-label>
             <q-form v-if="editing?.id === user.id" class="q-gutter-sm q-mt-sm" @submit="updateRoles">
               <q-select v-model="selected" :options="data.roles" outlined multiple use-chips emit-value map-options label="Role użytkownika" />
               <q-btn type="submit" color="primary" label="Zapisz role" :loading="saving" :disable="!selected.length" />

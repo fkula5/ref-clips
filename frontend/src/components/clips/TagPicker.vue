@@ -13,7 +13,7 @@ const hintId = useId()
     <p v-if="hint" :id="hintId" class="muted tag-hint">{{ hint }}</p>
     <div class="tag-choices">
       <label v-for="tag in choices" :key="tag.id" class="tag-choice"
-        :title="tag.description ? `${tag.name} — ${tag.description}` : tag.name">
+        :title="tag.description ? `${tag.name}: ${tag.description}` : tag.name">
         <input v-model="selected" type="checkbox" :value="String(tag.id)">
         <span><b>{{ tag.code }}</b> {{ tag.name }}</span>
       </label>
@@ -50,5 +50,6 @@ const hintId = useId()
 }
 .tag-choice input:checked + span { border-color: var(--q-primary); background: var(--surface-accent); color: var(--text-link); }
 .tag-choice input:focus-visible + span { outline: 3px solid var(--q-primary); outline-offset: 2px; }
-.tag-picker:disabled .tag-choice { opacity: 0.6; cursor: default; }
+.tag-picker:disabled .tag-choice { cursor: not-allowed; }
+.tag-picker:disabled .tag-choice span { background: var(--surface-separator); color: var(--text-muted); border-color: var(--surface-border); }
 </style>

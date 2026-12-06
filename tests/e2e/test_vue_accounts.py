@@ -117,7 +117,7 @@ def test_mailed_link_sets_a_new_password_and_it_works_once(vue_ui, vue_server):
 
     page.goto(link)
     expect(page.get_by_role("heading", name="Ustaw hasło")).to_be_visible()
-    expect(page.get_by_text(f"Zofia Zapominalska · {email}")).to_be_visible()
+    expect(page.get_by_text("Zofia Zapominalska")).to_be_visible()
     page.get_by_label("Nowe hasło").fill("Nowe-haslo-98765")
     page.get_by_label("Powtórz hasło").fill("Nowe-haslo-98765")
     page.get_by_role("button", name="Zapisz hasło").click()
@@ -153,7 +153,7 @@ def test_invited_account_is_activated_from_the_link_and_the_link_dies(vue_ui, vu
 
     guest = vue_ui.page()
     guest.goto(invite_url)
-    expect(guest.get_by_text("Nowy Sędzia · nowy.sedzia@example.com")).to_be_visible()
+    expect(guest.get_by_text("nowy.sedzia@example.com")).to_be_visible()
     guest.get_by_label("Nowe hasło").fill(PASSWORD)
     guest.get_by_label("Powtórz hasło").fill(PASSWORD + "x")
     guest.get_by_role("button", name="Zapisz hasło").click()

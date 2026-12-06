@@ -7,6 +7,7 @@ import { confirmDialog } from '../composables/useConfirmDialog'
 import { useDirtyGuard } from '../composables/useDirtyGuard'
 import { useResource } from '../composables/useResource'
 import type { Assessment } from '../types/assessments'
+import MetaRow from '../components/common/MetaRow.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -109,19 +110,19 @@ function print() { window.print() }
           </q-card-section>
           <q-card-section v-else>
             <h2 class="text-h6">Mecz</h2>
-            <p class="q-mb-sm">{{ [data.header.level, data.header.date, data.header.team_a, data.header.team_b].filter(Boolean).join(' · ') }}</p>
-            <p class="q-mb-none">{{ [data.header.main_referee, data.header.assistants].filter(Boolean).join(' · ') }}</p>
+            <p class="q-mb-sm"><MetaRow :items="[data.header.level, data.header.date, data.header.team_a, data.header.team_b]" /></p>
+            <p class="q-mb-none"><MetaRow :items="[data.header.main_referee, data.header.assistants]" /></p>
           </q-card-section>
         </q-card>
         <q-card flat bordered>
           <q-card-section>
             <h2 class="text-h6">Klipy</h2>
             <p v-if="editing" class="muted">Do wysłania potrzeba {{ data.match_id ? '' : 'uzupełnionego nagłówka (asystenci są opcjonalni), ' }}co najmniej {{ data.min_clips }} klipów z opisami i odpowiedzi na wszystkie trzy pytania.
-              {{ data.match_id ? 'Wybierz klipy z tego meczu. Opis jest wstępnie skopiowany z klipu — zmiana dotyczy tylko tej samooceny, nie samego klipu. Klip, którego nie wycięto w aplikacji, dodasz ręcznie.' : 'Ten mecz nie jest w systemie, więc nazwę i opis każdego klipu wpisujesz sam(a).' }}</p>
+              {{ data.match_id ? 'Wybierz klipy z tego meczu. Opis jest wstępnie skopiowany z klipu. Zmiana dotyczy tylko tej samooceny, nie samego klipu. Klip, którego nie wycięto w aplikacji, dodasz ręcznie.' : 'Ten mecz nie jest w systemie, więc nazwę i opis każdego klipu wpisujesz sam(a).' }}</p>
             <p v-if="!data.rows.length" class="muted">Brak klipów w samoocenie.</p>
             <q-card v-for="(row, index) in data.rows" :key="row.id" flat bordered class="q-mb-sm">
               <q-card-section class="q-gutter-sm">
-                <strong>Klip {{ index + 1 }} · {{ row.manual ? 'Wpisany ręcznie' : row.name }}</strong>
+                <strong>Klip {{ index + 1 }}: {{ row.manual ? 'Wpisany ręcznie' : row.name }}</strong>
                 <span v-if="!row.manual && row.time" class="muted"> {{ row.time }}</span>
                 <q-badge v-if="row.deleted" class="state-badge q-ml-xs" data-status="queued" label="klip został usunięty" />
                 <q-btn v-if="row.clip_id" flat dense color="primary" :label="`Otwórz klip ${row.time}`" :to="{ name: 'clip-detail', params: { id: row.clip_id } }" target="_blank" />
