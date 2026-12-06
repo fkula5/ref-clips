@@ -110,7 +110,7 @@ def test_other_requests_under_s_get_the_same_plain_404_without_cookies(world, an
     _, code = link_to(world, world.clip())
     r = getattr(anon_client, method)(url.format(c=code))
     assert r.status_code == 404 and "set-cookie" not in r.headers
-    assert snapshot(r)[1:] == snapshot(anon_client.get("/s/" + "A" * 43))[1:] or method == "head"
+    assert snapshot(r)[1:] == snapshot(anon_client.get("/s/" + "A" * 43 + "/zip"))[1:] or method == "head"
 
 
 def test_public_page_and_filenames_hide_names_teams_description_comments(world, anon_client):

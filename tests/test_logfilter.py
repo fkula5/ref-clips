@@ -1,7 +1,7 @@
 import logging
 
 from app import accounts, logfilter
-from tests.helpers import make_user
+from tests.helpers import anon_csrf_headers, make_user
 
 
 def _invite_token(db):
@@ -67,7 +67,6 @@ def test_set_password_page_does_not_pass_the_token_on(anon_client, db):
         assert r.status_code == status
         assert r.headers["referrer-policy"] == "no-referrer"
         assert r.headers["cache-control"] == "no-store"
-    csrf = anon_client.cookies.get("rc_csrf")
-    r = anon_client.post(f"/set-password/{token}",
-                         data={"password": "a", "password2": "b", "csrf_token": csrf})
+    r = anon_client.post(f"/set-password/{token}", data={"password": "a", "password2": "b"},
+                         headers=anon_csrf_headers(anon_client))
     assert r.status_code == 422 and r.headers["referrer-policy"] == "no-referrer"

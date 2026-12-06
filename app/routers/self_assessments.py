@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from app import flash, leagues, permissions, self_assessment_pdf, self_assessments, share
+from app import leagues, permissions, self_assessment_pdf, self_assessments, share
 from app.auth import current_user, require
 from app.db import get_db
 from app.loaders import get_match
@@ -21,7 +21,7 @@ from app.models import Match, SelfAssessment, User
 from app.pagination import parse_page
 from app.timeutil import local
 from app.self_assessments import SelfAssessmentError
-from app.web import mark_seen, render
+from app.web import mark_seen
 
 router = APIRouter()
 log = logging.getLogger("self_assessments")
@@ -86,74 +86,44 @@ def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
     }, headers={"Cache-Control": "no-store"})
 
 
-def render_form(request: Request, db: Session, sa: SelfAssessment, *, values: dict[str, str] | None = None,
-                order: list[int] | None = None, errors: list[str] | None = None, notice: str | None = None,
-                status_code: int = 200):
-    """After a failed save `values` is what the user typed; it is shown instead of the stored text."""
-    return render(request, "self_assessment_form.html", status_code=status_code, sa=sa, match=sa.match,
-                  h=self_assessments.header(sa), league_names=leagues.active_names(db), questions=self_assessments.QUESTIONS,
-                  rows=self_assessments.ordered(sa, order), values={**self_assessments.form_values(sa), **(values or {})},
-                  errors=errors or [], error_notice=notice, unsaved=bool(errors) and not notice,
-                  hints=self_assessments.clip_hint(sa), available=self_assessments.available_clips(db, sa),
-                  min_clips=self_assessments.MIN_CLIPS)
-
-
 @router.get("/self-assessments")
 def list_page(request: Request, db: Session = Depends(get_db),
               user: User = require(permissions.can_see_self_assessments)):
     submitted, pager, mine = self_assessments.listing(db, user, parse_page(request.query_params.get("page")))
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({
-            "mine": [summary(sa) for sa in mine], "submitted": [summary(sa) for sa in submitted],
-            "page": pager.page, "pages": pager.pages,
-            "can_create": permissions.can_create_standalone_self_assessment(user),
-            "staff": permissions.can_view_submitted_self_assessments(user),
-        }, headers={"Cache-Control": "no-store"})
-    return render(request, "self_assessments.html", submitted=submitted, pager=pager, mine=mine,
-                  staff=permissions.can_view_submitted_self_assessments(user),
-                  can_create_standalone=permissions.can_create_standalone_self_assessment(user))
+    return JSONResponse({
+        "mine": [summary(sa) for sa in mine], "submitted": [summary(sa) for sa in submitted],
+        "page": pager.page, "pages": pager.pages,
+        "can_create": permissions.can_create_standalone_self_assessment(user),
+        "staff": permissions.can_view_submitted_self_assessments(user),
+    }, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/self-assessments/new")
-def new_standalone(request: Request, user: User = require(permissions.can_create_standalone_self_assessment)):
-    """Nothing is created here (a reload must not start another draft): the Vue screen asks first, the server
-    rendered interface starts it from the list.
-    """
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"can_create": True}, headers={"Cache-Control": "no-store"})
-    return flash.redirect_with_page_notice("/self-assessments", "Samoocenę meczu spoza systemu zakładasz przyciskiem na liście.")
+def new_standalone(user: User = require(permissions.can_create_standalone_self_assessment)):
+    """Nothing is created here (a reload must not start another draft): the Vue screen asks first."""
+    return JSONResponse({"can_create": True}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/self-assessments/new")
-def open_standalone(request: Request, db: Session = Depends(get_db),
+def open_standalone(db: Session = Depends(get_db),
                     user: User = require(permissions.can_create_standalone_self_assessment)):
     sa = self_assessments.create_standalone(db, user)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"id": sa.id, "editing": True})
-    return flash.redirect_with_page_notice(f"/self-assessments/{sa.id}/edit", "Założono samoocenę jako szkic.")
+    return JSONResponse({"id": sa.id, "editing": True})
 
 
 @router.post("/matches/{match_id}/self-assessments")
-def open_sa(request: Request, db: Session = Depends(get_db), match: Match = Depends(get_match),
+def open_sa(db: Session = Depends(get_db), match: Match = Depends(get_match),
             user: User = require(permissions.can_fill_self_assessment, get_match)):
-    sa, created = self_assessments.get_or_create(db, match, user)
+    sa, _ = self_assessments.get_or_create(db, match, user)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"id": sa.id, "editing": not sa.is_submitted})
-    if sa.is_submitted:
-        return flash.redirect_with_page_notice(f"/self-assessments/{sa.id}", "Ta samoocena została już wysłana.")
-    return flash.redirect_with_page_notice(
-        f"/self-assessments/{sa.id}/edit", "Założono samoocenę jako szkic." if created else "Wracasz do swojego szkicu.")
+    return JSONResponse({"id": sa.id, "editing": not sa.is_submitted})
 
 
 @router.get("/self-assessments/{self_assessment_id}")
 def show(request: Request, db: Session = Depends(get_db), sa: SelfAssessment = view_sa):
     mark_seen(request, db, self_assessment_id=sa.id)
-    if request.headers.get("accept") == "application/json":
-        return _data(db, sa, request.state.user)
-    return render(request, "self_assessment.html", sa=sa, match=sa.match, h=self_assessments.header(sa),
-                  questions=self_assessments.QUESTIONS)
+    return _data(db, sa, request.state.user)
 
 
 def render_pdf_or_503(sa: SelfAssessment) -> bytes:
@@ -192,55 +162,37 @@ def zip_archive(sa: SelfAssessment = view_sa):
 
 @router.get("/self-assessments/{self_assessment_id}/edit")
 def edit_form(request: Request, db: Session = Depends(get_db), sa: SelfAssessment = edit_sa):
-    if request.headers.get("accept") == "application/json":
-        return _data(db, sa, request.state.user)
-    return render_form(request, db, sa)
+    return _data(db, sa, request.state.user)
 
 
 @router.post("/self-assessments/{self_assessment_id}/edit")
-def save(request: Request, db: Session = Depends(get_db), sa: SelfAssessment = edit_sa,
+def save(db: Session = Depends(get_db), sa: SelfAssessment = edit_sa,
          body: tuple[dict[str, str], list[int]] = Depends(posted)):
     """`action` is save, submit, or a row action: add:<clip id>, manual, remove:<row id>, up:<row id>, down:<row id>."""
     fields, order = body
     action = fields.get("action", "save")
     try:
-        submitted = self_assessments.save(db, sa, fields, order, action)
+        self_assessments.save(db, sa, fields, order, action)
     except SelfAssessmentError as exc:
         if exc.saved:
             db.commit()
         else:
             db.rollback()
         note = "Nie wysłano samooceny. Szkic został zapisany." if exc.saved else None
-        if request.headers.get("accept") == "application/json":
-            raise HTTPException(exc.status_code, " ".join([*([note] if note else []), *exc.errors])) from exc
-        sa = db.get(SelfAssessment, sa.id)
-        return render_form(request, db, sa, values=None if exc.saved else fields, order=None if exc.saved else order,
-                           errors=exc.errors, notice=note, status_code=exc.status_code)
+        raise HTTPException(exc.status_code, " ".join([*([note] if note else []), *exc.errors])) from exc
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"id": sa.id, "editing": not sa.is_submitted})
-    if submitted:
-        return flash.redirect_with_page_notice(f"/self-assessments/{sa.id}", "Wysłano samoocenę. Nie można jej już edytować.")
-    if action != "save":
-        return flash.redirect_with_page_notice(f"/self-assessments/{sa.id}/edit#klipy", "Zapisano szkic.")
-    return flash.redirect_with_page_notice(f"/self-assessments/{sa.id}/edit", "Zapisano szkic.")
+    return JSONResponse({"id": sa.id, "editing": not sa.is_submitted})
 
 
 @router.post("/self-assessments/{self_assessment_id}/delete")
-def delete(request: Request, db: Session = Depends(get_db), sa: SelfAssessment = delete_sa):
-    back = f"/matches/{sa.match_id}#samoocena" if sa.match_id else "/self-assessments"
+def delete(db: Session = Depends(get_db), sa: SelfAssessment = delete_sa):
     db.delete(sa)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"deleted": True})
-    return flash.redirect_with_page_notice(back, "Usunięto szkic samooceny.")
+    return JSONResponse({"deleted": True})
 
 
 @router.post("/self-assessments/{self_assessment_id}/reopen")
-def reopen(request: Request, db: Session = Depends(get_db), sa: SelfAssessment = reopen_sa):
+def reopen(db: Session = Depends(get_db), sa: SelfAssessment = reopen_sa):
     self_assessments.reopen(sa)
     db.commit()
-    if request.headers.get("accept") == "application/json":
-        return JSONResponse({"id": sa.id, "editing": False})
-    return flash.redirect_with_page_notice(
-        f"/self-assessments/{sa.id}", "Przywrócono samoocenę do edycji. Autor może ją znów poprawić i wysłać.")
+    return JSONResponse({"id": sa.id, "editing": False})

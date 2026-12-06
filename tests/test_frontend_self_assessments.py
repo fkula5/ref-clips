@@ -24,12 +24,6 @@ def test_the_new_entry_point_needs_a_session(anon_client):
     assert anon_client.get("/self-assessments/new", headers=JSON).status_code == 401
 
 
-def test_the_classic_address_leads_back_to_the_list_instead_of_creating(w):
-    r = w.c["ref"].get("/self-assessments/new", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/self-assessments"
-    assert w.db.query(SelfAssessment).count() == 0
-
-
 def test_creating_over_json_needs_the_role_and_a_csrf_token(w):
     for who in ("coach", "admin"):
         assert w.c[who].post("/self-assessments/new", headers=JSON).status_code == 403

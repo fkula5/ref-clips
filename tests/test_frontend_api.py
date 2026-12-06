@@ -202,19 +202,19 @@ def test_vue_admin_data_excludes_credentials_and_uses_role_gates(admin, make_cli
 def test_csrf_bootstrap_reuses_the_cookie_so_other_tabs_keep_working(anon_client, db):
     first = anon_client.get(BASE + "/csrf")
     assert first.cookies.get("rc_csrf") == first.json()["csrf_token"]
-    classic_form_token = anon_client.cookies.get("rc_csrf")
+    cookie_token = anon_client.cookies.get("rc_csrf")
     second = anon_client.get(BASE + "/csrf")
     assert second.json() == first.json()
     assert "set-cookie" not in second.headers
-    assert anon_client.cookies.get("rc_csrf") == classic_form_token
+    assert anon_client.cookies.get("rc_csrf") == cookie_token
     user = make_user(db)
-    login = anon_client.post("/login", data={"email": user.email, "password": PASSWORD, "csrf_token": classic_form_token},
-                             follow_redirects=False)
-    assert login.status_code == 303
+    login = anon_client.post(BASE + "/login", data={"email": user.email, "password": PASSWORD},
+                             headers={"Accept": "application/json", "X-CSRF-Token": first.json()["csrf_token"]})
+    assert login.status_code == 200
 
 
 def test_routes_that_serve_html_and_json_vary_on_accept(anon_client, client):
-    for response in (anon_client.get("/login"), anon_client.get(BASE + "/session"), client.get("/health"),
+    for response in (anon_client.get("/set-password/abc"), anon_client.get(BASE + "/session"), client.get("/health"),
                      client.get("/matches/new", headers={"Accept": "application/json"})):
         assert "accept" in response.headers.get("vary", "").lower()
     assert "vary" not in anon_client.get("/static/app.css").headers

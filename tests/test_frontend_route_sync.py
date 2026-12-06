@@ -191,7 +191,7 @@ def test_alias_targets_are_served_by_the_shell():
 # GET routes that stay on the server on a Vue host: JSON endpoints, files and downloads, the watch room's page
 # (its own redirect logic) and the HTMX partials of the classic pages (only fetched with `HX-Request`).
 SERVER_ONLY = re.compile(
-    r"/health|/api/.*|/watch/\{room_id\}|/admin/activity/panel|/notifications/bell|/matches/\{match_id\}/videos-panel"
+    r"/health|/api/.*|/watch/\{room_id\}|/notifications/bell|/matches/\{match_id\}/videos-panel"
     r"|/(?:clips|matches)/\{(?:clip|match)_id\}/comments(?:/\{comment_id\})?"
     r"|.*/(?:download|file|stream|pdf|zip|clip)|/clips/export\.zip|/s/\{code\}/.*|/uploads/.*"
 )
