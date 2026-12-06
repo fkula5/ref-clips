@@ -83,15 +83,9 @@ app.include_router(watch_routes.router, dependencies=PROTECTED)
 app.include_router(watch_routes.ws_router)
 
 
-def _wants_page(request: Request) -> bool:
-    return (request.method == "GET" and not request.url.path.startswith("/api/")
-            and request.headers.get("accept") != "application/json"
-            and "hx-request" not in request.headers)
-
-
-def _is_browser_form(request: Request) -> bool:
-    return ("text/html" in request.headers.get("accept", "") and "hx-request" not in request.headers
-            and not request.url.path.startswith("/api/"))
+def _is_file_navigation(request: Request) -> bool:
+    """A browser opening a link (not an API call): errors are shown as a standalone page."""
+    return "text/html" in request.headers.get("accept", "") and not request.url.path.startswith("/api/")
 
 
 ERROR_HEADINGS = {403: "Brak dostępu", 404: "Nie znaleziono", 405: "Nieobsługiwana operacja",
@@ -114,7 +108,7 @@ def error_page(request: Request, status_code: int, detail: str | None = None):
 async def validation_error(request: Request, exc: RequestValidationError):
     if request.url.path.startswith("/s/"):  # public links: always the same plain page, no cookies
         return share.gone_response(request)
-    if _is_browser_form(request):
+    if _is_file_navigation(request):
         return error_page(request, 422)
     return await request_validation_exception_handler(request, exc)
 
@@ -124,12 +118,12 @@ async def http_error(request: Request, exc: HTTPException):
     if request.url.path.startswith("/s/"):  # public links: every error (404, 405) looks the same
         return share.gone_response(request)
     if exc.status_code == 401:
-        if _wants_page(request):
+        if (request.method == "GET" and not request.url.path.startswith("/api/")
+                and request.headers.get("accept") != "application/json"):  # also plain <video>/<a> requests
             target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-            return RedirectResponse(f"/login?next={quote(target, safe='/')}", status_code=303)
-        headers = {"HX-Redirect": "/login"} if "hx-request" in request.headers else None
-        return JSONResponse({"detail": exc.detail}, status_code=401, headers=headers)
-    if _is_browser_form(request):
+            return RedirectResponse(f"/auth/login?next={quote(target, safe='/')}", status_code=303)
+        return JSONResponse({"detail": exc.detail}, status_code=401)
+    if _is_file_navigation(request):
         return error_page(request, exc.status_code, str(exc.detail))
     return JSONResponse({"detail": exc.detail}, status_code=exc.status_code,
                         headers=getattr(exc, "headers", None))

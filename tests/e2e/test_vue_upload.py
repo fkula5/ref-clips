@@ -195,8 +195,7 @@ def test_cancelling_the_current_upload_removes_it_from_the_server(vue_ui):
 
 
 def test_a_second_upload_by_the_same_user_is_refused_and_the_previous_one_can_be_cancelled(vue_ui, tmp_path):
-    # Once the first page's upload is cancelled from the second page, its pending retry gets 404.
-    vue_ui.allow(r"ERR_CONNECTION_RESET|status of 409|status of 404")
+    vue_ui.allow(r"ERR_CONNECTION_RESET|status of 409")
     first, match_id = open_match(vue_ui)
     state = {"patches": 0, "block": False}
     drop_after(first, state, 2)
@@ -204,6 +203,8 @@ def test_a_second_upload_by_the_same_user_is_refused_and_the_previous_one_can_be
     first.get_by_role("button", name="Prześlij nagranie").click()
     wait_until(first, lambda: state["block"], message="upload nie doszedł do zerwania")
     assert uploads_left(vue_ui, match_id)
+    # The upload is abandoned (tab closed); an open tab would keep retrying and start a new upload after the cancel.
+    first.close()
 
     other_file = tmp_path / "inny-plik.mp4"
     other_file.write_bytes(vue_ui.server.sample.read_bytes()[:700_000])

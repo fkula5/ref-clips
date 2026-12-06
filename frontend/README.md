@@ -39,7 +39,11 @@ src/
   types/                  typy danych i odpowiedzi API
 ```
 
-Nowe widoki dodawaj do `views/` i rejestruj w `router/index.ts`.
+Nowe widoki dodawaj do `views/` i rejestruj w `router/index.ts`. Po stronie serwera nic nie trzeba
+dopisywać: każde nawigowanie przeglądarki (GET z `Accept: text/html`) dostaje `index.html`, a nieznane
+adresy pokazuje trasa `not-found`. Wyjątek to adresy należące do serwera (pliki, pobieranie, `/api/`,
+`/assets/`, `/watch/`; wzorzec `SERVER_OWNED` w `app/frontend_shell.py`), więc trasa Vue nie może
+kończyć się na `/download`, `/file`, `/stream`, `/pdf` ani `/zip`.
 Widoki wymagające sesji umieszczaj jako dzieci `MainLayout`.
 Podczas pobierania danych widoki korzystają ze wspólnego komponentu
 `components/common/LoadingSkeleton.vue`. Dobierz wariant do układu widoku.
@@ -49,7 +53,8 @@ Analiza nagrania ma adres `/recordings/:id`, a zestawy szkoleniowe `/training-se
 Dotychczasowe polskie adresy przekierowują do nowych tras z zachowaniem filtrów i fragmentu URL.
 Vue Router używa historii przeglądarki; filtry i strona listy są w query string.
 Gdy adres widoku pokrywa się z endpointem FastAPI, żądania dokumentu HTML
-otwierają Vue, a żądania API trafiają do FastAPI.
+otwierają Vue, a żądania API (`Accept: application/json`) trafiają do FastAPI.
+`tests/test_spa_fallback.py` czyta `router/index.ts` i sprawdza, że każda trasa dostaje powłokę.
 Ochrona tras w przeglądarce uzupełnia uprawnienia sprawdzane przez backend.
 
 ## Uruchomienie lokalne

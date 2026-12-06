@@ -1,5 +1,5 @@
-"""Run by tests/test_vue_hosts.py in a child process: the Vue wiring in app/main.py is decided when the module
-is imported, so each configuration needs its own interpreter. Prints one JSON object of observations.
+"""Run by tests/test_hosts.py in a child process: the app is wired when app.main is imported, so each configuration
+needs its own interpreter. Prints one JSON object of observations.
 
 Environment: REFCLIPS_DATA_DIR and REFCLIPS_FRONTEND_DIST.
 """
@@ -44,23 +44,22 @@ def main():
         user.cookies.set(config.SESSION_COOKIE, token)
         user.headers["X-CSRF-Token"] = csrf
         paths_html = ["/matches", "/clips", "/clips/12", "/admin", "/admin/users", "/admin/tags", "/admin/activity",
-                      "/admin/audit", "/clips/new", "/self-assessments/new", "/clips/12/file", "/login", "/forgot-password",
+                      "/admin/audit", "/clips/new", "/self-assessments/new", "/clips/12/file", "/no-such-page", "/login", "/forgot-password",
                       "/sets/3", "/sets/3/clips/4", "/videos/5?t=3", "/videos/5/edit", "/settings/notifications",
                       "/s/abc", "/s/abc/zip", "/s/abc/clips/1/file", "/unsubscribe/abc"]
         seen = {"anon": {p: snapshot(anon.get(p, headers=HTML, follow_redirects=False)) for p in paths_html},
                 "user": {p: snapshot(user.get(p, headers=HTML, follow_redirects=False))
                          for p in ("/matches", "/clips/12", "/admin/users", "/admin/tags", "/admin/activity",
                                    "/admin/audit", "/clips/new", "/self-assessments/new", "/admin/retention",
-                                   "/admin/retention?view=classic", "/groups/new", "/sets/new")}}
+                                   "/no-such-page", "/groups/new", "/sets/new")}}
         with SessionLocal() as db:
             db.query(AuditEvent).delete()
             db.commit()
-        seen["errors"] = {"user": snapshot(user.get("/no-such-page", headers=HTML, follow_redirects=False)),
-                          "anon": snapshot(anon.get("/no-such-page", headers=HTML, follow_redirects=False)),
+        seen["errors"] = {"user": snapshot(user.get("/videos/999999/download", headers=HTML, follow_redirects=False)),
+                          "anon": snapshot(anon.post("/no-such-page", headers=HTML, follow_redirects=False)),
                           "json": snapshot(user.get("/no-such-page", headers={"Accept": "application/json"},
                                                     follow_redirects=False)),
                           "form": snapshot(user.post("/no-such-page", headers=HTML, follow_redirects=False))}
-        seen["hx"] = snapshot(anon.get("/clips", headers={**HTML, "HX-Request": "true"}, follow_redirects=False))
         seen["json_session"] = snapshot(anon.get("/api/frontend/session", follow_redirects=False))
         seen["json_share"] = snapshot(anon.get("/s/abc", headers={"Accept": "application/json"}, follow_redirects=False))
         seen["assets"] = snapshot(anon.get("/assets/app.js", follow_redirects=False))

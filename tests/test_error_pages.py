@@ -1,3 +1,4 @@
+"""Missing file links answer a standalone error page; the browser pages themselves are the Vue shell (tests/test_spa_fallback.py)."""
 from datetime import timedelta
 
 from app import config
@@ -8,7 +9,7 @@ HTML = {"Accept": "text/html"}
 
 def test_unknown_route_answers_a_plain_page_without_the_users_name_or_menu(make_client):
     client, user = make_client("coach", name="Cezary Trener")
-    for path in ("/groups/1/coachs", "/no/such/page"):
+    for path in ("/groups/1/coachs/file", "/no/such/file"):
         r = client.get(path, headers=HTML)
         assert r.status_code == 404 and "Nie ma takiej strony" in r.text
         assert "Cezary Trener" not in r.text and "Zaloguj się" not in r.text and "<nav" not in r.text
@@ -17,12 +18,12 @@ def test_unknown_route_answers_a_plain_page_without_the_users_name_or_menu(make_
 
 def test_the_error_page_is_the_same_for_a_visitor_and_a_logged_in_user(make_client, anon_client):
     client, _ = make_client("coach", name="Cezary Trener")
-    assert client.get("/no/such/page", headers=HTML).text == anon_client.get("/no/such/page", headers=HTML).text
+    assert client.get("/no/such/file", headers=HTML).text == anon_client.get("/no/such/file", headers=HTML).text
 
 
 def test_validation_errors_raised_before_auth_answer_the_same_plain_page(make_client):
     client, _ = make_client("coach", name="Cezary Trener")
-    r = client.get("/matches/abc/edit", headers=HTML)
+    r = client.get("/videos/abc/download", headers=HTML)
     assert r.status_code == 422 and "Nieprawidłowe dane" in r.text and "Cezary Trener" not in r.text
 
 
@@ -32,7 +33,7 @@ def test_an_error_page_does_not_look_up_or_extend_the_session(make_client, db):
     soon = utcnow() + timedelta(days=1)  # a normal page would extend this one
     db.query(AuthSession).update({"expires_at": soon})
     db.commit()
-    r = client.get("/no/such/page", headers=HTML)
+    r = client.get("/no/such/file", headers=HTML)
     assert config.SESSION_COOKIE not in r.headers.get("set-cookie", "")
     db.expire_all()
     assert db.query(AuthSession).one().expires_at == soon

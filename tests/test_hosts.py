@@ -1,6 +1,6 @@
-"""The Vue interface is served on every host.
+"""The app behaves the same on every host name: the Vue shell, redirects, errors, cookies and CSRF.
 
-The wiring is decided when app.main is imported, so each configuration runs tests/vue_host_probe.py in its own
+The app is wired when app.main is imported, so each configuration runs tests/host_probe.py in its own
 interpreter against a throw-away data directory and a fake build of the frontend.
 """
 import json
@@ -26,7 +26,7 @@ def probe(tmp_path, hosts, **env):
     child_env.update(REFCLIPS_DATA_DIR=str(tmp_path / "data"), REFCLIPS_FRONTEND_DIST=str(dist),
                      PYTHONPATH=str(ROOT), **env)
     (tmp_path / "data").mkdir()
-    return subprocess.run([sys.executable, str(ROOT / "tests" / "vue_host_probe.py"), *hosts], cwd=ROOT, env=child_env,
+    return subprocess.run([sys.executable, str(ROOT / "tests" / "host_probe.py"), *hosts], cwd=ROOT, env=child_env,
                           capture_output=True, text=True)
 
 
@@ -54,11 +54,11 @@ def test_shell_serves_implemented_routes_on_every_host(hosts_run):
             assert hosts_run[host]["user"][path]["text"] == SHELL, (host, path)
 
 
-def test_pages_without_a_vue_screen_stay_server_side_and_view_classic_gets_the_shell(hosts_run):
+def test_files_stay_server_side_and_unknown_paths_get_the_shell(hosts_run):
     for host in HOSTS:
         seen = hosts_run[host]
-        assert seen["anon"]["/clips/12/file"]["location"].startswith("/login?next=")  # files are not Vue screens
-        assert seen["user"]["/admin/retention?view=classic"]["text"] == SHELL
+        assert seen["anon"]["/clips/12/file"]["location"].startswith("/auth/login?next=")  # files are not Vue screens
+        assert is_shell(seen["anon"]["/no-such-page"]) and is_shell(seen["user"]["/no-such-page"])
         for path in ("/s/abc/zip", "/s/abc/clips/1/file"):
             assert not is_shell(seen["anon"][path]), path
 
@@ -84,10 +84,6 @@ def test_api_and_asset_routes_are_not_the_shell_on_every_host(hosts_run):
         assert not is_shell(seen["health"]) and seen["health"]["type"].startswith("application/json")
         assert seen["assets"]["status"] == 200 and "console.log" in seen["assets"]["text"]
     assert is_shell(hosts_run[V2]["anon"]["/s/abc"])
-
-
-def test_htmx_requests_are_never_the_shell(hosts_run):
-    assert all(hosts_run[host]["hx"]["text"] != SHELL for host in HOSTS)
 
 
 def test_csrf_and_cookies_work_on_every_host(hosts_run):
