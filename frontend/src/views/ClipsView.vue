@@ -3,11 +3,13 @@ import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import ResponsiveFilters from '../components/common/ResponsiveFilters.vue'
 import ClipListSummary from '../components/clips/ClipListSummary.vue'
 import TagPicker from '../components/clips/TagPicker.vue'
-import { computed, reactive, ref, watch } from 'vue'
+import { reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchLibrary } from '../api/clips'
 import { errorMessage } from '../api/client'
+import { useClipSelection } from '../composables/useClipSelection'
 import { useSession } from '../composables/useSession'
+import ClipSelectionBar from '../components/clips/ClipSelectionBar.vue'
 import type { ClipLibrary } from '../types/api'
 
 const labels = {
@@ -30,37 +32,7 @@ const library = ref<ClipLibrary | null>(null)
 const error = ref('')
 const loading = ref(false)
 const refresh = ref(0)
-const selected = ref<number[]>([])
-const shareDays = ref<number>()
-const shareLink = ref('')
-const sharing = ref(false)
-const shareError = ref('')
-const selectedItems = computed(() => library.value?.items.filter(item => selected.value.includes(item.id)) ?? [])
-const canShare = computed(() => selectedItems.value.length > 0
-  && selectedItems.value.length <= (library.value?.share_limit ?? 0)
-  && selectedItems.value.every(item => item.shareable))
-const exportLink = computed(() => {
-  const params = new URLSearchParams()
-  selectedItems.value.filter(item => item.exportable).forEach(item => params.append('ids', String(item.id)))
-  return params.size ? `/clips/export.zip?${params}` : ''
-})
-
-async function createShare() {
-  if (!canShare.value || !shareDays.value || sharing.value) return
-  sharing.value = true
-  shareError.value = ''
-  shareLink.value = ''
-  try {
-    const fields = new URLSearchParams({ days: String(shareDays.value) })
-    selectedItems.value.forEach(clip => fields.append('clip_ids', String(clip.id)))
-    const result = await session.submit<{ url: string }>('/share-links', fields)
-    shareLink.value = result.url
-  } catch (err) {
-    shareError.value = errorMessage(err)
-  } finally {
-    sharing.value = false
-  }
-}
+const selection = useClipSelection('library')
 
 watch([() => route.query, refresh], async ([query], _, onCleanup) => {
   if (route.name !== 'clips') return
@@ -76,12 +48,11 @@ watch([() => route.query, refresh], async ([query], _, onCleanup) => {
   tagIds.value.forEach(id => params.append('tag', id))
   loading.value = true
   error.value = ''
-  selected.value = []
   try {
     const result = await fetchLibrary(params, controller.signal)
     if (!controller.signal.aborted) {
       library.value = result
-      shareDays.value ??= result.share_days[0]
+      selection.sync(result.items.map(item => ({ ...item, exportable: result.can_export && item.exportable })))
     }
   } catch (err) {
     if (controller.signal.aborted) return
@@ -122,6 +93,7 @@ function changePage(page: number) {
         </div>
       </q-form>
     </ResponsiveFilters>
+    <ClipSelectionBar v-if="library" :selection="selection" :days="library.share_days" :limit="library.share_limit" :can-export="library.can_export" />
     <LoadingSkeleton v-if="loading" variant="list" label="Ładowanie biblioteki klipów" />
     <q-banner v-else-if="error" class="error-banner" role="alert">
       {{ error }}
@@ -131,24 +103,12 @@ function changePage(page: number) {
       <p v-if="!library.total" class="muted">Brak klipów dla wybranych filtrów.</p>
       <template v-else>
         <p class="info-context">Liczba wyników: {{ library.total }}</p>
-        <q-card v-if="selected.length" flat bordered class="q-mb-md">
-          <q-card-section>
-            <div class="row items-center q-gutter-sm">
-              <span>Zaznaczone: {{ selected.length }}</span>
-              <q-select v-if="canShare" v-model="shareDays" :options="library.share_days" dense outlined label="Ważność (dni)" />
-              <q-btn v-if="canShare" color="primary" label="Udostępnij wybrane" :loading="sharing" @click="createShare" />
-              <q-btn v-if="library.can_export && exportLink" outline label="Pobierz wybrane jako ZIP" :href="exportLink" />
-              <q-btn flat label="Wyczyść zaznaczenie" @click="selected = []" />
-            </div>
-            <q-banner v-if="shareError" class="error-banner q-mt-sm" role="alert">{{ shareError }}</q-banner>
-            <q-input v-if="shareLink" :model-value="shareLink" readonly outlined label="Skopiuj link" class="q-mt-md" />
-          </q-card-section>
-        </q-card>
         <q-list bordered separator class="surface-panel rounded-borders">
           <q-item v-for="clip in library.items" :key="clip.id" class="clip-result"
             :class="{ 'clip-selectable': clip.shareable || (library.can_export && clip.exportable) }">
             <q-item-section v-if="clip.shareable || (library.can_export && clip.exportable)" side class="clip-selection">
-              <q-checkbox v-model="selected" :val="clip.id" :aria-label="`Zaznacz klip ${clip.time}, ${clip.match.title}`" />
+              <q-checkbox :model-value="selection.has(clip.id)" :aria-label="`Zaznacz klip ${clip.time}, ${clip.match.title}`"
+                @update:model-value="selection.toggle({ ...clip, exportable: library.can_export && clip.exportable }, $event)" />
             </q-item-section>
             <q-item-section>
               <ClipListSummary
@@ -163,7 +123,6 @@ function changePage(page: number) {
             </q-item-section>
           </q-item>
         </q-list>
-        <q-input v-if="shareLink && !selected.length" :model-value="shareLink" readonly outlined label="Skopiuj link" class="q-mt-md" />
         <q-pagination v-if="library.pages > 1" class="q-mt-lg" :model-value="library.page" :max="library.pages" :max-pages="5" :disable="loading" boundary-numbers @update:model-value="changePage" />
       </template>
     </template>

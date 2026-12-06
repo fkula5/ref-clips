@@ -6,9 +6,7 @@ export function fetchMatchForm(id: string | undefined, signal: AbortSignal) {
   return request<MatchFormData>(path, { signal })
 }
 
-export function fetchMatchDetail(id: string, page: string, signal: AbortSignal, tags: string[] = []) {
-  const query = new URLSearchParams({ page })
-  tags.forEach(tag => query.append('tag', tag))
+export function fetchMatchDetail(id: string, query: URLSearchParams, signal: AbortSignal) {
   return api<MatchDetail>(`/matches/${encodeURIComponent(id)}?${query}`, { signal })
 }
 
