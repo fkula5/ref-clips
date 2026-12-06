@@ -51,6 +51,7 @@ def test_coach_builds_a_group_and_the_referee_sees_it_and_the_notification(vue_u
     expect(coach.get_by_role("listitem").filter(has_text="Roman Sędzia")).to_contain_text(re.compile(r"Znaczniki [1-9]"))
 
     coach.goto("/clips")
+    expect(coach.locator(".clip-result").first).to_be_visible()  # the filter options arrive with the list
     choose(coach, "Grupa szkoleniowa", "Grupa E2E")
     coach.get_by_role("button", name="Filtruj").click()
     expect(coach).to_have_url(re.compile(r"group=\d+"))
