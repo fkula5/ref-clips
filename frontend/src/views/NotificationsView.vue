@@ -6,6 +6,8 @@ import { errorMessage } from '../api/client'
 import { fetchNotifications } from '../api/notifications'
 import type { NotificationPage } from '../api/notifications'
 import { useSession } from '../composables/useSession'
+import MetaRow from '../components/common/MetaRow.vue'
+import { plainMeta } from '../utils/meta'
 
 const route = useRoute()
 const router = useRouter()
@@ -93,8 +95,8 @@ async function change(path: string, open = false) {
       <q-list v-else bordered separator class="surface-panel rounded-borders">
         <q-item v-for="item in page.items" :key="item.id" :class="{ 'row-highlighted': item.unread }">
           <q-item-section>
-            <q-item-label>{{ item.actor }} · {{ item.kind }}</q-item-label>
-            <q-item-label caption>{{ [item.moment, item.context, item.verdict, item.date].filter(Boolean).join(' · ') }}</q-item-label>
+            <q-item-label><MetaRow :items="[item.actor, item.kind]" /></q-item-label>
+            <q-item-label caption><MetaRow :items="[item.moment && plainMeta(item.moment, ' '), item.context, item.verdict, item.date]" /></q-item-label>
             <div class="row q-mt-xs">
               <q-btn flat dense color="primary" label="Otwórz" :disable="busy" @click="change(`/notifications/${item.id}/open`, true)" />
               <q-btn v-if="item.unread" flat dense label="Oznacz jako przeczytane" :disable="busy" @click="change(`/notifications/${item.id}/read`)" />

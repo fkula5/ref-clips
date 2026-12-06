@@ -487,12 +487,11 @@ a.match-row:hover { background: var(--surface-hover); }
 #main-content:focus, h1[tabindex="-1"]:focus { outline: none; }
 
 html, body { overflow-x: clip; }
-h1, h2, h3 { text-wrap: balance; }
+h1, h2, h3 { text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
 
 .meta-row { display: inline-flex; flex-wrap: wrap; column-gap: 16px; row-gap: 4px; }
 .meta-row > * { min-width: 0; overflow-wrap: anywhere; }
 .text-muted-token { color: var(--text-muted); }
-.heading-wrap { overflow-wrap: break-word; min-width: 0; }
 
 .q-btn:active:not(:disabled) { transform: translateY(1px); }
 .match-row:active { background: var(--surface-accent); }

@@ -115,7 +115,7 @@ router.beforeEach(async to => {
 })
 
 router.afterEach((to, from, failure) => {
-  document.title = `${String(to.meta.title || 'Analiza meczu')} — Ref Clips`
+  document.title = `${String(to.meta.title || 'Analiza meczu')}, Ref Clips`
   if (!failure && from.matched.length && to.path !== from.path) focusPageHeading()
 })
 

@@ -7,6 +7,8 @@ import { confirmDialog } from '../composables/useConfirmDialog'
 import { useDirtyGuard } from '../composables/useDirtyGuard'
 import { useResource } from '../composables/useResource'
 import type { Sheet } from '../types/assessments'
+import MetaRow from '../components/common/MetaRow.vue'
+import { metaParts, plainMeta } from '../utils/meta'
 
 const route = useRoute()
 const router = useRouter()
@@ -67,7 +69,7 @@ async function remove() {
 <template>
   <q-page class="matches-page document-page">
     <q-btn flat class="print-hide" label="Wróć do meczu" :to="data ? { name: 'match-detail', params: { id: data.match.id }, hash: '#arkusz' } : { name: 'matches' }" />
-    <header class="page-heading"><div><h1>Arkusz oceny sędziów</h1><p v-if="data" class="muted meta-row"><span>{{ data.match.title }}</span><span>{{ data.author }}</span><span>{{ data.published ? 'Opublikowany' : 'Szkic' }}</span></p></div></header>
+    <header class="page-heading"><div><h1>Arkusz oceny sędziów</h1><p v-if="data" class="muted meta-row"><MetaRow :items="metaParts(data.match.title)" /><span>{{ data.author }}</span><span>{{ data.published ? 'Opublikowany' : 'Szkic' }}</span></p></div></header>
     <LoadingSkeleton v-if="loading && !data" variant="detail" label="Ładowanie arkusza oceny" />
     <q-banner v-if="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
     <q-banner v-if="notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>
@@ -86,28 +88,28 @@ async function remove() {
           </q-card-section>
           <q-card-section v-else>
             <dl class="sheet-summary">
-              <div><dt>Wynik</dt><dd>{{ values.result || '—' }}</dd></div>
-              <div><dt>Stopień trudności</dt><dd>{{ data.difficulties.find(item => item.value === values.difficulty)?.label ?? '—' }}</dd></div>
+              <div><dt>Wynik</dt><dd>{{ values.result || 'brak' }}</dd></div>
+              <div><dt>Stopień trudności</dt><dd>{{ data.difficulties.find(item => item.value === values.difficulty)?.label ?? 'brak' }}</dd></div>
             </dl>
           </q-card-section>
         </q-card>
         <q-banner v-if="editing && data.changes.length" class="notice-warning">
-          Obsada meczu się zmieniła. {{ data.changes.join(' · ') }}
+          Obsada meczu się zmieniła. {{ data.changes.map(change => plainMeta(change, ' ')).join('; ') }}
           <template #action><q-btn flat label="Zapisz i odśwież obsadę" :disable="saving" @click="persist('refresh')" /></template>
         </q-banner>
         <div class="sheet-columns">
           <q-card v-for="column in data.columns" :key="column.id" flat bordered>
             <q-card-section>
-              <h2 class="text-h6">{{ column.label }}</h2>
+              <h2 class="text-h6"><MetaRow :items="metaParts(column.label)" /></h2>
               <div v-if="editing" class="sheet-form">
                 <q-input v-for="field in column.fields" :key="field.key" v-model="values[field.key]" outlined type="textarea" autogrow :label="field.label" />
                 <q-input v-model="values[column.overall]" outlined type="textarea" autogrow label="Ocena ogólna" />
                 <q-input v-model="values[column.recommendation]" outlined type="textarea" autogrow label="Rekomendacja obsadowa" />
               </div>
               <dl v-else class="sheet-entries">
-                <div v-for="field in column.fields" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ values[field.key] || '—' }}</dd></div>
-                <div><dt>Ocena ogólna</dt><dd>{{ values[column.overall] || '—' }}</dd></div>
-                <div><dt>Rekomendacja obsadowa</dt><dd>{{ values[column.recommendation] || '—' }}</dd></div>
+                <div v-for="field in column.fields" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ values[field.key] || 'brak' }}</dd></div>
+                <div><dt>Ocena ogólna</dt><dd>{{ values[column.overall] || 'brak' }}</dd></div>
+                <div><dt>Rekomendacja obsadowa</dt><dd>{{ values[column.recommendation] || 'brak' }}</dd></div>
               </dl>
             </q-card-section>
           </q-card>
@@ -124,7 +126,7 @@ async function remove() {
           <q-btn v-if="!data.published && data.can_publish" outline color="primary" label="Opublikuj" :disable="saving" @click="publish" />
         </div>
       </q-form>
-      <ConfirmAction v-model="confirmation" title="Usunąć arkusz oceny?" :message="data.match.title" label="Usuń arkusz" :busy="saving" @confirm="remove" />
+      <ConfirmAction v-model="confirmation" title="Usunąć arkusz oceny?" :message="plainMeta(data.match.title)" label="Usuń arkusz" :busy="saving" @confirm="remove" />
     </template>
   </q-page>
 </template>

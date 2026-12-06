@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import CatalogForm from '../components/training/CatalogForm.vue'
 import { useResource } from '../composables/useResource'
 import type { SetList } from '../types/training'
+import MetaRow from '../components/common/MetaRow.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -38,7 +39,7 @@ async function create(values: Record<string, string>) {
           <q-item-section>
             <q-item-label>{{ set.name }}</q-item-label>
             <q-item-label v-if="set.description" caption lines="2">{{ set.description }}</q-item-label>
-            <q-item-label v-if="set.groups.length" caption>{{ set.groups.map(group => group.name).join(' · ') }}</q-item-label>
+            <q-item-label v-if="set.groups.length" caption><MetaRow :items="set.groups.map(group => group.name)" /></q-item-label>
           </q-item-section>
           <q-item-section side>{{ set.clips }} klipów</q-item-section>
         </q-item>

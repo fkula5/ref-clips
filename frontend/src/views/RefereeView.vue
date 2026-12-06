@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useResource } from '../composables/useResource'
 import type { SelectOption } from '../types/api'
 import type { NamedItem } from '../types/training'
+import MetaRow from '../components/common/MetaRow.vue'
 
 interface Tally { clips: number; rated: number; unrated: number; verdicts: Record<string, number> }
 interface FeedbackRow { id: number; clip_id: number; author: string; date: string; text: string; verdict?: string }
@@ -63,7 +64,7 @@ function clipQuery(filters: Record<string, string> = {}) {
             <q-item v-for="match in data.matches" :key="match.id">
               <q-item-section>
                 <RouterLink :to="{ name: 'match-detail', params: { id: match.id } }">{{ match.name }}</RouterLink>
-                <q-item-label caption>{{ match.level }} · {{ match.function }}</q-item-label>
+                <q-item-label caption><MetaRow :items="[match.level, match.function]" /></q-item-label>
                 <div class="row">
                   <q-btn flat dense color="primary" :label="`Klipy: ${match.tally.clips}`" :to="clipQuery({ match_id: String(match.id) })" />
                   <q-btn v-for="(label, verdict) in data.verdicts" :key="verdict" flat dense :label="`${label}: ${match.tally.verdicts[verdict]}`" :to="clipQuery({ match_id: String(match.id), rating: verdict })" />
@@ -98,7 +99,7 @@ function clipQuery(filters: Record<string, string> = {}) {
           <p v-if="!data.clips.length" class="muted">Brak klipów.</p>
           <q-list separator>
             <q-item v-for="clip in data.clips" :key="clip.id" clickable :to="{ name: 'clip-detail', params: { id: clip.id } }">
-              <q-item-section><q-item-label>{{ clip.match }} · {{ clip.time }}</q-item-label><q-item-label caption>{{ clip.category }} {{ clip.description }}</q-item-label></q-item-section>
+              <q-item-section><q-item-label><MetaRow :items="[clip.match, clip.time]" /></q-item-label><q-item-label caption>{{ clip.category }} {{ clip.description }}</q-item-label></q-item-section>
             </q-item>
           </q-list>
           <q-btn flat color="primary" label="Wszystkie klipy sędziego" :to="clipQuery({ since: '' })" />
@@ -110,7 +111,7 @@ function clipQuery(filters: Record<string, string> = {}) {
           <p v-if="!feed.rows.length" class="muted">Brak wpisów.</p>
           <q-list separator>
             <q-item v-for="row in feed.rows" :key="row.id" clickable :to="{ name: 'clip-detail', params: { id: row.clip_id }, hash: feed.hash }">
-              <q-item-section><q-item-label>{{ row.author }} · {{ row.date }}</q-item-label><q-item-label caption lines="2">{{ row.verdict }} {{ row.text }}</q-item-label></q-item-section>
+              <q-item-section><q-item-label><MetaRow :items="[row.author, row.date]" /></q-item-label><q-item-label caption lines="2">{{ row.verdict }} {{ row.text }}</q-item-label></q-item-section>
             </q-item>
           </q-list>
         </q-card-section>

@@ -4,6 +4,7 @@ import { errorMessage } from '../../api/client'
 import { useSession } from '../../composables/useSession'
 import type { RecordingSharing } from '../../types/api'
 import ConfirmAction from '../common/ConfirmAction.vue'
+import MetaRow from '../common/MetaRow.vue'
 
 const props = defineProps<{ id: number; sharing: RecordingSharing }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -29,7 +30,7 @@ async function create() {
   try {
     const result = await submit<{ url: string }>(`/share-links/videos/${props.id}`, { days: String(days.value) })
     url.value = result.url
-    created.value = `Link do nagrania jest gotowy. Skopiuj go teraz — po odświeżeniu strony nie da się go odczytać (możesz go wtedy unieważnić i utworzyć nowy).`
+    created.value = `Link do nagrania jest gotowy. Skopiuj go teraz: po odświeżeniu strony nie da się go odczytać (możesz go wtedy unieważnić i utworzyć nowy).`
     emit('saved')
   } catch (err) {
     error.value = errorMessage(err)
@@ -60,7 +61,7 @@ async function copy() {
     await navigator.clipboard.writeText(url.value)
     copied.value = 'Link skopiowany.'
   } catch {
-    copied.value = 'Nie udało się skopiować — zaznacz link i skopiuj go ręcznie.'
+    copied.value = 'Nie udało się skopiować. Zaznacz link i skopiuj go ręcznie.'
   }
 }
 </script>
@@ -72,8 +73,8 @@ async function copy() {
       <q-btn type="submit" outline color="primary" label="Udostępnij nagranie" :loading="busy" />
     </q-form>
     <p class="muted share-note">Link do całego nagrania (wersja robocza 720p): odbiorca obejrzy je i pobierze bez logowania; zobaczy tylko wideo, nazwę meczu (datę i drużyny),
-      ligę i termin ważności linku — bez nazwisk sędziów, opisów, komentarzy, ocen i klipów. Unieważnienie linku nie cofnie już pobranych plików.
-      Na nagraniach mogą być niepełnoletni — udostępniaj świadomie.
+      ligę i termin ważności linku (bez nazwisk sędziów, opisów, komentarzy, ocen i klipów). Unieważnienie linku nie cofnie już pobranych plików.
+      Na nagraniach mogą być niepełnoletni. Udostępniaj świadomie.
       <template v-if="sharing.expires">Link wygaśnie najpóźniej razem z nagraniem ({{ sharing.expires.slice(0, 10) }}).</template></p>
     <q-banner v-if="error" class="error-banner q-mb-sm" role="alert">{{ error }}</q-banner>
     <div v-if="url" class="share-created" role="status">
@@ -87,7 +88,7 @@ async function copy() {
       <q-item v-for="link in sharing.links" :key="link.id">
         <q-item-section>
           <q-item-label>Ważny do {{ link.expiry }}</q-item-label>
-          <q-item-label caption>Wejścia: {{ link.views }}{{ link.creator ? ` · utworzył(a): ${link.creator}` : '' }}</q-item-label>
+          <q-item-label caption><MetaRow :items="[`Wejścia: ${link.views}`, link.creator && `utworzył(a): ${link.creator}`]" /></q-item-label>
         </q-item-section>
         <q-item-section v-if="link.can_revoke" side>
           <q-btn flat color="negative" label="Unieważnij" :aria-label="`Unieważnij link ważny do ${link.expiry}`" :disable="busy" @click="revokeId = link.id" />

@@ -4,6 +4,7 @@ import { errorMessage } from '../../api/client'
 import { useSession } from '../../composables/useSession'
 import ConfirmAction from '../common/ConfirmAction.vue'
 import type { ClipDetail } from '../../types/api'
+import MetaRow from '../common/MetaRow.vue'
 
 const props = defineProps<{ id: number; sharing: NonNullable<ClipDetail['sharing']> }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -53,7 +54,7 @@ async function change(revoke: number | null = null) {
       <q-input v-if="url" :model-value="url" outlined readonly label="Skopiuj utworzony link" class="q-mt-md" />
       <q-list v-if="sharing.links.length" separator class="q-mt-md">
         <q-item v-for="link in sharing.links" :key="link.id">
-          <q-item-section>Ważny do {{ link.expiry }} · Wejścia {{ link.views }}</q-item-section>
+          <q-item-section><MetaRow :items="[`Ważny do ${link.expiry}`, `Wejścia ${link.views}`]" /></q-item-section>
           <q-item-section v-if="link.can_revoke" side>
             <q-btn flat color="negative" label="Unieważnij" :disable="busy" @click="revokeId = link.id" />
           </q-item-section>

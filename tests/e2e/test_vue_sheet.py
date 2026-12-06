@@ -29,7 +29,7 @@ def test_coach_fills_in_and_publishes_and_a_crew_referee_reads(vue_ui, vue_serve
     expect(coach).to_have_url(re.compile(r"/sheets/(\d+)/edit$"))
     sheet_url = coach.url.removesuffix("/edit")
     expect(coach.get_by_role("heading", name="Arkusz oceny sędziów")).to_be_visible()
-    mechanics = column(coach, "CC · Roman Sędzia").get_by_label("Mechanika")
+    mechanics = column(coach, "CC Roman Sędzia").get_by_label("Mechanika")
     mechanics.fill(TYPED)
     coach.get_by_label("Wynik").fill("78:65")
 

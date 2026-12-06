@@ -3,6 +3,7 @@ import LoadingSkeleton from '../common/LoadingSkeleton.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useResource } from '../../composables/useResource'
 import ConfirmAction from '../common/ConfirmAction.vue'
+import MetaRow from '../common/MetaRow.vue'
 
 interface UploadRow {
   handle: string; user: string; match_id: number | null; match: string; filename: string; size: number; offset: number
@@ -32,7 +33,7 @@ function size(value: number) {
   if (value >= 1024 ** 2) return `${bytes.format(value / 1024 ** 2)} MB`
   return `${bytes.format(value / 1024)} KB`
 }
-const speed = (value: number | null) => value === null ? '—' : `${size(value)}/s`
+const speed = (value: number | null) => value === null ? 'brak' : `${size(value)}/s`
 
 function poll() {
   if (!document.hidden && !loading.value && !saving.value) refresh()
@@ -98,15 +99,15 @@ async function cancel() {
         <q-list bordered separator class="surface-panel rounded-borders q-mb-lg" aria-label="Wgrywane pliki">
           <q-item v-for="up in data.uploads" :key="up.handle" :data-state="up.idle ? 'idle' : 'active'">
             <q-item-section>
-              <q-item-label><strong>{{ up.filename || '—' }}</strong> · {{ up.user }}</q-item-label>
+              <q-item-label class="meta-row"><strong>{{ up.filename || 'brak nazwy' }}</strong><span>{{ up.user }}</span></q-item-label>
               <q-item-label caption>
                 <RouterLink v-if="up.match_id" :to="{ name: 'match-detail', params: { id: up.match_id } }">{{ up.match }}</RouterLink>
                 <template v-else>{{ up.match }}</template>
               </q-item-label>
               <q-linear-progress :value="up.percent / 100" size="8px" class="q-my-xs" :aria-label="`Postęp wgrywania pliku ${up.filename}`" />
-              <q-item-label caption>{{ up.percent }}% ({{ size(up.offset) }} z {{ size(up.size) }}) · prędkość {{ speed(up.speed) }}</q-item-label>
+              <q-item-label caption><MetaRow :items="[`${up.percent}% (${size(up.offset)} z ${size(up.size)})`, `prędkość ${speed(up.speed)}`]" /></q-item-label>
               <q-item-label caption>
-                Ostatnia aktywność: {{ up.updated }} · rezerwacja: {{ up.reserved ? size(up.reserved) : '—' }}
+                <MetaRow :items="[`Ostatnia aktywność: ${up.updated}`, `rezerwacja: ${up.reserved ? size(up.reserved) : 'brak'}`]" />
               </q-item-label>
               <div class="row items-center q-gutter-sm q-mt-xs">
                 <q-badge v-if="up.idle" class="state-badge" data-status="queued" label="bezczynny" />
@@ -124,15 +125,14 @@ async function cancel() {
       <q-list v-else bordered separator class="surface-panel rounded-borders q-mb-lg" aria-label="Kolejka konwersji">
         <q-item v-for="job in data.jobs" :key="job.id" :data-state="job.state">
           <q-item-section>
-            <q-item-label><strong>{{ job.kind }}</strong> · {{ job.name }}</q-item-label>
-            <q-item-label caption>
-              <RouterLink v-if="job.match_id" :to="{ name: 'match-detail', params: { id: job.match_id } }">{{ job.match }}</RouterLink>
-              <template v-else>{{ job.match }}</template>
-              · właściciel: {{ job.owner }}
+            <q-item-label class="meta-row"><strong>{{ job.kind }}</strong><span>{{ job.name }}</span></q-item-label>
+            <q-item-label caption class="meta-row">
+              <span><RouterLink v-if="job.match_id" :to="{ name: 'match-detail', params: { id: job.match_id } }">{{ job.match }}</RouterLink><template v-else>{{ job.match }}</template></span>
+              <span>właściciel: {{ job.owner }}</span>
             </q-item-label>
             <template v-if="job.state === 'running'">
               <q-linear-progress :value="job.percent / 100" size="8px" class="q-my-xs" :aria-label="`Postęp zadania: ${job.name}`" />
-              <q-item-label caption>{{ job.percent }}% · trwa {{ job.seconds }} (od {{ job.since }})</q-item-label>
+              <q-item-label caption><MetaRow :items="[`${job.percent}%`, `trwa ${job.seconds} (od ${job.since})`]" /></q-item-label>
             </template>
             <q-item-label v-else caption>czeka {{ job.seconds }} (od {{ job.since }})</q-item-label>
             <div class="q-mt-xs">
@@ -148,12 +148,11 @@ async function cancel() {
       <q-list v-else bordered separator class="surface-panel rounded-borders" aria-label="Niedawne błędy">
         <q-item v-for="job in data.failures" :key="job.id">
           <q-item-section>
-            <q-item-label><strong>{{ job.kind }}</strong> · {{ job.name }}</q-item-label>
-            <q-item-label caption>
-              {{ job.finished }} ·
-              <RouterLink v-if="job.match_id" :to="{ name: 'match-detail', params: { id: job.match_id } }">{{ job.match }}</RouterLink>
-              <template v-else>{{ job.match }}</template>
-              · właściciel: {{ job.owner }}
+            <q-item-label class="meta-row"><strong>{{ job.kind }}</strong><span>{{ job.name }}</span></q-item-label>
+            <q-item-label caption class="meta-row">
+              <span>{{ job.finished }}</span>
+              <span><RouterLink v-if="job.match_id" :to="{ name: 'match-detail', params: { id: job.match_id } }">{{ job.match }}</RouterLink><template v-else>{{ job.match }}</template></span>
+              <span>właściciel: {{ job.owner }}</span>
             </q-item-label>
             <q-item-label class="text-negative">{{ job.error }}</q-item-label>
           </q-item-section>

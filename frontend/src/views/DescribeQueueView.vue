@@ -162,7 +162,7 @@ onUnmounted(() => window.removeEventListener('keydown', keyboard, true))
             <h2 class="text-h6">{{ data.current.time }} <span v-if="data.current.video" class="muted">({{ data.current.video }})</span></h2>
             <p class="muted" id="describe-position">
               <template v-if="data.position">Znacznik {{ data.position }} z {{ data.length }}</template>
-              <template v-else>Ten klip jest już opisany — zmiany zapiszesz jak edycję opisu.</template>
+              <template v-else>Ten klip jest już opisany. Zmiany zapiszesz jak edycję opisu.</template>
             </p>
             <p v-if="data.current.period" class="muted">{{ data.current.period }}</p>
             <q-banner v-if="data.current.problem" class="error-banner q-mb-md" role="alert">
@@ -175,7 +175,7 @@ onUnmounted(() => window.removeEventListener('keydown', keyboard, true))
               :src="data.current.preview.src" :start="data.current.preview.start" label="Podgląd klipu do opisania"
               @time="pauseAtEnd" />
             <q-banner v-else-if="!data.current.problem" class="q-mb-md">Podgląd nie jest dostępny.</q-banner>
-            <p v-if="data.current.preview.kind === 'draft'" class="muted q-mt-sm">Klip czeka na wycięcie — to podgląd z wersji roboczej; odtwarzanie zatrzyma się na końcu klipu.</p>
+            <p v-if="data.current.preview.kind === 'draft'" class="muted q-mt-sm">Klip czeka na wycięcie. To podgląd z wersji roboczej; odtwarzanie zatrzyma się na końcu klipu.</p>
             <div class="describe-actions q-mt-sm">
               <q-btn v-if="data.current.preview.src" outline label="Odtwórz / pauza" no-caps @click="togglePlay"><kbd class="q-ml-sm">Spacja</kbd></q-btn>
               <q-btn v-if="data.current.preview.start !== undefined" flat label="Przewiń do początku klipu" @click="seekStart" />
@@ -206,7 +206,7 @@ onUnmounted(() => window.removeEventListener('keydown', keyboard, true))
                 <router-link :to="{ query: { ...route.query, clip: String(item.id) } }" class="info-time">{{ item.time }}</router-link>
                 <span :class="{ muted: item.blocked }" :title="item.blocked ? 'Najpierw ustaw początki kwart' : undefined">{{ item.period }}</span>
                 <span v-if="item.video" class="muted">{{ item.video }}</span>
-                <span class="muted">{{ item.author ?? '—' }}</span>
+                <span class="muted">{{ item.author ?? 'brak' }}</span>
                 <q-badge class="state-badge" :data-status="item.status" :label="item.status_label" />
                 <q-badge v-if="item.proposal" outline label="propozycja" title="Sędzia lub kategoria z notatek" />
               </li>
@@ -221,6 +221,7 @@ onUnmounted(() => window.removeEventListener('keydown', keyboard, true))
 </template>
 
 <style scoped>
+h2 { overflow-wrap: break-word; min-width: 0; text-wrap: balance; }
 .describe-layout { display: grid; gap: 16px; align-items: start; }
 .describe-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .describe-list { margin: 0; padding: 0; list-style: none; }

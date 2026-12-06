@@ -287,7 +287,7 @@ onBeforeUnmount(() => {
       <div v-if="notesPreview" class="q-mt-sm">
         <p v-if="!notesPreview.length" class="muted" role="status">Brak linii do zaimportowania.</p>
         <template v-else>
-          <p role="status">{{ readyNotes }} z {{ notesPreview.length }} linii zamieni się w klipy; linie bez czasu zostaną pominięte. Klipy powstaną jako nieopisane — opis zatwierdzisz później.</p>
+          <p role="status">{{ readyNotes }} z {{ notesPreview.length }} linii zamieni się w klipy; linie bez czasu zostaną pominięte. Klipy powstaną jako nieopisane, opis zatwierdzisz później.</p>
           <q-markup-table flat bordered dense wrap-cells>
             <thead>
               <tr><th class="text-left">Linia</th><th class="text-left">Czas</th><th class="text-left">Sędzia</th><th class="text-left">Kategoria</th><th class="text-left">Opis</th><th class="text-left">Uwagi</th></tr>
@@ -295,9 +295,9 @@ onBeforeUnmount(() => {
             <tbody>
               <tr v-for="row in notesPreview" :key="row.line_no" :class="{ 'text-negative': !row.ok }">
                 <td>{{ row.line_no }}</td>
-                <td>{{ row.ok ? row.clock : '—' }}</td>
-                <td>{{ row.official || '—' }}</td>
-                <td>{{ row.category || '—' }}</td>
+                <td>{{ row.ok ? row.clock : 'brak' }}</td>
+                <td>{{ row.official || 'brak' }}</td>
+                <td>{{ row.category || 'brak' }}</td>
                 <td>{{ row.description }}</td>
                 <td>{{ row.warnings.join('; ') }}</td>
               </tr>

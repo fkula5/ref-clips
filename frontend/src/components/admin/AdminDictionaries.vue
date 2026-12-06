@@ -3,6 +3,7 @@ import LoadingSkeleton from '../common/LoadingSkeleton.vue'
 import { computed, ref } from 'vue'
 import ConfirmAction from '../common/ConfirmAction.vue'
 import { useResource } from '../../composables/useResource'
+import MetaRow from '../common/MetaRow.vue'
 
 interface Entry { id: number; name: string; active: boolean; used: number; clips?: number; group?: string; aliases?: string; protected?: boolean }
 const props = defineProps<{ kind: string; title: string }>()
@@ -75,7 +76,7 @@ async function remove() {
           <q-item v-for="(item, index) in group.items" :key="item.id">
             <q-item-section>
               <q-item-label>{{ item.name }}</q-item-label>
-              <q-item-label caption>{{ item.active ? 'Aktywna' : 'Nieaktywna' }} · {{ kind === 'leagues' ? `Mecze: ${item.used} · Klipy bez meczu: ${item.clips ?? 0}` : `Użycia: ${item.used}` }}</q-item-label>
+              <q-item-label caption><MetaRow :items="[item.active ? 'Aktywna' : 'Nieaktywna', ...(kind === 'leagues' ? [`Mecze: ${item.used}`, `Klipy bez meczu: ${item.clips ?? 0}`] : [`Użycia: ${item.used}`])]" /></q-item-label>
               <q-item-label v-if="item.aliases" caption>{{ item.aliases }}</q-item-label>
               <div class="row q-gutter-xs">
                 <q-btn flat dense label="Edytuj" :disable="saving" @click="edit(item)" />

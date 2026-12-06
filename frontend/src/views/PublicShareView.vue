@@ -4,6 +4,8 @@ import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { errorMessage, request } from '../api/client'
+import MetaRow from '../components/common/MetaRow.vue'
+import { metaParts } from '../utils/meta'
 
 interface PublicClips { recording?: false; single: boolean; clips: { position: number; level: string; category: string; filename: string }[] }
 interface PublicRecording { recording: true; title: string; level: string; content: string; filename: string; expires: string }
@@ -42,8 +44,8 @@ watch(path, async (url, _, onCleanup) => {
     <template v-if="recording">
       <q-card flat bordered class="q-mb-lg">
         <q-card-section>
-          <h2 class="text-h6">{{ recording.title }}</h2>
-          <p class="muted">{{ [recording.level, recording.content].filter(Boolean).join(' · ') }}</p>
+          <h2 class="text-h6"><MetaRow :items="metaParts(recording.title)" /></h2>
+          <p class="muted"><MetaRow :items="[recording.level, recording.content]" /></p>
           <MediaPlayer :src="`${path}/video/file`" :label="recording.title" />
           <div class="row items-center q-gutter-sm q-mt-md">
             <q-btn color="primary" label="Pobierz MP4" :href="`${path}/video/download`" />

@@ -104,7 +104,7 @@ function changeFilters(filters: Record<string, string>, tags: string[]) {
             <template v-for="(team, index) in match.teams_detail" :key="index">
               <span v-if="index" class="q-mx-xs">vs</span>
               <i class="team-swatch" :style="team.hex ? { background: team.hex } : undefined" aria-hidden="true" />
-              {{ team.name || '—' }}<template v-if="team.color"> ({{ team.color }})</template>
+              {{ team.name || 'bez nazwy' }}<template v-if="team.color"> ({{ team.color }})</template>
             </template>
           </p>
           <p v-if="match.created_by" class="muted q-mb-xs">Dodał(a): {{ match.created_by }}, {{ match.created_on }}</p>

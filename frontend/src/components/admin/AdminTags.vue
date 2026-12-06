@@ -80,7 +80,7 @@ function askDelete(tag: Tag) {
       </q-card-section>
     </q-card>
     <template v-if="data">
-      <p v-if="!data.items.length" class="muted">Brak tagów — przy opisie klipu nie będzie z czego wybierać.</p>
+      <p v-if="!data.items.length" class="muted">Brak tagów. Przy opisie klipu nie będzie z czego wybierać.</p>
       <q-list v-else bordered separator class="surface-panel rounded-borders">
         <q-item v-for="(tag, index) in data.items" :key="tag.id">
           <q-item-section>
