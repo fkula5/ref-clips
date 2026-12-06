@@ -39,6 +39,7 @@ function keyboard(event: KeyboardEvent) {
 
 onMounted(() => window.addEventListener('keydown', keyboard))
 onUnmounted(() => window.removeEventListener('keydown', keyboard))
+defineExpose({ submit: () => form.value?.submit() })
 
 function body() {
   const data = new URLSearchParams()
