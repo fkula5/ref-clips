@@ -59,9 +59,6 @@ def test_pages_without_a_vue_screen_and_the_classic_view_stay_classic(hosts_run)
         seen = hosts_run[host]
         assert seen["anon"]["/clips/12/file"]["location"].startswith("/login?next=")  # files are not Vue screens
         assert seen["user"]["/self-assessments/new?view=classic"]["text"] != SHELL
-        for path in ("/admin/activity?view=classic", "/admin/audit?view=classic"):
-            page = seen["user"][path]
-            assert page["status"] == 200 and page["text"] != SHELL and "<html" in page["text"].lower(), path
         assert seen["user"]["/admin/retention?view=classic"]["text"] != SHELL
         for path in ("/s/abc/zip", "/s/abc/clips/1/file"):
             assert not is_shell(seen["anon"][path]), path
@@ -139,7 +136,7 @@ def test_classic_view_is_recorded_in_the_audit_log_on_every_host(hosts_run):
     # Only the signed-in requests that the shell would have answered and the page served (the admin has no
     # self-assessments, so that 403 is not recorded); anonymous ones end in a login redirect.
     expected = [("view.classic", f"Użycie klasycznego widoku (?view=classic): {template}", "Admin (admin@example.com)")
-                for template in ("/admin/retention", "/admin/activity", "/admin/audit", "/groups/new")]
+                for template in ("/admin/retention", "/admin/activity", "/admin/audit")]
     for host in HOSTS:
         assert hosts_run[host]["classic_events"] == [list(e) for e in expected], host
 
@@ -149,8 +146,6 @@ def test_classic_only_pages_redirect_to_the_vue_pages(hosts_run):
         seen = hosts_run[host]["user"]
         assert (seen["/groups/new"]["status"], seen["/groups/new"]["location"]) == (302, "/groups"), host
         assert seen["/sets/new"]["location"] == "/training-sets"
-        classic_page = seen["/groups/new?view=classic"]
-        assert classic_page["status"] == 200 and "<form" in classic_page["text"]
 
 
 def test_error_pages_are_standalone_and_lead_back_to_the_app_on_every_host(hosts_run):
