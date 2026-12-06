@@ -52,7 +52,7 @@ def main():
                          for p in ("/matches", "/clips/12", "/admin/users", "/admin/tags", "/admin/activity",
                                    "/admin/audit", "/clips/new", "/self-assessments/new", "/self-assessments/new?view=classic", "/admin/retention",
                                    "/admin/retention?view=classic", "/admin/activity?view=classic",
-                                   "/admin/audit?view=classic")}}
+                                   "/admin/audit?view=classic", "/groups/new", "/sets/new", "/groups/new?view=classic")}}
         with SessionLocal() as db:
             seen["classic_events"] = [(e.action, e.label, e.user_label) for e in
                                       db.query(AuditEvent).filter(AuditEvent.action == "view.classic").order_by(AuditEvent.id)]

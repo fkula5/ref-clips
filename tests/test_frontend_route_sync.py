@@ -182,7 +182,34 @@ def test_alias_targets_are_served_by_the_shell():
     broken = []
     for pattern, replacement in ALIASES:
         for sample in regex_samples(pattern.pattern):
-            target = pattern.sub(replacement, sample)
+            target = pattern.sub(replacement, sample).partition("#")[0]
             if not ROUTES.fullmatch(target):
                 broken.append((sample, target))
     assert not broken, f"ALIASES redirect to paths the shell does not serve: {broken}"
+
+
+# GET routes that stay on the server on a Vue host: JSON endpoints, files and downloads, the watch room's page
+# (its own redirect logic) and the HTMX partials of the classic pages (only fetched with `HX-Request`).
+SERVER_ONLY = re.compile(
+    r"/health|/api/.*|/watch/\{room_id\}|/admin/activity/panel|/notifications/bell|/matches/\{match_id\}/videos-panel"
+    r"|/(?:clips|matches)/\{(?:clip|match)_id\}/comments(?:/\{comment_id\})?"
+    r"|.*/(?:download|file|stream|pdf|zip|clip)|/clips/export\.zip|/s/\{code\}/.*|/uploads/.*"
+)
+
+
+def test_no_classic_page_is_left_reachable_on_a_vue_host():
+    import os
+    import tempfile
+    os.environ.setdefault("REFCLIPS_DATA_DIR", tempfile.mkdtemp())
+    from app.main import app
+
+    leftovers = set()
+    for included in app.routes:
+        for route in (included.original_router.routes if hasattr(included, "original_router") else [included]):
+            path = getattr(route, "path", None)
+            if not path or "GET" not in (getattr(route, "methods", None) or ()) or SERVER_ONLY.fullmatch(path):
+                continue
+            sample = re.sub(r"\{[^}]*\}", "12", path)
+            if not ROUTES.fullmatch(sample) and not any(p.fullmatch(sample) for p, _ in ALIASES):
+                leftovers.add(path)
+    assert not leftovers, f"classic pages with no Vue page or redirect on a Vue host: {sorted(leftovers)}"

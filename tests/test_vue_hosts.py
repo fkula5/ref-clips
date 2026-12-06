@@ -183,6 +183,15 @@ def test_classic_view_on_a_vue_host_is_recorded_in_the_audit_log(hosts_run):
     # Only the signed-in requests that the shell would have answered and the page served (the admin has no
     # self-assessments, so that 403 is not recorded); anonymous ones end in a login redirect.
     expected = [("view.classic", f"Użycie klasycznego widoku (?view=classic): {template}", "Admin (admin@example.com)")
-                for template in ("/admin/retention", "/admin/activity", "/admin/audit")]
+                for template in ("/admin/retention", "/admin/activity", "/admin/audit", "/groups/new")]
     assert hosts_run[V2]["classic_events"] == [list(e) for e in expected]
     assert hosts_run[CLASSIC]["classic_events"] == []
+
+
+def test_classic_only_pages_redirect_to_the_vue_pages_on_the_vue_host_only(hosts_run):
+    seen = hosts_run[V2]["user"]
+    assert (seen["/groups/new"]["status"], seen["/groups/new"]["location"]) == (302, "/groups")
+    assert seen["/sets/new"]["location"] == "/training-sets"
+    classic_page = seen["/groups/new?view=classic"]
+    assert classic_page["status"] == 200 and "<form" in classic_page["text"]
+    assert hosts_run[CLASSIC]["user"]["/groups/new"]["status"] == 200
