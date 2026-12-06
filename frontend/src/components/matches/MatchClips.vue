@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useClipSelection } from '../../composables/useClipSelection'
 import type { MatchClipPage } from '../../types/api'
 import ClipListSummary from '../clips/ClipListSummary.vue'
@@ -9,6 +10,7 @@ import ResponsiveFilters from '../common/ResponsiveFilters.vue'
 
 const props = defineProps<{ matchId: number; clips: MatchClipPage; loading: boolean }>()
 const emit = defineEmits<{ changePage: [page: number]; changeFilters: [filters: Record<string, string>, tags: string[]] }>()
+const route = useRoute()
 const labels = {
   person: 'Sędzia', category_id: 'Kategoria', period: 'Kwarta', described: 'Opis klipu', rating: 'Ocena',
 } as const
@@ -54,7 +56,7 @@ function chooseTags(ids: string[]) {
         <q-item-section>
           <ClipListSummary :time="clip.time" :description="clip.description" :tags="clip.tags"
             :title="clip.category || (clip.described ? 'Klip' : 'Znacznik do opisania')"
-            :to="{ name: 'clip-detail', params: { id: clip.id } }" />
+            :to="{ name: 'clip-detail', params: { id: clip.id }, query: route.query }" />
         </q-item-section>
         <q-item-section side><q-badge class="state-badge" :data-status="clip.status_key" :label="clip.status" /></q-item-section>
       </q-item>

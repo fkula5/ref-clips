@@ -220,7 +220,6 @@ def test_the_download_file_name_follows_the_description_and_the_category(vue_ui)
     assert download_name(page) == "II-liga_zespol_Zazolc-gesla-jazn.mp4"
 
 
-@pytest.mark.xfail(strict=True, reason="MatchClips.vue links to the clip without the match-tab filters, so previous/next ignore them")
 def test_a_clip_opened_from_the_match_tab_keeps_the_filters_for_previous_and_next(vue_ui):
     vue_ui.allow("Failed to load resource")
     match_id, _, ids = six_clips(vue_ui)
