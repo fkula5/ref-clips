@@ -35,7 +35,6 @@ watch([data, () => route.params.section], ([info, current]) => {
         <strong>Brak miejsca na dysku:</strong> w ostatnich {{ data.warn_days }} dniach odrzucono uploady z tego powodu ({{ data.rejected }}).
         <template #action><q-btn flat label="Zobacz szczegóły i zwolnij miejsce" :to="{ name: 'administration', params: { section: 'retention' } }" /></template>
       </q-banner>
-      <q-btn v-if="section" flat color="primary" class="q-mb-md" label="Klasyczny widok tej sekcji" :href="`/admin/${section.id}?view=classic`" />
       <AdminUsers v-if="section?.id === 'users'" />
       <AdminRetention v-else-if="section?.id === 'retention'" />
       <AdminTags v-else-if="section?.id === 'tags'" />

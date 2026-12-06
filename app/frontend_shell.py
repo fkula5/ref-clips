@@ -63,7 +63,11 @@ class VueShell:
             query_string = scope["query_string"].decode("latin-1")
             query = parse_qs(query_string, keep_blank_values=True)
             normalized = path.rstrip("/") or "/"
-            if query.get("view", [None])[0] != "classic":
+            classic = query.get("view", [None])[0] == "classic"
+            if classic:
+                if ROUTES.fullmatch(normalized) or any(pattern.fullmatch(normalized) for pattern, _ in ALIASES):
+                    scope.setdefault("state", {})["classic_view"] = True  # read by the audit middleware
+            else:
                 if ROUTES.fullmatch(normalized):
                     response = FileResponse(self.index, media_type="text/html", headers=SHELL_HEADERS)
                     await response(scope, receive, send)

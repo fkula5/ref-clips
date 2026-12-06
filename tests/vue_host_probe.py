@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from app import accounts, config
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import User
+from app.models import AuditEvent, User
 from app.seed import seed
 from app.security import hash_password
 
@@ -53,6 +53,11 @@ def main():
                                    "/admin/audit", "/clips/new", "/self-assessments/new", "/self-assessments/new?view=classic", "/admin/retention",
                                    "/admin/retention?view=classic", "/admin/activity?view=classic",
                                    "/admin/audit?view=classic")}}
+        with SessionLocal() as db:
+            seen["classic_events"] = [(e.action, e.label, e.user_label) for e in
+                                      db.query(AuditEvent).filter(AuditEvent.action == "view.classic").order_by(AuditEvent.id)]
+            db.query(AuditEvent).delete()
+            db.commit()
         seen["hx"] = snapshot(anon.get("/clips", headers={**HTML, "HX-Request": "true"}, follow_redirects=False))
         seen["json_session"] = snapshot(anon.get("/api/frontend/session", follow_redirects=False))
         seen["json_share"] = snapshot(anon.get("/s/abc", headers={"Accept": "application/json"}, follow_redirects=False))

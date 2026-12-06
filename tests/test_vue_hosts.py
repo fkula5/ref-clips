@@ -177,3 +177,12 @@ def test_watch_room_websocket_accepts_the_vue_host_and_rejects_foreign_origins(m
     assert origin_allowed(V2, "https://example.test")  # the public URL is allowed as before
     assert not origin_allowed(V2, "https://evil.test")
     assert not origin_allowed(V2, None)
+
+
+def test_classic_view_on_a_vue_host_is_recorded_in_the_audit_log(hosts_run):
+    # Only the signed-in requests that the shell would have answered and the page served (the admin has no
+    # self-assessments, so that 403 is not recorded); anonymous ones end in a login redirect.
+    expected = [("view.classic", f"Użycie klasycznego widoku (?view=classic): {template}", "Admin (admin@example.com)")
+                for template in ("/admin/retention", "/admin/activity", "/admin/audit")]
+    assert hosts_run[V2]["classic_events"] == [list(e) for e in expected]
+    assert hosts_run[CLASSIC]["classic_events"] == []
