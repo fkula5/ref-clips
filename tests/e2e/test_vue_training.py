@@ -164,7 +164,7 @@ def test_coach_builds_a_set_from_the_clip_page_and_a_referee_views_it_with_names
     referee = vue_ui.page("referee")
     referee.goto(viewer_url)
     expect(referee.get_by_text("Klip 1 z 2")).to_be_visible()
-    main = referee.locator("main")
+    main = referee.locator("main.q-page")
     for text in ("CC", "Zwróć uwagę na kroki rozbiegowe", "Opis z meczu", "kroki"):
         expect(main).to_contain_text(text)
     expect(main).not_to_contain_text("Tajemniczy")
@@ -175,7 +175,7 @@ def test_coach_builds_a_set_from_the_clip_page_and_a_referee_views_it_with_names
     referee.get_by_role("link", name="Następny klip").click()
     expect(referee.get_by_text("Klip 2 z 2")).to_be_visible()
     expect(referee.get_by_text("U1")).to_be_visible()
-    expect(referee.locator("main")).not_to_contain_text("Żółć")
+    expect(referee.locator("main.q-page")).not_to_contain_text("Żółć")
     with referee.expect_download() as download:
         referee.get_by_role("link", name="Pobierz MP4").click()
     assert download.value.suggested_filename == "II-liga_U1_aut.mp4"
@@ -188,7 +188,7 @@ def test_coach_builds_a_set_from_the_clip_page_and_a_referee_views_it_with_names
     coach.get_by_label("Pokazuj nazwiska sędziów w zestawie").check()
     coach.get_by_role("button", name="Zapisz zestaw").click()
     referee.goto(viewer_url)
-    expect(referee.locator("main")).to_contain_text("Jan Tajemniczy")
+    expect(referee.locator("main.q-page")).to_contain_text("Jan Tajemniczy")
 
 
 def test_a_set_is_edited_reordered_pinned_to_a_group_and_deleted(vue_ui, vue_server):

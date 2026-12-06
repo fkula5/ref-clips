@@ -19,7 +19,8 @@ def test_the_match_page_says_how_long_the_full_recording_stays(vue_ui, vue_serve
         db.commit()
     page = vue_ui.page("coach")
     page.goto(f"/matches/{match_id}")
-    expect(page.get_by_text("pełne nagranie dostępne jeszcze 3 dni")).to_be_visible()
+    expect(page.get_by_text("pełne nagranie dostępne jeszcze 3 dni", exact=True)).to_be_visible()
+    expect(page.locator(".recording-expiry")).to_contain_text("Pełne nagranie dostępne jeszcze 3 dni")  # per recording too
 
     with vue_server.db() as db:
         db.get(Video, video_id).expires_at = utcnow() + timedelta(days=200)
@@ -72,6 +73,9 @@ def test_admin_removes_the_full_recording_early_while_the_clips_still_play(vue_u
     match_id = vue_server.make_match(team_a="Zniknie", team_b="Nagranie")
     video_id = vue_server.make_ready_video(match_id, content="Q1")
     vue_server.set_mark(video_id, "Q1", 0.0)
+    with vue_server.db() as db:  # the list is paged by deadline: an early one keeps this recording on the first page
+        db.get(Video, video_id).expires_at = utcnow() + timedelta(hours=1)
+        db.commit()
     clip_id = vue_server.insert_clip(video_id, 25.0, official="CC", category="kroki", described=True, file=True)
     shutil.copy(vue_server.sample, vue_server.data_dir / vue_server.clip(clip_id).clip_path)
     page = vue_ui.page("admin")
