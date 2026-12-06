@@ -9,8 +9,7 @@ from app.db import SessionLocal
 from app.main import app
 from app.models import AuditEvent, UploadRejection, User
 from app.timeutil import to_local, utcnow
-from tests.helpers import make_match, make_user, tus_create, tus_patch, tus_upload
-from tests.test_auth import do_login
+from tests.helpers import JSON, anon_csrf_headers, api_login, make_match, make_user, tus_create, tus_patch, tus_upload
 from tests.test_share import link_to, world  # noqa: F401 (fixture)
 
 
@@ -31,36 +30,43 @@ def add_event(db, **fields):
 
 def test_mutating_request_is_recorded_with_label_target_and_user(client, admin, db):
     match = make_match(db)
-    r = client.post(f"/matches/{match.id}/delete", follow_redirects=False)
-    assert r.status_code == 303
+    r = client.post(f"/matches/{match.id}/delete", headers=JSON)
+    assert r.status_code == 204
     (event,) = events(db)
     assert (event.action, event.label, event.target) == ("match.delete", "Usunięcie meczu", f"match {match.id}")
-    assert event.user_id == admin[1].id and event.status_code == 303
+    assert event.user_id == admin[1].id and event.status_code == 204
     assert event.user_label == "Admin Testowy (admin@example.com)" and event.ip == "testclient"
     assert abs(event.created_at - utcnow()) < timedelta(seconds=30)
 
 
-def test_label_comes_from_the_route_template_and_new_object_from_the_redirect(client, db):
-    client.post("/admin/leagues", data={"name": "Liga testowa"})
+def test_label_comes_from_the_route_template(client, db):
+    client.post("/admin/leagues", data={"name": "Liga testowa"}, headers=JSON)
     assert [(e.action, e.label) for e in events(db)] == [("league.create", "Dodanie ligi")]
     assert events(db)[0].target == ""
-    client.post("/groups", data={"name": "Grupa A"}, follow_redirects=False)
-    group = events(db)[-1]
-    assert group.action == "group.create" and group.target.startswith("group ")
+    client.post("/groups", data={"name": "Grupa A"}, headers=JSON)
+    assert events(db)[-1].action == "group.create"
+
+
+def test_target_of_a_created_object_comes_from_the_redirect_location():
+    assert audit._target("/groups", {}, "/groups/5") == "group 5"
+    assert audit._target("/matches", {}, "/matches/12?x=1") == "match 12"
+    assert audit._target("/matches", {}, "/login") == ""
+    assert audit._target("/matches/{match_id}", {"match_id": "3"}, "/matches/9") == "match 3"
 
 
 def test_unknown_mutating_route_falls_back_to_method_and_template(monkeypatch, client, db):
     monkeypatch.delitem(audit.LABELS, ("POST", "/matches/{match_id}/delete"))
     match = make_match(db)
-    client.post(f"/matches/{match.id}/delete", follow_redirects=False)
+    client.post(f"/matches/{match.id}/delete", headers=JSON)
     event = events(db)[0]
     assert (event.action, event.label) == (audit.OTHER, "POST /matches/{match_id}/delete")
 
 
 def test_get_pages_are_not_recorded(client, db):
     match = make_match(db)
-    for path in ("/", f"/matches/{match.id}", "/clips", "/admin/users", "/admin/audit", "/notifications"):
-        assert client.get(path).status_code == 200
+    for path in ("/api/frontend/matches", f"/api/frontend/matches/{match.id}", "/api/frontend/clips", "/admin/users",
+                 "/admin/audit", "/notifications"):
+        assert client.get(path, headers=JSON).status_code == 200, path
     assert events(db) == []
 
 
@@ -72,12 +78,12 @@ def test_unmatched_routes_are_not_recorded(client, anon_client, db):
 
 def test_denied_and_failed_requests_are_recorded_with_their_status(make_client, anon_client, db):
     coach, user = make_client("coach")
-    assert coach.post("/admin/leagues/999/delete").status_code == 404
-    assert coach.post("/admin/users", data={"name": "x", "email": "x@example.com"}).status_code == 403
+    assert coach.post("/admin/leagues/999/delete", headers=JSON).status_code == 404
+    assert coach.post("/admin/users", data={"name": "x", "email": "x@example.com"}, headers=JSON).status_code == 403
     ref, _ = make_client("referee")
-    assert ref.post("/admin/retention/rejections/clear").status_code == 403
+    assert ref.post("/admin/retention/rejections/clear", headers=JSON).status_code == 403
     anon = TestClient(app)
-    assert anon.post("/matches/1/delete").status_code == 401
+    assert anon.post("/matches/1/delete", headers=JSON).status_code == 401
     got = [(e.action, e.status_code, e.user_id) for e in events(db)]
     assert got == [("league.delete", 404, user.id), ("user.invite", 403, user.id),
                    ("rejection.clear", 403, got[2][2]), ("match.delete", 401, None)]
@@ -86,7 +92,7 @@ def test_denied_and_failed_requests_are_recorded_with_their_status(make_client, 
 
 def test_bad_csrf_is_recorded_for_the_logged_in_user(client, admin, db):
     client.headers["X-CSRF-Token"] = "nope"
-    assert client.post("/admin/leagues", data={"name": "Z"}).status_code == 403
+    assert client.post("/admin/leagues", data={"name": "Z"}, headers=JSON).status_code == 403
     (event,) = events(db)
     assert event.status_code == 403 and event.user_id == admin[1].id
 
@@ -127,15 +133,15 @@ def test_upload_rejected_for_lack_of_space_is_recorded(client, db, monkeypatch):
 def test_tokens_and_codes_never_reach_the_log(anon_client, db):
     user = make_user(db, ["referee"], email="nowy@example.com", name="Nowy", password=False)
     token = accounts.create_invite(db, user, "activate", None)
-    anon_client.get(f"/set-password/{token}")
-    csrf = anon_client.cookies.get(config.CSRF_COOKIE)
-    bad = anon_client.post("/set-password/zly-token-123", data={"password": "a", "password2": "a", "csrf_token": csrf})
+    anon_client.get(f"/set-password/{token}", headers=JSON)
+    headers = anon_csrf_headers(anon_client)
+    bad = anon_client.post("/set-password/zly-token-123", data={"password": "a", "password2": "a"}, headers=headers)
     assert bad.status_code == 410
-    ok = anon_client.post(f"/set-password/{token}", data={"password": "tajne-haslo-12345", "password2": "tajne-haslo-12345",
-                                                           "csrf_token": csrf}, follow_redirects=False)
-    assert ok.status_code == 303
+    ok = anon_client.post(f"/set-password/{token}", data={"password": "tajne-haslo-12345", "password2": "tajne-haslo-12345"},
+                          headers=headers)
+    assert ok.status_code == 204
     rows = events(db)
-    assert [(e.action, e.status_code) for e in rows] == [("auth.password_set", 410), ("auth.password_set", 303)]
+    assert [(e.action, e.status_code) for e in rows] == [("auth.password_set", 410), ("auth.password_set", 204)]
     assert rows[0].user_id is None and rows[1].user_id == user.id
     everything = " ".join(str(v) for e in rows for v in (e.user_label, e.action, e.label, e.target, e.ip))
     assert token not in everything and "zly-token-123" not in everything and "tajne-haslo" not in everything
@@ -166,7 +172,7 @@ def test_downloads_are_logged_without_the_share_code(world, anon_client, db):
 
 def test_failed_login_is_recorded_without_the_password(anon_client, db):
     make_user(db, ["referee"], email="jan@example.com", name="Jan")
-    r = do_login(anon_client, "Jan@Example.com", password="zle-haslo-98765")
+    r = api_login(anon_client, "Jan@Example.com", password="zle-haslo-98765")
     assert r.status_code == 401
     (event,) = events(db)
     assert (event.action, event.label, event.status_code) == ("auth.login_failed", "Nieudane logowanie", 401)
@@ -175,24 +181,23 @@ def test_failed_login_is_recorded_without_the_password(anon_client, db):
 
 
 def test_a_password_typed_in_the_email_field_is_not_kept(anon_client, db):
-    assert do_login(anon_client, "tajne-haslo-12345").status_code == 401
+    assert api_login(anon_client, "tajne-haslo-12345").status_code == 401
     (event,) = events(db)
     assert event.target == "email (niepoprawny)" and "tajne" not in event.target
 
 
 def test_login_logout_and_password_reset_request_are_recorded(anon_client, db):
     user = make_user(db, ["referee"], email="jan@example.com", name="Jan Kowalski")
-    assert do_login(anon_client, "jan@example.com").status_code == 303
+    assert api_login(anon_client, "jan@example.com").status_code == 200
     login = events(db)[-1]
-    assert (login.action, login.user_id, login.status_code, login.target) == ("auth.login", user.id, 303, "")
+    assert (login.action, login.user_id, login.status_code, login.target) == ("auth.login", user.id, 200, "")
     assert login.user_label == "Jan Kowalski (jan@example.com)"
     csrf = accounts.get_session(db, anon_client.cookies.get(config.SESSION_COOKIE)).csrf_token
-    assert anon_client.post("/logout", headers={"X-CSRF-Token": csrf}, follow_redirects=False).status_code == 303
+    assert anon_client.post("/api/frontend/logout", headers={**JSON, "X-CSRF-Token": csrf}).status_code == 204
     assert events(db)[-1].action == "auth.logout" and events(db)[-1].user_id == user.id
 
     other = TestClient(app)
-    other.get("/forgot-password")
-    other.post("/forgot-password", data={"email": "Jan@example.com", "csrf_token": other.cookies.get(config.CSRF_COOKIE)})
+    assert other.post("/forgot-password", data={"email": "Jan@example.com"}, headers=anon_csrf_headers(other)).status_code == 200
     reset = events(db)[-1]
     assert (reset.action, reset.target, reset.user_id) == ("auth.reset_request", "email jan@example.com", None)
 
@@ -217,7 +222,7 @@ def test_writing_failure_never_breaks_the_request(client, db, monkeypatch, caplo
         raise RuntimeError("db down")
     monkeypatch.setattr(audit, "SessionLocal", boom)
     match = make_match(db)
-    assert client.post(f"/matches/{match.id}/delete", follow_redirects=False).status_code == 303
+    assert client.post(f"/matches/{match.id}/delete", headers=JSON).status_code == 204
     assert events(db) == []
     assert "dziennika aktywności" in caplog.text
 
@@ -255,80 +260,19 @@ def test_one_action_has_one_title():
 
 
 # --- admin tab --------------------------------------------------------------------------------
-
-def test_audit_tab_is_for_administrators_only(make_client, anon_client, db):
-    admin_client, _ = make_client("admin")
-    page = admin_client.get("/admin/audit")
-    assert page.status_code == 200 and "Dziennik aktywności" in page.text and 'href="/admin/audit"' in page.text
-    for role in ("coach", "referee"):
-        other, _ = make_client(role)
-        assert other.get("/admin/audit").status_code == 403
-    coach, _ = make_client("coach")
-    assert 'href="/admin/audit"' not in coach.get("/admin/categories").text
-    assert anon_client.get("/admin/audit", follow_redirects=False).status_code in (303, 401)
-
-
-def test_audit_tab_lists_newest_first_with_polish_target_and_status(client, db):
-    add_event(db, created_at=utcnow() - timedelta(hours=2), label="Starsze", target="match 5", user_label="Anna (a@x.pl)")
-    add_event(db, label="Nowsze", target="clip 7, comment 2", status_code=403, ip="10.0.0.1")
-    page = client.get("/admin/audit").text
-    assert page.index("Nowsze") < page.index("Starsze")
-    assert "mecz 5" in page and "klip 7, komentarz 2" in page and "Anna (a@x.pl)" in page and "niezalogowany" in page
-    assert "10.0.0.1" in page and 'class="badge error">403' in page and "(konto usunięte)" in page
-
-
-def test_audit_filters(client, admin, db, make_client):
-    _, other = make_client("coach", name="Celina Trener")
-    add_event(db, user_id=admin[1].id, action="match.create", label="Dodanie meczu A")
-    add_event(db, user_id=other.id, action="clip.delete", label="Usunięcie klipu B")
-    add_event(db, user_id=other.id, action="clip.delete", label="Usunięcie klipu C", status_code=500)
-    add_event(db, action="match.create", label="Dodanie meczu D", created_at=utcnow() - timedelta(days=3))
-    add_event(db, action="match.create", label="Dodanie meczu E", created_at=utcnow() - timedelta(days=20))
-
-    def shown(query):
-        page = client.get(f"/admin/audit?{query}").text
-        return {name for name in "ABCDE" if f"meczu {name}<" in page or f"klipu {name}<" in page}
-
-    assert shown("") == set("ABCDE")
-    assert shown(f"user={other.id}") == {"B", "C"}
-    assert shown("action=clip.delete") == {"B", "C"}
-    assert shown("errors=1") == {"C"}
-    assert shown("period=24h") == {"A", "B", "C"}
-    assert shown("period=7d") == {"A", "B", "C", "D"}
-    assert shown("period=30d") == set("ABCDE")
-    day = to_local(utcnow() - timedelta(days=3)).date()
-    assert shown(f"date_from={day}&date_to={day}") == {"D"}
-    assert shown(f"date_to={day}") == {"D", "E"}
-    assert shown(f"user={other.id}&errors=1&action=clip.delete") == {"C"}
-    assert shown("user=abc&period=zzz&date_from=nie-data") == set("ABCDE")
-    assert "Niepoprawna data" in client.get("/admin/audit?date_from=nie-data").text
-
+# Access, listing, filters, paging and options of the tab: tests/test_frontend_admin_logs.py.
 
 def test_audit_date_range_uses_local_days(client, db, monkeypatch):
     monkeypatch.setattr(config, "TIMEZONE", "Europe/Warsaw")
     add_event(db, label="Po północy", created_at=__import__("datetime").datetime(2026, 1, 10, 23, 30))  # 00:30 on the 11th
-    assert "Po północy" in client.get("/admin/audit?date_from=2026-01-11&date_to=2026-01-11").text
-    assert "Po północy" not in client.get("/admin/audit?date_from=2026-01-10&date_to=2026-01-10").text
 
+    def shown(day):
+        items = client.get(f"/admin/audit?date_from={day}&date_to={day}", headers=JSON).json()["items"]
+        return [row["label"] for row in items]
 
-def test_audit_pager_keeps_filters(client, db, monkeypatch):
-    monkeypatch.setattr(config, "AUDIT_PAGE_SIZE", 2)
-    for n in range(5):
-        add_event(db, label=f"Wpis numer {n}", status_code=500, created_at=utcnow() - timedelta(minutes=n))
-    add_event(db, label="Poprawny", status_code=200)
-    first = client.get("/admin/audit?errors=1").text
-    assert "Wpis numer 0" in first and "Wpis numer 2" not in first and "strona 1 z 3" in first
-    assert 'href="/admin/audit?errors=1&amp;page=2"' in first
-    last = client.get("/admin/audit?errors=1&page=99").text
-    assert "Wpis numer 4" in last and "strona 3 z 3" in last
+    assert shown("2026-01-11") == ["Po północy"]
+    assert shown("2026-01-10") == []
     assert audit_log.parse_filters({"page": "x"}).page == 1
-
-
-def test_audit_options_list_only_users_and_actions_that_have_entries(client, db, make_client):
-    _, silent = make_client("referee", name="Cichy Sędzia")
-    add_event(db, action="league.update", label="Zmiana ligi", user_id=silent.id)
-    page = client.get("/admin/audit").text
-    assert "Cichy Sędzia" in page and 'value="league.update"' in page and 'value="match.delete"' not in page
 
 
 # --- deleting upload rejections ----------------------------------------------------------------
@@ -339,27 +283,29 @@ def rejections(db, n=3):
     return [r.id for r in db.scalars(select(UploadRejection).order_by(UploadRejection.id))]
 
 
+def rejected_filenames(client):
+    return [row["filename"] for row in client.get("/admin/retention", headers=JSON).json()["rejections"]]
+
+
 def test_delete_single_rejection_with_notice_and_audit_entry(client, db):
     first, second, third = rejections(db)
-    page = client.get("/admin/retention").text
-    assert f'action="/admin/retention/rejections/{first}/delete"' in page and "Wyczyść wszystkie" in page
-    r = client.post(f"/admin/retention/rejections/{first}/delete", follow_redirects=True)
-    assert "Usunięto wpis o odrzuconym uploadzie." in r.text and "plik0.mp4" not in r.text
+    assert sorted(rejected_filenames(client)) == ["plik0.mp4", "plik1.mp4", "plik2.mp4"]
+    r = client.post(f"/admin/retention/rejections/{first}/delete", headers=JSON)
+    assert r.json() == {"notice": "Usunięto wpis o odrzuconym uploadzie.", "target": "/admin/retention"}
+    assert "plik0.mp4" not in rejected_filenames(client)
     db.rollback()
     assert [x.id for x in db.scalars(select(UploadRejection).order_by(UploadRejection.id))] == [second, third]
     event = events(db)[-1]
-    assert (event.action, event.target, event.status_code) == ("rejection.delete", f"rejection {first}", 303)
-    assert client.post(f"/admin/retention/rejections/{first}/delete").status_code == 404
+    assert (event.action, event.target, event.status_code) == ("rejection.delete", f"rejection {first}", 200)
+    assert client.post(f"/admin/retention/rejections/{first}/delete", headers=JSON).status_code == 404
 
 
-def test_clear_all_rejections_hides_the_warning_and_the_count(client, db):
+def test_clear_all_rejections_empties_the_list_and_the_admin_count(client, db):
     rejections(db, 4)
-    assert 'id="rejected-banner"' in client.get("/admin/users").text
-    r = client.post("/admin/retention/rejections/clear", follow_redirects=True)
-    assert "Wyczyszczono listę odrzuconych uploadów (4)." in r.text
-    for path in ("/admin/retention", "/admin/users"):
-        page = client.get(path).text
-        assert 'id="rejected-banner"' not in page and 'id="odrzucone"' not in page and 'class="chip warn"' not in page
+    assert client.get("/admin", headers=JSON).json()["rejected"] == 4
+    r = client.post("/admin/retention/rejections/clear", headers=JSON)
+    assert r.json()["notice"] == "Wyczyszczono listę odrzuconych uploadów (4)."
+    assert rejected_filenames(client) == [] and client.get("/admin", headers=JSON).json()["rejected"] == 0
     db.rollback()
     assert db.query(UploadRejection).count() == 0
     assert events(db)[-1].action == "rejection.clear"
@@ -367,23 +313,8 @@ def test_clear_all_rejections_hides_the_warning_and_the_count(client, db):
 
 def test_deleting_the_last_rejection_removes_the_warning(client, db):
     (only,) = rejections(db, 1)
-    client.post(f"/admin/retention/rejections/{only}/delete")
-    assert 'id="rejected-banner"' not in client.get("/admin/retention").text
-
-
-def test_rejection_deletion_needs_csrf_and_the_admin_role(make_client, db):
-    (rid,) = rejections(db, 1)
-    admin_client, _ = make_client("admin")
-    admin_client.headers["X-CSRF-Token"] = "zly"
-    assert admin_client.post(f"/admin/retention/rejections/{rid}/delete").status_code == 403
-    assert admin_client.post("/admin/retention/rejections/clear").status_code == 403
-    for role in ("coach", "referee"):
-        other, _ = make_client(role)
-        assert other.post(f"/admin/retention/rejections/{rid}/delete").status_code == 403
-        assert other.post("/admin/retention/rejections/clear").status_code == 403
-    assert TestClient(app).post("/admin/retention/rejections/clear").status_code == 401
-    db.rollback()
-    assert db.query(UploadRejection).count() == 1
+    client.post(f"/admin/retention/rejections/{only}/delete", headers=JSON)
+    assert client.get("/admin", headers=JSON).json()["rejected"] == 0
 
 
 def test_uploads_helpers_delete_rows(db):
