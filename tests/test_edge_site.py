@@ -70,8 +70,9 @@ def test_extra_hosts_are_served_by_the_block_and_not_redirected(tmp_path):
     assert "@other_host not host refclips.pl v2.refclips.pl staging.refclips.pl\n" in r.stdout
     assert "redir @other_host https://refclips.pl{uri} 308" in r.stdout
     assert "{$" not in r.stdout
-    for fragment in ("max_size 64MB", "max_size 220MB", "max_size 10MB", "format filter", "frame-ancestors 'self'"):
+    for fragment in ("max_size 64MB", "max_size 220MB", "max_size 10MB", "format filter"):
         assert fragment in r.stdout
+    assert 'Content-Security-Policy "' not in r.stdout  # Caddy's header would override the app's strict policy
 
 
 def test_extra_hosts_without_redirect_hosts(tmp_path):

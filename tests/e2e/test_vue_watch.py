@@ -40,18 +40,18 @@ def test_two_viewers_follow_the_leader_mark_together_and_hand_over_control(vue_u
 
     seek_to(leader, 20)
     leader.evaluate(f"{VIDEO}.play()")
-    follower.wait_for_function(f"{VIDEO}.currentTime > 20.3 && !{VIDEO}.paused")
+    follower.wait_for_function(f"() => {VIDEO}.currentTime > 20.3 && !{VIDEO}.paused")
     assert abs(position(follower) - position(leader)) < 1.0
     leader.evaluate(f"{VIDEO}.playbackRate = 0.5")
-    follower.wait_for_function(f"{VIDEO}.playbackRate === 0.5")
+    follower.wait_for_function(f"() => {VIDEO}.playbackRate === 0.5")
     leader.evaluate(f"{VIDEO}.pause()")
-    follower.wait_for_function(f"{VIDEO}.paused && Math.abs({VIDEO}.currentTime - {position(leader)}) < 0.05")
+    follower.wait_for_function(f"() => {VIDEO}.paused && Math.abs({VIDEO}.currentTime - {position(leader)}) < 0.05")
 
     follower.keyboard.press(" ")  # a follower cannot start playback
     follower.wait_for_timeout(300)
     assert follower.evaluate(f"{VIDEO}.paused")
     leader.keyboard.press(".")  # a frame step reaches the follower as a paused seek
-    follower.wait_for_function(f"Math.abs({VIDEO}.currentTime - {position(leader)}) < 0.02")
+    follower.wait_for_function(f"() => Math.abs({VIDEO}.currentTime - {position(leader)}) < 0.02")
 
     follower.keyboard.press("z")  # a follower may mark and the leader sees it without a reload
     expect(follower.get_by_role("heading", name="Znaczniki (1)")).to_be_visible()
@@ -69,7 +69,7 @@ def test_two_viewers_follow_the_leader_mark_together_and_hand_over_control(vue_u
     expect(follower.get_by_role("combobox", name="Prędkość odtwarzania")).to_be_enabled()
     expect(leader.get_by_role("status").filter(has_text="Steruje Cezary Trener")).to_be_visible()
     seek_to(follower, 10)
-    leader.wait_for_function(f"Math.abs({VIDEO}.currentTime - 10) < 0.2")
+    leader.wait_for_function(f"() => Math.abs({VIDEO}.currentTime - 10) < 0.2")
 
     leader.get_by_role("button", name="Oglądaj samodzielnie").click()  # watching alone again
     seek_to(leader, 35)

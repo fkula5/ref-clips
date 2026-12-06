@@ -30,7 +30,7 @@ def open_recording(vue_ui, role="admin", *, content="Q1,Q2", mobile=False) -> tu
 
 
 def wait_ready(page: Page) -> None:
-    page.wait_for_function(f"{VIDEO} && {VIDEO}.readyState >= 1 && {VIDEO}.duration > 0")
+    page.wait_for_function(f"() => {VIDEO} && {VIDEO}.readyState >= 1 && {VIDEO}.duration > 0")
     expect(page.locator(".studio-clock")).to_contain_text("/ 0:50")  # the shortcuts ignore keys until the duration is known
 
 
@@ -72,7 +72,7 @@ def test_q_sets_the_quarter_starts_in_order_and_refuses_a_wrong_order(vue_ui):
     expect(period_row(page, "Q1")).to_contain_text("0:12")
 
     period_row(page, "Q1").get_by_role("button", name=re.compile("Przewiń do początku Q1")).click()
-    page.wait_for_function(f"Math.abs({VIDEO}.currentTime - 12) < 0.2")
+    page.wait_for_function(f"() => Math.abs({VIDEO}.currentTime - 12) < 0.2")
 
 
 def test_z_marks_during_playback_a_double_press_is_one_marker_and_backspace_undoes(vue_ui):
@@ -81,7 +81,7 @@ def test_z_marks_during_playback_a_double_press_is_one_marker_and_backspace_undo
     expect(page.get_by_text("Brak znaczników.")).to_be_visible()
     seek_to(page, 12)
     page.evaluate(f"{VIDEO}.play()")
-    page.wait_for_function(f"!{VIDEO}.paused && {VIDEO}.currentTime > 12.5")
+    page.wait_for_function(f"() => !{VIDEO}.paused && {VIDEO}.currentTime > 12.5")
     page.keyboard.press("z")
     expect(page.get_by_text(re.compile(r"Znacznik zapisany w 0:1[2-4]"))).to_be_visible()
     expect(marker_heading(page, 1)).to_be_visible()
@@ -117,11 +117,11 @@ def test_m_opens_a_note_that_swallows_shortcuts_and_saves_a_described_marker(vue
     page, _, video_id = open_recording(vue_ui)
     seek_to(page, 25)
     page.evaluate(f"{VIDEO}.play()")
-    page.wait_for_function(f"!{VIDEO}.paused")
+    page.wait_for_function(f"() => !{VIDEO}.paused")
     page.keyboard.press("m")
     note = page.get_by_label("Notatka do znacznika")
     expect(note).to_be_focused()
-    page.wait_for_function(f"{VIDEO}.paused")
+    page.wait_for_function(f"() => {VIDEO}.paused")
 
     page.keyboard.type("zqm[]?., f")  # shortcuts must not fire while typing
     expect(note).to_have_value("zqm[]?., f")
@@ -158,13 +158,13 @@ def test_m_opens_a_note_that_swallows_shortcuts_and_saves_a_described_marker(vue
 def test_f_toggles_fullscreen_of_the_whole_studio_so_marking_still_works(vue_ui):
     page, _, video_id = open_recording(vue_ui)
     page.keyboard.press("f")
-    page.wait_for_function("document.fullscreenElement && document.fullscreenElement.classList.contains('recording-studio')")
+    page.wait_for_function("() => document.fullscreenElement && document.fullscreenElement.classList.contains('recording-studio')")
     expect(page.get_by_role("button", name=re.compile("Wytnij −"))).to_be_visible()
     page.keyboard.press("z")
     expect(page.get_by_text(re.compile("Znacznik zapisany w"))).to_be_visible()
     assert len(vue_server_clips(vue_ui, video_id)) == 1
     page.keyboard.press("f")
-    page.wait_for_function("!document.fullscreenElement")
+    page.wait_for_function("() => !document.fullscreenElement")
 
 
 def test_a_referee_outside_the_crew_sees_the_recording_but_cannot_mark(vue_ui):
@@ -180,7 +180,7 @@ def test_a_referee_outside_the_crew_sees_the_recording_but_cannot_mark(vue_ui):
     expect(page).to_have_url(re.compile(rf"/recordings/{video_id}$"))
     wait_ready(page)
     page.evaluate(f"{VIDEO}.play()")
-    page.wait_for_function(f"{VIDEO}.currentTime > 0.3")
+    page.wait_for_function(f"() => {VIDEO}.currentTime > 0.3")
     expect(page.get_by_role("button", name=re.compile(r"Wytnij|Cofnij znacznik|Znacznik z notatką|Początek Q\d \(Q\)"))
            ).to_have_count(0)
     expect(page.get_by_role("button", name=re.compile("Przestaw|Ustaw tutaj"))).to_have_count(0)
