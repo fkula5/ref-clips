@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.26.1](https://github.com/fkula5/ref-clips/compare/v1.26.0...v1.26.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **vue:** keep match tab filters, seek keys on the timeline and bell refresh ([#105](https://github.com/fkula5/ref-clips/issues/105)) ([e947131](https://github.com/fkula5/ref-clips/commit/e9471319e9e11605f032b62e7674b726944909a0))
+
 ## [1.26.0](https://github.com/fkula5/ref-clips/compare/v1.25.0...v1.26.0) (2026-12-06)
 
 
