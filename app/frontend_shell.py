@@ -1,7 +1,8 @@
-"""Serve the compiled Vue shell on browser routes and keep FastAPI as the same-origin API.
+"""Serve the compiled Vue shell for browser navigations and keep FastAPI as the same-origin API.
 
-The shell answers on every host, but only for the pages the Vue app implements. Everything else (file
-downloads, ...) stays with FastAPI.
+A GET or HEAD that accepts `text/html` gets `index.html` unless the path belongs to the server (see `SERVER_OWNED`).
+The Vue router decides what the address means, including its own "not found" page, so there is no list of pages
+to keep in step with the router.
 """
 import re
 from pathlib import Path
@@ -9,24 +10,18 @@ from pathlib import Path
 from fastapi.responses import FileResponse, RedirectResponse
 
 
-ROUTES = re.compile(
-    r"(?:/|/auth/(?:login|reset)|/connection-error"
-    r"|/matches(?:/new|/\d+(?:/edit|/describe)?)?"
-    r"|/clips(?:/new|/\d+)?|/recordings/\d+(?:/edit)?|/notifications(?:/settings)?"
-    r"|/groups(?:/\d+(?:/review)?)?|/training-sets(?:/\d+(?:/clips/\d+)?)?"
-    r"|/admin(?:/(?:users|categories|sheet-elements|leagues|tags|retention|activity|audit))?|/sheets/\d+(?:/edit)?"
-    r"|/self-assessments(?:/new|/\d+(?:/edit)?)?|/referees/\d+"
-    r"|/(?:s|set-password|unsubscribe)/[A-Za-z0-9_-]+"
-    # Vue Router redirects the former Polish paths, preserving their query and fragment.
-    r"|/mecze(?:/nowy|/\d+(?:/edycja|/opisywanie)?)?"
-    r"|/klipy(?:/nowy|/\d+)?|/nagrania/\d+(?:/edycja)?|/powiadomienia(?:/ustawienia)?"
-    r"|/grupy(?:/\d+(?:/do-oceny)?)?|/zestawy(?:/\d+(?:/klipy/\d+)?)?"
-    r"|/administracja(?:/(?:users|categories|sheet-elements|leagues|tags|retention|activity|audit))?|/arkusze/\d+(?:/edycja)?"
-    r"|/samooceny(?:/nowa|/\d+(?:/edycja)?)?|/sedziowie/\d+)"
+# Paths FastAPI answers even to a browser, which sends `Accept: text/html` when it opens a file link: the API,
+# the built assets, uploads, the watch-room redirect, health, and every download, stream or PDF/ZIP export. Pages
+# of the Vue app are never here. A new file or redirect route must match this pattern, otherwise a browser
+# navigation to it gets the shell instead (tests/test_spa_fallback.py fails on such a route).
+SERVER_OWNED = re.compile(
+    r"/health|/(?:api|assets|uploads|watch)/.*|/s/[^/]+/.+"
+    r"|.*/(?:download|file|stream|pdf|zip)|.*\.zip"
 )
 # Addresses the server itself links to (notifications, redirects, e-mails) for pages that live under another
-# path in the Vue app, and the former classic-only form pages (delete confirmations, edit and create forms, the notes
-# editor) that the Vue app replaces with dialogs on the page they belong to. A target may carry a fragment.
+# path in the Vue app, and the former form pages (delete confirmations, edit and create forms, the notes editor)
+# that the Vue app replaces with dialogs on the page they belong to. A target may carry a fragment. Checked
+# before the fallback: the Vue router has no route for these paths.
 ALIASES = (
     (re.compile(r"/matches/(\d+)/delete"), r"/matches/\1"),
     (re.compile(r"/groups/new"), "/groups"),
@@ -56,24 +51,21 @@ class VueShell:
         if scope["type"] != "http" or scope["method"] not in ("GET", "HEAD"):
             await self.app(scope, receive, send)
             return
-        path = scope["path"]
-        headers = dict(scope["headers"])
-        if b"hx-request" not in headers and (path.startswith("/auth/") or b"text/html" in headers.get(b"accept", b"")):
-            query_string = scope["query_string"].decode("latin-1")
-            normalized = path.rstrip("/") or "/"
-            if ROUTES.fullmatch(normalized):
-                response = FileResponse(self.index, media_type="text/html", headers=SHELL_HEADERS)
-                await response(scope, receive, send)
-                return
-            for pattern, replacement in ALIASES:
-                if pattern.fullmatch(normalized):
-                    target, _, fragment = pattern.sub(replacement, normalized).partition("#")
-                    location = f"{target}?{query_string}" if query_string else target
-                    response = RedirectResponse(f"{location}#{fragment}" if fragment else location,
-                                                status_code=302, headers={"Cache-Control": "no-store"})
-                    await response(scope, receive, send)
-                    return
-        await self.app(scope, receive, send)
+        normalized = scope["path"].rstrip("/") or "/"
+        if b"text/html" not in dict(scope["headers"]).get(b"accept", b"") or SERVER_OWNED.fullmatch(normalized):
+            await self.app(scope, receive, send)
+            return
+        for pattern, replacement in ALIASES:
+            if pattern.fullmatch(normalized):
+                target, _, fragment = pattern.sub(replacement, normalized).partition("#")
+                query_string = scope["query_string"].decode("latin-1")
+                location = f"{target}?{query_string}" if query_string else target
+                response = RedirectResponse(f"{location}#{fragment}" if fragment else location,
+                                            status_code=302, headers={"Cache-Control": "no-store"})
+                break
+        else:
+            response = FileResponse(self.index, media_type="text/html", headers=SHELL_HEADERS)
+        await response(scope, receive, send)
 
 
 class VaryAccept:

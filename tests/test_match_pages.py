@@ -292,9 +292,9 @@ def test_error_page_403_for_forbidden_download(make_client, db):
 
 
 def test_unknown_page_and_bad_id_in_browser(client):
-    r = client.get("/no/such/page", headers={"Accept": "text/html"})
+    r = client.get("/no/such/file", headers={"Accept": "text/html"})
     assert r.status_code == 404 and "Nie ma takiej strony" in r.text and "Not Found" not in r.text
-    r = client.get("/matches/abc/edit", headers={"Accept": "text/html"})
+    r = client.get("/videos/abc/download", headers={"Accept": "text/html"})
     assert r.status_code == 422 and "<h1>Nieprawidłowe dane</h1>" in r.text
 
 

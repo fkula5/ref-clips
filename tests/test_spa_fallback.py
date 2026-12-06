@@ -1,12 +1,13 @@
-"""app/frontend_shell.py keeps a hand-written copy of the Vue route table (`ROUTES`, `ALIASES`). This test parses
-frontend/src/router/index.ts and checks that the two stay in step:
+"""app/frontend_shell.py answers every browser navigation with the Vue shell, except the paths the server owns
+(`SERVER_OWNED`) and the legacy addresses it redirects (`ALIASES`). There is no route table to keep in step; this
+test parses frontend/src/router/index.ts and checks the contract between the two sides:
 
-* every Vue route path (sample values for its params) is answered by the shell (`ROUTES.fullmatch`);
-* every concrete path `ROUTES` can produce (enumerated from the regex) is a real Vue route, not the catch-all;
-* every alias target is served by the shell.
-
-Allowlisted: the `:pathMatch(.*)*` catch-all, which renders the Vue "not found" page and must NOT be served
-for arbitrary paths (the server-rendered pages own them).
+* every Vue route path (sample values for its params) gets the shell, and an unknown path gets it too, so the
+  router's catch-all can render the "not found" page;
+* every server GET route is either owned by the server (files, API, redirects: answered by FastAPI even for
+  `Accept: text/html`, which browsers send when they open a link) or a JSON twin of a Vue page. A new route that
+  is neither fails here: decide whether it must be added to `SERVER_OWNED`;
+* every alias target is a real Vue route.
 """
 import ast
 import itertools
@@ -15,7 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from app.frontend_shell import ALIASES, ROUTES
+from fastapi.testclient import TestClient
+from starlette.responses import JSONResponse
+
+from app.frontend_shell import ALIASES, SERVER_OWNED, VueShell
 
 ROUTER = Path(__file__).resolve().parents[1] / "frontend" / "src" / "router" / "index.ts"
 CATCH_ALL = re.compile(r"\(\.\*\)\*")
@@ -156,60 +160,88 @@ def regex_samples(pattern: str) -> list[str]:
     return sorted(set(render(sre.parse(pattern))))
 
 
+SHELL = "<div id='app'></div>"
+
+
 @pytest.fixture(scope="module")
 def vue_paths() -> list[str]:
     return router_paths()
 
 
-def test_every_vue_route_is_served_by_the_shell(vue_paths):
-    missing = []
-    for path in vue_paths:
-        if CATCH_ALL.search(path):
-            continue
-        missing += [s for s in samples(path) if not ROUTES.fullmatch(s)]
-    assert not missing, f"Vue routes not matched by frontend_shell.ROUTES: {missing}"
+@pytest.fixture(scope="module")
+def client(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("dist")
+    (directory / "index.html").write_text(SHELL, encoding="utf-8")
+
+    async def downstream(scope, receive, send):
+        await JSONResponse({"path": scope["path"]})(scope, receive, send)
+
+    return TestClient(VueShell(downstream, directory=directory))
 
 
-def test_every_shell_route_exists_in_the_vue_router(vue_paths):
+def served_by_shell(client, path: str) -> bool:
+    response = client.get(path, headers={"Accept": "text/html"}, follow_redirects=False)
+    return response.status_code == 200 and response.text == SHELL
+
+
+def test_every_vue_route_gets_the_shell(client, vue_paths):
+    missing = [s for path in vue_paths if not CATCH_ALL.search(path) for s in samples(path)
+               if not served_by_shell(client, s)]
+    assert not missing, f"Vue routes that do not get the shell: {missing}"
+
+
+def test_the_router_has_a_catch_all_not_found_route(vue_paths):
+    assert any(CATCH_ALL.search(path) for path in vue_paths)
+
+
+@pytest.mark.parametrize("path", ["/", "/no-such-page", "/matches/abc", "/clips/12/unknown", "/a/b/c/d"])
+def test_an_unknown_path_gets_the_shell(client, path):
+    assert served_by_shell(client, path)
+
+
+def test_alias_targets_are_vue_routes(vue_paths):
     regexes = [router_regex(p) for p in vue_paths if not CATCH_ALL.search(p)]
-    produced = regex_samples(ROUTES.pattern)
-    assert len(produced) > 50
-    unknown = [s for s in produced if not any(r.fullmatch(s) for r in regexes)]
-    assert not unknown, f"frontend_shell.ROUTES serves paths the Vue router does not know: {unknown}"
-
-
-def test_alias_targets_are_served_by_the_shell():
     broken = []
     for pattern, replacement in ALIASES:
         for sample in regex_samples(pattern.pattern):
             target = pattern.sub(replacement, sample).partition("#")[0]
-            if not ROUTES.fullmatch(target):
+            if not any(r.fullmatch(target) for r in regexes):
                 broken.append((sample, target))
-    assert not broken, f"ALIASES redirect to paths the shell does not serve: {broken}"
+    assert not broken, f"ALIASES redirect to paths the Vue router does not know: {broken}"
 
 
-# GET routes that stay on the server on a Vue host: JSON endpoints, files and downloads, the watch room's page
-# (its own redirect logic) and the HTMX partials of the classic pages (only fetched with `HX-Request`).
-SERVER_ONLY = re.compile(
-    r"/health|/api/.*|/watch/\{room_id\}|/notifications/bell|/matches/\{match_id\}/videos-panel"
-    r"|/(?:clips|matches)/\{(?:clip|match)_id\}/comments(?:/\{comment_id\})?"
-    r"|.*/(?:download|file|stream|pdf|zip|clip)|/clips/export\.zip|/s/\{code\}/.*|/uploads/.*"
-)
+# JSON endpoints of the Vue app that have no page at their address: a browser navigation there shows "not found".
+DATA_ONLY = re.compile(r"/(?:clips|matches)/\{(?:clip|match)_id\}/comments|/notifications/bell")
 
 
-def test_no_classic_page_is_left_reachable_on_a_vue_host():
-    import os
-    import tempfile
-    os.environ.setdefault("REFCLIPS_DATA_DIR", tempfile.mkdtemp())
+def server_get_routes() -> list[str]:
     from app.main import app
 
-    leftovers = set()
+    paths = []
     for included in app.routes:
         for route in (included.original_router.routes if hasattr(included, "original_router") else [included]):
             path = getattr(route, "path", None)
-            if not path or "GET" not in (getattr(route, "methods", None) or ()) or SERVER_ONLY.fullmatch(path):
-                continue
-            sample = re.sub(r"\{[^}]*\}", "12", path)
-            if not ROUTES.fullmatch(sample) and not any(p.fullmatch(sample) for p, _ in ALIASES):
-                leftovers.add(path)
-    assert not leftovers, f"classic pages with no Vue page or redirect on a Vue host: {sorted(leftovers)}"
+            if path and "GET" in (getattr(route, "methods", None) or ()):
+                paths.append(path)
+    assert len(paths) > 40
+    return paths
+
+
+def test_every_server_get_route_is_owned_by_the_server_or_is_a_json_twin_of_a_page(client, vue_paths):
+    regexes = [router_regex(p) for p in vue_paths if not CATCH_ALL.search(p)]
+    unclassified = []
+    for path in server_get_routes():
+        sample = re.sub(r"\{[^}]*\}", "12", path)
+        if SERVER_OWNED.fullmatch(sample):
+            assert client.get(sample, headers={"Accept": "text/html"}).json() == {"path": sample}, path
+        elif not (any(r.fullmatch(sample) for r in regexes) or any(p.fullmatch(sample) for p, _ in ALIASES)
+                  or DATA_ONLY.fullmatch(path)):
+            unclassified.append(path)
+    assert not unclassified, ("GET routes with no Vue page: if they serve a file or redirect, add them to "
+                              f"frontend_shell.SERVER_OWNED, otherwise to DATA_ONLY here: {sorted(unclassified)}")
+
+
+def test_server_owned_routes_never_shadow_a_vue_page(vue_paths):
+    shadowed = [s for path in vue_paths if not CATCH_ALL.search(path) for s in samples(path)
+                if SERVER_OWNED.fullmatch(s)]
+    assert not shadowed, f"Vue pages matched by frontend_shell.SERVER_OWNED: {shadowed}"

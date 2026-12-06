@@ -284,7 +284,7 @@ The Vue interface (`frontend/`) is the only interface the app serves, on every h
 4. **Check:** `curl -sI https://v2.refclips.pl/health` gives `200`; `curl -s -H 'Accept: text/html' https://v2.refclips.pl/matches` and the same request to `https://refclips.pl/matches` both return the Vue page (`<div id="app">`).;
 5. **Behaviour:**
    - **Accounts and sessions** are the same, but cookies are per host, so everyone signs in once on each host name. No cookie sets a `Domain`, and the CSRF token is checked against the session, not against the host.
-   - **Pages the Vue interface does not have** stay server-rendered on the same host: file downloads and the like. The Vue shell only answers the routes it implements.
+   - **Files and the API** (downloads, streams, `/api/`, `/assets/`, `/watch/`, `/health`) are answered by the server even when the browser asks for `text/html`. Every other browser navigation, including an unknown address, gets the Vue shell, and the Vue router shows its own "not found" page.
    - `deploy/check-log-leaks.sh` needs no change: the extra host shares the log filter of the block, so `/s/<code>`, `/set-password/<token>`, `/watch/<id>` and `/unsubscribe/<token>` are redacted for every host.
 
 ## Other sites on this server
