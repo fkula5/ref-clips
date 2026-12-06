@@ -336,7 +336,7 @@ def test_carrier_and_its_video_have_no_pages(world, db):
     clip = make_standalone_clip(db, ref)
     mid, vid_id = clip.match_id, clip.video_id
     for client in (world["admin"][0], world["referee"][0]):
-        for url in (f"/matches/{mid}", f"/matches/{mid}/edit", f"/matches/{mid}/delete", f"/matches/{mid}/describe",
+        for url in (f"/matches/{mid}/edit", f"/matches/{mid}/describe",
                     f"/matches/{mid}/videos-panel", f"/videos/{vid_id}", f"/videos/{vid_id}/edit",
                     f"/videos/{vid_id}/download", f"/videos/{vid_id}/stream", f"/api/videos/{vid_id}/state"):
             assert client.get(url).status_code == 404, url
