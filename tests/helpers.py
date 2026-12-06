@@ -17,6 +17,17 @@ def password_hash() -> str:
     return security.hash_password(PASSWORD)
 
 
+def anon_csrf_headers(client) -> dict:
+    """What the Vue app sends before a public POST: the token from `/api/frontend/csrf` (it also sets the cookie)."""
+    return {**JSON, "X-CSRF-Token": client.get("/api/frontend/csrf").json()["csrf_token"]}
+
+
+def api_login(client, email, password=PASSWORD):
+    """Log in the way the Vue app does; success is 200 with the session cookie."""
+    return client.post("/api/frontend/login", data={"email": email, "password": password},
+                       headers=anon_csrf_headers(client))
+
+
 def make_user(db, roles=("referee",), email="user@example.com", name="Użytkownik", *,
               password=True, active=True) -> User:
     user = User(email=email, name=name, is_active=active,

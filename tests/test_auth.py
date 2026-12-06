@@ -9,30 +9,13 @@ from app.main import app
 from app.models import AuthSession, Invite, LoginAttempt, User
 from app.timeutil import utcnow
 from tests.conftest import login_client
-from tests.helpers import PASSWORD, make_match, make_user
-
-
-def login_form(client):
-    r = client.get("/login")
-    assert r.status_code == 200
-    return client.cookies.get(config.CSRF_COOKIE)
-
-
-def do_login(client, email, password=PASSWORD, **extra):
-    token = login_form(client)
-    return client.post("/login", data={"email": email, "password": password, "csrf_token": token,
-                                       **extra}, follow_redirects=False)
-
-
-def test_login_page_is_public(anon_client):
-    r = anon_client.get("/login")
-    assert r.status_code == 200 and "Logowanie" in r.text and 'name="csrf_token"' in r.text
+from tests.helpers import JSON, PASSWORD, anon_csrf_headers, api_login, make_match, make_user
 
 
 def test_login_ok_sets_secure_cookie_and_hashes_token(anon_client, db):
     make_user(db, ["coach"], email="jan@example.com")
-    r = do_login(anon_client, "  Jan@Example.com ")
-    assert r.status_code == 303 and r.headers["location"] == "/"
+    r = api_login(anon_client, "  Jan@Example.com ")
+    assert r.status_code == 200 and r.json()["user"]["email"] == "jan@example.com"
     cookie = r.headers["set-cookie"]
     assert config.SESSION_COOKIE in cookie and "HttpOnly" in cookie
     assert "SameSite=lax" in cookie and "Secure" not in cookie  # must work locally over http
@@ -40,56 +23,55 @@ def test_login_ok_sets_secure_cookie_and_hashes_token(anon_client, db):
     session = db.scalar(select(AuthSession))
     assert session.token_hash == security.hash_token(token) != token
     assert session.expires_at > utcnow() + timedelta(days=29)
-    assert anon_client.get("/").status_code == 200
+    assert anon_client.get("/api/frontend/session").status_code == 200
 
 
 def test_cookie_secure_flag_is_configurable(anon_client, db, monkeypatch):
     make_user(db, email="jan@example.com")
-    token = login_form(anon_client)  # the CSRF cookie is not Secure yet (the test runs over http)
+    headers = anon_csrf_headers(anon_client)  # the CSRF cookie is not Secure yet (the test runs over http)
     monkeypatch.setattr(config, "COOKIE_SECURE", True)
-    r = anon_client.post("/login", data={"email": "jan@example.com", "password": PASSWORD,
-                                         "csrf_token": token}, follow_redirects=False)
+    r = anon_client.post("/api/frontend/login", data={"email": "jan@example.com", "password": PASSWORD}, headers=headers)
     assert "Secure" in r.headers["set-cookie"]
 
 
 def test_login_wrong_password_and_unknown_user_look_the_same(anon_client, db):
     make_user(db, email="jan@example.com")
-    bad_pass = do_login(anon_client, "jan@example.com", "zle-haslo-123")
-    unknown = do_login(anon_client, "nikt@example.com", "zle-haslo-123")
+    bad_pass = api_login(anon_client, "jan@example.com", "zle-haslo-123")
+    unknown = api_login(anon_client, "nikt@example.com", "zle-haslo-123")
     assert bad_pass.status_code == unknown.status_code == 401
-    assert "Nieprawidłowy e-mail lub hasło" in bad_pass.text and "Nieprawidłowy e-mail lub hasło" in unknown.text
+    assert bad_pass.json() == unknown.json() == {"detail": "Nieprawidłowy e-mail lub hasło."}
     assert config.SESSION_COOKIE not in anon_client.cookies
     assert db.scalar(select(AuthSession)) is None
 
 
 def test_inactive_user_cannot_log_in(anon_client, db):
     make_user(db, email="jan@example.com", active=False)
-    assert do_login(anon_client, "jan@example.com").status_code == 401
+    assert api_login(anon_client, "jan@example.com").status_code == 401
 
 
 def test_user_without_password_cannot_log_in(anon_client, db):
     make_user(db, email="jan@example.com", password=False)
-    assert do_login(anon_client, "jan@example.com", "").status_code == 401
+    assert api_login(anon_client, "jan@example.com", "").status_code == 401
 
 
 def test_login_throttled_per_account(anon_client, db):
     make_user(db, email="jan@example.com")
     for _ in range(config.LOGIN_MAX_ATTEMPTS):
-        assert do_login(anon_client, "jan@example.com", "zle-haslo-123").status_code == 401
-    r = do_login(anon_client, "jan@example.com")
-    assert r.status_code == 429 and "Zbyt wiele" in r.text
+        assert api_login(anon_client, "jan@example.com", "zle-haslo-123").status_code == 401
+    r = api_login(anon_client, "jan@example.com")
+    assert r.status_code == 429 and "Zbyt wiele" in r.json()["detail"]
     assert db.query(LoginAttempt).count() == config.LOGIN_MAX_ATTEMPTS  # blocked attempts do not extend the block
     for attempt in db.scalars(select(LoginAttempt)):
         attempt.attempted_at = utcnow() - timedelta(minutes=config.LOGIN_WINDOW_MINUTES + 1)
     db.commit()
-    assert do_login(anon_client, "jan@example.com").status_code == 303
+    assert api_login(anon_client, "jan@example.com").status_code == 200
 
 
 def test_login_throttled_per_ip(anon_client, db):
     make_user(db, email="jan@example.com")
     for i in range(config.LOGIN_MAX_ATTEMPTS):
-        do_login(anon_client, f"nikt{i}@example.com", "zle-haslo-123")
-    assert do_login(anon_client, "jan@example.com").status_code == 429
+        api_login(anon_client, f"nikt{i}@example.com", "zle-haslo-123")
+    assert api_login(anon_client, "jan@example.com").status_code == 429
 
 
 def test_throttle_ignores_other_ip(db):
@@ -113,21 +95,14 @@ def test_safe_next(target, expected):
     assert safe_next(target) == expected
 
 
-def test_login_does_not_redirect_through_whitespace_trick(anon_client, db):
-    make_user(db, email="jan@example.com")
-    r = do_login(anon_client, "jan@example.com", next="/\t/evil.com")
-    assert r.headers["location"] == "/"
-    assert anon_client.get("/login?next=/%09/evil.com").text.count("evil.com") == 0
-
-
 def test_successful_login_clears_failure_counter_for_that_email(anon_client, db):
     make_user(db, email="jan@example.com")
     for _ in range(config.LOGIN_MAX_ATTEMPTS - 1):
-        do_login(anon_client, "jan@example.com", "zle-haslo-123")
-    assert do_login(anon_client, "jan@example.com").status_code == 303
+        api_login(anon_client, "jan@example.com", "zle-haslo-123")
+    assert api_login(anon_client, "jan@example.com").status_code == 200
     assert db.query(LoginAttempt).filter_by(email="jan@example.com").count() == 0
     anon_client.cookies.delete(config.SESSION_COOKIE)
-    assert do_login(anon_client, "jan@example.com", "zle-haslo-123").status_code == 401  # 1 failure after a success, no lockout
+    assert api_login(anon_client, "jan@example.com", "zle-haslo-123").status_code == 401  # 1 failure after a success, no lockout
     assert not accounts.is_throttled(db, "jan@example.com", "1.2.3.4")
 
 
@@ -140,23 +115,15 @@ def test_successful_login_keeps_ip_failures(db):
     assert [a.email for a in db.scalars(select(LoginAttempt))] == ["inny@example.com"]
 
 
-def test_login_redirects_only_to_local_next(anon_client, db):
-    make_user(db, email="jan@example.com")
-    assert do_login(anon_client, "jan@example.com", next="/clips?match_id=1").headers["location"] == "/clips?match_id=1"
-    for evil in ("https://evil.example/", "//evil.example/x", "/\\evil.example"):
-        anon_client.cookies.delete(config.SESSION_COOKIE)
-        assert do_login(anon_client, "jan@example.com", next=evil).headers["location"] == "/"
-
-
 def test_logout_ends_session(make_client, db):
     client, _ = make_client("coach")
     token = client.cookies.get(config.SESSION_COOKIE)
-    assert client.get("/").status_code == 200
-    r = client.post("/logout", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert client.get("/api/frontend/session").status_code == 200
+    r = client.post("/api/frontend/logout", headers=JSON)
+    assert r.status_code == 204
     assert db.scalar(select(AuthSession).where(AuthSession.token_hash == security.hash_token(token))) is None
     client.cookies.set(config.SESSION_COOKIE, token)
-    assert client.get("/", follow_redirects=False).status_code == 303
+    assert client.get("/api/frontend/session").status_code == 401
 
 
 def test_expired_session_is_rejected(make_client, db):
@@ -164,8 +131,8 @@ def test_expired_session_is_rejected(make_client, db):
     session = db.scalar(select(AuthSession))
     session.expires_at = utcnow() - timedelta(seconds=1)
     db.commit()
-    r = client.get("/", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/login")
+    assert client.get("/api/frontend/session").status_code == 401
+    assert client.get("/matches/new", headers=JSON).status_code == 401
     assert client.get("/api/status").status_code == 401
 
 
@@ -174,35 +141,29 @@ def test_session_is_refreshed_with_new_cookie(make_client, db):
     session = db.scalar(select(AuthSession))
     session.expires_at = utcnow() + timedelta(days=5)
     db.commit()
-    r = client.get("/")
+    r = client.get("/api/frontend/session")
     assert config.SESSION_COOKIE in r.headers.get("set-cookie", "")
     db.refresh(session)
     assert session.expires_at > utcnow() + timedelta(days=29)
-    assert config.SESSION_COOKIE not in client.get("/").headers.get("set-cookie", "")
+    assert config.SESSION_COOKIE not in client.get("/api/frontend/session").headers.get("set-cookie", "")
 
 
 def test_deactivated_user_loses_session(make_client, admin, db):
     client, user = make_client("coach")
-    assert client.get("/").status_code == 200
-    r = admin[0].post(f"/admin/users/{user.id}/active", data={"active": "0"})
+    assert client.get("/api/frontend/session").status_code == 200
+    r = admin[0].post(f"/admin/users/{user.id}/active", data={"active": "0"}, headers=JSON)
     assert r.status_code == 200
     assert client.get("/api/status").status_code == 401
     assert db.scalar(select(AuthSession).where(AuthSession.user_id == user.id)) is None
 
 
-def test_pages_redirect_to_login_and_api_returns_401(anon_client):
-    r = anon_client.get("/", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/login?next=/"
-    r = anon_client.get("/clips?match_id=3", follow_redirects=False)
-    assert r.headers["location"] == "/login?next=/clips%3Fmatch_id%3D3"
-    r = anon_client.get("/api/status")
-    assert r.status_code == 401 and r.json()["detail"]
-    r = anon_client.get("/api/videos/1/state", follow_redirects=False)
+def test_anonymous_requests_answer_401(anon_client):
+    for path in ("/api/frontend/session", "/api/frontend/matches", "/api/status", "/api/videos/1/state", "/matches/new",
+                 "/clips?match_id=3"):
+        r = anon_client.get(path, headers=JSON, follow_redirects=False)
+        assert r.status_code == 401 and r.json()["detail"], path
+    r = anon_client.post("/matches", data={"date": "2026-10-28"}, headers=JSON, follow_redirects=False)
     assert r.status_code == 401
-    r = anon_client.post("/matches", data={"date": "2026-10-28"}, follow_redirects=False)
-    assert r.status_code == 401
-    r = anon_client.get("/", headers={"HX-Request": "true"}, follow_redirects=False)
-    assert r.status_code == 401 and r.headers["hx-redirect"] == "/login"
 
 
 # Public clip and recording links (/s/<code>): no session, read only; tests/test_share.py checks them.
@@ -214,7 +175,7 @@ PUBLIC_PATHS = {"/login", "/forgot-password", "/set-password/{token}", "/health"
 
 def test_every_route_requires_login_except_public_ones(anon_client):
     """Sweep of all app routes without a session: apart from login and static files none may answer
-    anything but 401 or redirect to /login.
+    anything but 401.
     """
     checked = 0
     for path, operations in app.openapi()["paths"].items():
@@ -222,10 +183,8 @@ def test_every_route_requires_login_except_public_ones(anon_client):
             continue
         concrete = re.sub(r"\{[^}]+\}", "1", path)
         for method in operations:
-            r = anon_client.request(method.upper(), concrete, follow_redirects=False)
-            assert r.status_code in (401, 303), f"{method} {path} -> {r.status_code}"
-            if r.status_code == 303:
-                assert r.headers["location"].startswith("/login"), f"{method} {path}"
+            r = anon_client.request(method.upper(), concrete, headers=JSON, follow_redirects=False)
+            assert r.status_code == 401, f"{method} {path} -> {r.status_code}"
             checked += 1
     assert checked > 25
 
@@ -245,58 +204,48 @@ def test_csrf_missing_or_wrong_token_is_rejected(make_client, db):
     good = client.headers.pop("X-CSRF-Token")
     match = make_match(db)
     url = f"/matches/{match.id}/delete"
-    assert client.post(url).status_code == 403
-    assert client.post(url, headers={"X-CSRF-Token": "zly-token"}).status_code == 403
-    assert client.post(url, data={"csrf_token": "zly-token"}).status_code == 403
+    assert client.post(url, headers=JSON).status_code == 403
+    assert client.post(url, headers={**JSON, "X-CSRF-Token": "zly-token"}).status_code == 403
+    assert client.post(url, headers=JSON, data={"csrf_token": "zly-token"}).status_code == 403
     assert client.post("/api/videos/1/marks", json={"time_sec": 1}).status_code == 403
     assert db.get(type(match), match.id) is not None
-    assert client.post(url, headers={"X-CSRF-Token": good}, follow_redirects=False).status_code == 303
+    assert client.post(url, headers={**JSON, "X-CSRF-Token": good}).status_code == 204
     db.expunge_all()
-    match2 = make_match(db)
-    assert client.post(f"/matches/{match2.id}/delete", data={"csrf_token": good},
-                       follow_redirects=False).status_code == 303
+    assert db.get(type(match), match.id) is None
 
 
 def test_csrf_token_is_bound_to_session(make_client, db):
     a, _ = make_client("admin")
     b, _ = make_client("admin")
     match = make_match(db)
-    r = a.post(f"/matches/{match.id}/delete", headers={"X-CSRF-Token": b.headers["X-CSRF-Token"]})
+    r = a.post(f"/matches/{match.id}/delete", headers={**JSON, "X-CSRF-Token": b.headers["X-CSRF-Token"]})
     assert r.status_code == 403
+    assert db.get(type(match), match.id) is not None
 
 
-def test_csrf_login_form_requires_cookie_token(anon_client, db):
+def test_csrf_login_requires_the_cookie_token(anon_client, db):
     make_user(db, email="jan@example.com")
-    login_form(anon_client)
-    r = anon_client.post("/login", data={"email": "jan@example.com", "password": PASSWORD})
-    assert r.status_code == 403
-    r = anon_client.post("/login", data={"email": "jan@example.com", "password": PASSWORD,
-                                         "csrf_token": "cudzy"})
-    assert r.status_code == 403
+    credentials = {"email": "jan@example.com", "password": PASSWORD}
+    anon_client.get("/api/frontend/csrf")
+    assert anon_client.post("/api/frontend/login", data=credentials, headers=JSON).status_code == 403
+    assert anon_client.post("/api/frontend/login", data=credentials,
+                            headers={**JSON, "X-CSRF-Token": "cudzy"}).status_code == 403
     assert config.SESSION_COOKIE not in anon_client.cookies
 
 
-def test_forms_and_htmx_carry_csrf_token(make_client):
-    client, _ = make_client("admin")
-    token = client.headers["X-CSRF-Token"]
-    page = client.get("/admin/users").text
-    assert page.count(f'name="csrf_token" value="{token}"') >= 3
-    assert f'hx-headers=\'{{"X-CSRF-Token": "{token}"}}\'' in page
-    assert f'<meta name="csrf-token" content="{token}">' in page
-
-
 def invite_link(admin_client, **form):
-    r = admin_client.post("/admin/users", data={"roles": ["referee"], **form})
-    assert r.status_code == 200, r.text
-    return re.search(r'value="([^"]*/set-password/[^"]+)"', r.text).group(1)
+    r = admin_client.post("/admin/users", headers=JSON, data={"roles": ["referee"], **form})
+    assert r.status_code == 201, r.text
+    return r.json()["invite"]
+
+
+def link_path(link) -> str:
+    return "/" + link.split("/", 3)[3]
 
 
 def set_password(anon_client, link, password=PASSWORD, password2=None):
-    path = "/" + link.split("/", 3)[3]
-    anon_client.get(path)
-    return anon_client.post(path, data={"password": password, "password2": password2 or password,
-                                        "csrf_token": anon_client.cookies.get(config.CSRF_COOKIE)},
-                            follow_redirects=False)
+    return anon_client.post(link_path(link), data={"password": password, "password2": password2 or password},
+                            headers=anon_csrf_headers(anon_client))
 
 
 def test_invite_is_single_use(admin, anon_client, db):
@@ -305,15 +254,15 @@ def test_invite_is_single_use(admin, anon_client, db):
     assert user.password_hash is None and user.roles == {"referee"}
     raw_token = link.rsplit("/", 1)[1]
     assert db.scalar(select(Invite)).token_hash == security.hash_token(raw_token) != raw_token
-    page = anon_client.get("/" + link.split("/", 3)[3])
-    assert page.status_code == 200 and "Nowy Sędzia" in page.text
+    page = anon_client.get(link_path(link), headers=JSON)
+    assert page.status_code == 200 and page.json()["name"] == "Nowy Sędzia"
     r = set_password(anon_client, link)
-    assert r.status_code == 303 and r.headers["location"] == "/login?ok=1"
-    assert do_login(anon_client, "nowy@example.com").status_code == 303
-    assert anon_client.get("/" + link.split("/", 3)[3]).status_code == 410
+    assert r.status_code == 204
+    assert api_login(anon_client, "nowy@example.com").status_code == 200
+    assert anon_client.get(link_path(link), headers=JSON).status_code == 410
     anon_client.cookies.clear()
     assert set_password(anon_client, link, "inne-haslo-12345").status_code == 410
-    assert do_login(anon_client, "nowy@example.com", "inne-haslo-12345").status_code == 401
+    assert api_login(anon_client, "nowy@example.com", "inne-haslo-12345").status_code == 401
 
 
 def test_invite_expires_after_seven_days(admin, anon_client, db):
@@ -322,7 +271,7 @@ def test_invite_expires_after_seven_days(admin, anon_client, db):
     assert timedelta(days=6, hours=23) < invite.expires_at - utcnow() <= timedelta(days=7)
     invite.expires_at = utcnow() - timedelta(seconds=1)
     db.commit()
-    assert anon_client.get("/" + link.split("/", 3)[3]).status_code == 410
+    assert anon_client.get(link_path(link), headers=JSON).status_code == 410
     assert set_password(anon_client, link).status_code == 410
     assert db.scalar(select(User).where(User.email == "nowy@example.com")).password_hash is None
 
@@ -332,55 +281,52 @@ def test_set_password_validation(admin, anon_client, db):
     assert set_password(anon_client, link, "krotkie").status_code == 422
     assert set_password(anon_client, link, PASSWORD, "inne-haslo-12345").status_code == 422
     assert db.scalar(select(User).where(User.email == "nowy@example.com")).password_hash is None
-    assert set_password(anon_client, link).status_code == 303
+    assert set_password(anon_client, link).status_code == 204
 
 
 def test_set_password_requires_csrf_cookie(admin, anon_client):
     link = invite_link(admin[0], name="Nowy", email="nowy@example.com")
-    path = "/" + link.split("/", 3)[3]
-    r = anon_client.post(path, data={"password": PASSWORD, "password2": PASSWORD})
+    r = anon_client.post(link_path(link), data={"password": PASSWORD, "password2": PASSWORD}, headers=JSON)
     assert r.status_code == 403
 
 
 def test_unknown_invite_token(anon_client):
-    assert anon_client.get("/set-password/niema-takiego").status_code == 410
+    assert anon_client.get("/set-password/niema-takiego", headers=JSON).status_code == 410
 
 
 def test_new_invite_invalidates_previous_one(admin, anon_client, db):
     first = invite_link(admin[0], name="Nowy", email="nowy@example.com")
     user = db.scalar(select(User).where(User.email == "nowy@example.com"))
-    r = admin[0].post(f"/admin/users/{user.id}/invite")
-    second = re.search(r'value="([^"]*/set-password/[^"]+)"', r.text).group(1)
+    second = admin[0].post(f"/admin/users/{user.id}/invite", headers=JSON).json()["invite"]
     assert first != second
-    assert anon_client.get("/" + first.split("/", 3)[3]).status_code == 410
-    assert anon_client.get("/" + second.split("/", 3)[3]).status_code == 200
+    assert anon_client.get(link_path(first), headers=JSON).status_code == 410
+    assert anon_client.get(link_path(second), headers=JSON).status_code == 200
 
 
 def test_password_reset_link(admin, anon_client, make_client, db):
     victim, user = make_client("coach", email="ofiara@example.com")
-    assert victim.get("/").status_code == 200
-    r = admin[0].post(f"/admin/users/{user.id}/invite")
-    link = re.search(r'value="([^"]*/set-password/[^"]+)"', r.text).group(1)
+    assert victim.get("/api/frontend/session").status_code == 200
+    link = admin[0].post(f"/admin/users/{user.id}/invite", headers=JSON).json()["invite"]
     assert db.scalar(select(Invite)).purpose == "reset"
-    assert set_password(anon_client, link, "nowe-haslo-98765").status_code == 303
+    assert set_password(anon_client, link, "nowe-haslo-98765").status_code == 204
     assert victim.get("/api/status").status_code == 401
-    assert do_login(anon_client, "ofiara@example.com", PASSWORD).status_code == 401
-    assert do_login(anon_client, "ofiara@example.com", "nowe-haslo-98765").status_code == 303
+    assert api_login(anon_client, "ofiara@example.com", PASSWORD).status_code == 401
+    assert api_login(anon_client, "ofiara@example.com", "nowe-haslo-98765").status_code == 200
 
 
 def test_inactive_user_invite_does_not_work(admin, anon_client, db):
     link = invite_link(admin[0], name="Nowy", email="nowy@example.com")
     user = db.scalar(select(User).where(User.email == "nowy@example.com"))
-    admin[0].post(f"/admin/users/{user.id}/active", data={"active": "0"})
-    assert anon_client.get("/" + link.split("/", 3)[3]).status_code == 410
-    assert admin[0].post(f"/admin/users/{user.id}/invite").status_code == 422
+    admin[0].post(f"/admin/users/{user.id}/active", data={"active": "0"}, headers=JSON)
+    assert anon_client.get(link_path(link), headers=JSON).status_code == 410
+    assert admin[0].post(f"/admin/users/{user.id}/invite", headers=JSON).status_code == 422
 
 
 def test_no_public_registration(anon_client):
     for path in ("/register", "/signup", "/users/new"):
-        assert anon_client.get(path, follow_redirects=False).status_code in (303, 404)
-    assert anon_client.post("/admin/users", data={"email": "x@example.com", "name": "X",
-                                                  "roles": ["admin"]}).status_code == 401
+        assert anon_client.get(path, headers=JSON, follow_redirects=False).status_code in (401, 404)
+    assert anon_client.post("/admin/users", headers=JSON,
+                            data={"email": "x@example.com", "name": "X", "roles": ["admin"]}).status_code == 401
 
 
 def test_create_admin_command(db, monkeypatch, anon_client):
@@ -390,7 +336,7 @@ def test_create_admin_command(db, monkeypatch, anon_client):
     assert create_admin.main(argv) == 0
     user = db.scalar(select(User).where(User.email == "szef@example.com"))
     assert user.roles == {"admin"} and user.is_active
-    assert do_login(anon_client, "szef@example.com", "bardzo-dlugie-haslo").status_code == 303
+    assert api_login(anon_client, "szef@example.com", "bardzo-dlugie-haslo").status_code == 200
     assert create_admin.main([*argv[:-1], "inne-bardzo-dlugie-haslo"]) == 0
     db.expire_all()
     assert db.query(User).count() == 1
