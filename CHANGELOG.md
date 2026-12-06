@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.26.2](https://github.com/fkula5/ref-clips/compare/v1.26.1...v1.26.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deploy:** check the Vue login page instead of the removed classic /login ([#108](https://github.com/fkula5/ref-clips/issues/108)) ([2d33488](https://github.com/fkula5/ref-clips/commit/2d33488d361f918f63a9178ad2aa39d25e451e11))
+
 ## [1.26.1](https://github.com/fkula5/ref-clips/compare/v1.26.0...v1.26.1) (2026-12-06)
 
 
