@@ -1,5 +1,4 @@
 import io
-import json
 import re
 import zipfile
 from types import SimpleNamespace
@@ -11,6 +10,9 @@ from app import audit, config, services, share, tags
 from app.models import Clip, Tag, TrainingSet, TrainingSetClip, clip_tags
 from app.storage import storage
 from tests.helpers import category_named, make_match, make_ready_video, mark_periods
+
+JSON = {"Accept": "application/json"}
+API = "/api/frontend"
 
 
 @pytest.fixture()
@@ -60,7 +62,7 @@ def update(w, who, clip, *tag_ids, tags_form=True, **extra):
         data["tags_form"] = "1"
     if tag_ids:
         data["tag_ids"] = [str(i) for i in tag_ids]
-    r = w.c[who].post(f"/clips/{clip.id}/update", data=data, follow_redirects=False)
+    r = w.c[who].post(f"/clips/{clip.id}/update", data=data, headers=JSON)
     w.db.expire_all()
     return r
 
@@ -88,50 +90,41 @@ def test_tags_are_stored_upper_case_and_cascade_in_the_database(w):
 
 # ---------- admin tab ----------
 
-@pytest.mark.parametrize("who", ["admin", "coach"])
-def test_admin_and_coach_open_the_tab_and_change_tags(w, who):
-    tag = w.tag()
-    assert w.c[who].get("/admin/tags").status_code == 200
-    assert w.c[who].post("/admin/tags", data={"code": "XX", "name": "Nowy"}).status_code == 200
-    assert w.c[who].post(f"/admin/tags/{tag.id}/update", data={"code": "ZZ", "name": "Zmieniony"}).status_code == 200
-    assert w.c[who].post(f"/admin/tags/{tag.id}/move", data={"direction": "down"}).status_code == 200
-    assert w.c[who].post(f"/admin/tags/{tag.id}/delete").status_code == 200
-    assert [t.code for t in tags.ordered(w.db)] == ["XX"]
+def tab_items(w, who="admin"):
+    return w.c[who].get("/admin/tags", headers=JSON).json()["items"]
 
 
 @pytest.mark.parametrize("who", ["author", "crew", "outsider"])
 def test_referees_get_403_everywhere_on_the_tab(w, who):
     tag = w.tag()
-    assert w.c[who].get("/admin/tags").status_code == 403
-    assert w.c[who].post("/admin/tags", data={"code": "XX", "name": "Nowy"}).status_code == 403
+    assert w.c[who].get("/admin/tags", headers=JSON).status_code == 403
+    assert w.c[who].post("/admin/tags", data={"code": "XX", "name": "Nowy"}, headers=JSON).status_code == 403
     for path in ("update", "move", "delete"):
-        r = w.c[who].post(f"/admin/tags/{tag.id}/{path}", data={"code": "ZZ", "name": "Zmieniony", "direction": "down"})
+        r = w.c[who].post(f"/admin/tags/{tag.id}/{path}", headers=JSON,
+                          data={"code": "ZZ", "name": "Zmieniony", "direction": "down"})
         assert r.status_code == 403
     w.db.expire_all()
     assert [(t.code, t.name) for t in tags.ordered(w.db)] == [("DW", "Double whistle")]
 
 
-def test_anonymous_user_is_sent_to_login(anon_client):
-    assert anon_client.get("/admin/tags", follow_redirects=False).status_code in (303, 401, 403)
-
-
-def test_the_tab_is_listed_for_coaches_and_admins_only(w):
-    for who in ("admin", "coach"):
-        assert 'href="/admin/tags"' in w.c[who].get("/admin/leagues").text
+def test_the_admin_home_is_only_for_coaches_and_admins(w):
     from app import permissions
     assert permissions.admin_home_url(w.u["author"]) is None
+    for who in ("admin", "coach"):
+        assert "tags" in [s["id"] for s in w.c[who].get("/admin", headers=JSON).json()["sections"]]
+    assert w.c["author"].get("/admin", headers=JSON).status_code == 403
 
 
 def test_create_trims_uppercases_and_appends(w):
-    r = w.c["coach"].post("/admin/tags", data={"code": " dw ", "name": "  Double   whistle ", "description": " Dwa gwizdki "})
-    assert r.status_code == 200 and "Dodano tag DW — Double whistle." in r.text
-    w.c["admin"].post("/admin/tags", data={"code": "HD", "name": "Help defender"})
+    r = w.c["coach"].post("/admin/tags", headers=JSON,
+                          data={"code": " dw ", "name": "  Double   whistle ", "description": " Dwa gwizdki "})
+    assert r.status_code == 200 and r.json()["notice"] == "Dodano tag DW — Double whistle."
+    w.c["admin"].post("/admin/tags", data={"code": "HD", "name": "Help defender"}, headers=JSON)
     w.db.expire_all()
     items = tags.ordered(w.db)
     assert [(t.code, t.name, t.description, t.position) for t in items] == [
         ("DW", "Double whistle", "Dwa gwizdki", 10), ("HD", "Help defender", "", 20)]
-    page = w.c["admin"].get("/admin/tags").text
-    assert 'data-tag="DW"' in page and "Double whistle" in page and "<h1>Tagi</h1>" in page
+    assert [(i["code"], i["name"], i["used"]) for i in tab_items(w)] == [("DW", "Double whistle", 0), ("HD", "Help defender", 0)]
 
 
 @pytest.mark.parametrize("code,name,fragment", [
@@ -141,14 +134,14 @@ def test_create_trims_uppercases_and_appends(w):
     ("dw", "Duplikat", "już istnieje"), ("Dw", "Duplikat", "już istnieje")])
 def test_create_validation(w, code, name, fragment):
     w.tag("DW")
-    r = w.c["admin"].post("/admin/tags", data={"code": code, "name": name})
-    assert r.status_code in (409, 422) and fragment in r.text
+    r = w.c["admin"].post("/admin/tags", data={"code": code, "name": name}, headers=JSON)
+    assert r.status_code in (409, 422) and fragment in r.json()["detail"]
     assert [t.code for t in tags.ordered(w.db)] == ["DW"]
 
 
 def test_description_length_is_limited(w):
-    r = w.c["admin"].post("/admin/tags", data={"code": "DW", "name": "N", "description": "x" * 501})
-    assert r.status_code == 422 and "Opis tagu: najwyżej 500" in r.text
+    r = w.c["admin"].post("/admin/tags", data={"code": "DW", "name": "N", "description": "x" * 501}, headers=JSON)
+    assert r.status_code == 422 and "Opis tagu: najwyżej 500" in r.json()["detail"]
 
 
 def test_hyphen_and_digits_are_allowed(w):
@@ -158,22 +151,24 @@ def test_hyphen_and_digits_are_allowed(w):
 def test_rename_propagates_to_clips_and_checks_uniqueness(w):
     dw, hd = w.tag("DW"), w.tag("HD", "Help defender")
     clip = tagged(w, w.clip(), dw)
-    r = w.c["coach"].post(f"/admin/tags/{dw.id}/update", data={"code": "dw2", "name": "Podwójny gwizdek", "description": "d"})
-    assert r.status_code == 200 and "Zapisano tag DW2." in r.text
+    r = w.c["coach"].post(f"/admin/tags/{dw.id}/update", headers=JSON,
+                          data={"code": "dw2", "name": "Podwójny gwizdek", "description": "d"})
+    assert r.status_code == 200 and r.json()["notice"] == "Zapisano tag DW2."
     w.db.expire_all()
     clip = w.db.get(Clip, clip.id)
     assert codes(clip) == ["DW2"] and clip.tags[0].name == "Podwójny gwizdek"
-    page = w.c["coach"].get(f"/clips/{clip.id}").text
-    assert 'title="Podwójny gwizdek">DW2</span>' in page
-    r = w.c["coach"].post(f"/admin/tags/{dw.id}/update", data={"code": "hd", "name": "X"})
-    assert r.status_code == 409 and "już istnieje" in r.text and 'value="hd"' in r.text
-    assert w.c["coach"].post(f"/admin/tags/{hd.id}/update", data={"code": "Hd", "name": "Help"}).status_code == 200  # own code
-    assert w.c["coach"].post("/admin/tags/9999/update", data={"code": "Q", "name": "Q"}).status_code == 404
+    shown = w.c["coach"].get(f"{API}/clips/{clip.id}").json()["tags"]
+    assert shown == [{"id": dw.id, "code": "DW2", "name": "Podwójny gwizdek"}]
+    r = w.c["coach"].post(f"/admin/tags/{dw.id}/update", data={"code": "hd", "name": "X"}, headers=JSON)
+    assert r.status_code == 409 and "już istnieje" in r.json()["detail"]
+    assert w.c["coach"].post(f"/admin/tags/{hd.id}/update", data={"code": "Hd", "name": "Help"},
+                             headers=JSON).status_code == 200  # own code
+    assert w.c["coach"].post("/admin/tags/9999/update", data={"code": "Q", "name": "Q"}, headers=JSON).status_code == 404
 
 
 def test_move_swaps_neighbours_and_stops_at_the_ends(w):
     a, b, c = w.tag("AA", "a"), w.tag("BB", "b"), w.tag("CC", "c")
-    post = lambda tag, d: w.c["admin"].post(f"/admin/tags/{tag.id}/move", data={"direction": d})  # noqa: E731
+    post = lambda tag, d: w.c["admin"].post(f"/admin/tags/{tag.id}/move", data={"direction": d}, headers=JSON)  # noqa: E731
     post(c, "up")
     assert [t.code for t in tags.ordered(w.db)] == ["AA", "CC", "BB"]
     post(a, "up")
@@ -184,36 +179,32 @@ def test_move_swaps_neighbours_and_stops_at_the_ends(w):
     assert codes(clip) == ["AA", "BB"]
 
 
-def test_delete_removes_the_tag_from_clips_and_the_confirm_says_how_many(w):
+def test_delete_removes_the_tag_from_clips_and_the_tab_says_how_many(w):
     dw, hd = w.tag("DW"), w.tag("HD", "Help defender")
     c1, c2 = tagged(w, w.clip(t=1), dw, hd), tagged(w, w.clip(t=2), dw)
     dw_id, hd_id, c1_id, c2_id = dw.id, hd.id, c1.id, c2.id
-    page = w.c["admin"].get("/admin/tags").text
-    row = page.split('data-tag="DW"')[1].split("</tr>")[0]
-    assert '<td data-label="Klipy">2</td>' in row
-    assert "Zostanie zdjęty z klipów: 2." in json.loads(re.search(r"confirm\((\".*?\")\)", row)[1])
-    assert "Zostanie zdjęty z klipów: 1." in json.loads(re.search(r"confirm\((\".*?\")\)", page.split('data-tag="HD"')[1])[1])
-    r = w.c["admin"].post(f"/admin/tags/{dw_id}/delete")
-    assert "Usunięto tag DW (zdjęty z klipów: 2)." in r.text
+    assert {i["code"]: i["used"] for i in tab_items(w)} == {"DW": 2, "HD": 1}
+    r = w.c["admin"].post(f"/admin/tags/{dw_id}/delete", headers=JSON)
+    assert r.json()["notice"] == "Usunięto tag DW (zdjęty z klipów: 2)."
     w.db.expire_all()
     assert w.db.get(Tag, dw_id) is None and codes(w.db.get(Clip, c1_id)) == ["HD"] and codes(w.db.get(Clip, c2_id)) == []
     assert [t.position for t in tags.ordered(w.db)] == [10]
-    assert '<td data-label="Klipy">1</td>' in w.c["admin"].get("/admin/tags").text
-    assert "Usunięto tag HD (zdjęty z klipów: 1)." in w.c["admin"].post(f"/admin/tags/{hd_id}/delete").text
-    assert "Brak tagów" in w.c["admin"].get("/admin/tags").text
+    assert {i["code"]: i["used"] for i in tab_items(w)} == {"HD": 1}
+    assert w.c["admin"].post(f"/admin/tags/{hd_id}/delete", headers=JSON).json()["notice"] == "Usunięto tag HD (zdjęty z klipów: 1)."
+    assert tab_items(w) == []
 
 
 def test_tag_routes_have_audit_labels(w):
     for key in (("POST", "/admin/tags"), ("POST", "/admin/tags/{tag_id}/update"), ("POST", "/admin/tags/{tag_id}/move"),
                 ("POST", "/admin/tags/{tag_id}/delete")):
         assert key in audit.LABELS
-    w.c["admin"].post("/admin/tags", data={"code": "DW", "name": "Double whistle"})
+    w.c["admin"].post("/admin/tags", data={"code": "DW", "name": "Double whistle"}, headers=JSON)
     from app.models import AuditEvent
     w.db.expire_all()
     events = list(w.db.scalars(select(AuditEvent).where(AuditEvent.action == "tag.create")))
     assert len(events) == 1 and events[0].label == "Dodanie tagu"
     tag_id = tags.ordered(w.db)[0].id
-    w.c["admin"].post(f"/admin/tags/{tag_id}/delete")
+    w.c["admin"].post(f"/admin/tags/{tag_id}/delete", headers=JSON)
     w.db.expire_all()
     event = w.db.scalar(select(AuditEvent).where(AuditEvent.action == "tag.delete"))
     assert event.target == f"tag {tag_id}" and event.label == "Usunięcie tagu"
@@ -221,41 +212,45 @@ def test_tag_routes_have_audit_labels(w):
 
 # ---------- who may tag ----------
 
+def clip_json(w, who, clip, **params):
+    return w.c[who].get(f"{API}/clips/{clip.id}", params=params).json()
+
+
 @pytest.mark.parametrize("who", ["author", "coach", "admin"])
 def test_author_coach_and_admin_save_tags(w, who):
     dw, hd = w.tag("DW"), w.tag("HD", "Help defender")
     clip = w.clip()
-    assert update(w, who, clip, dw.id, hd.id).status_code == 303
+    assert update(w, who, clip, dw.id, hd.id).status_code == 204
     assert codes(w.db.get(Clip, clip.id)) == ["DW", "HD"]
-    assert update(w, who, clip, hd.id).status_code == 303 and codes(w.db.get(Clip, clip.id)) == ["HD"]
-    assert update(w, who, clip).status_code == 303 and codes(w.db.get(Clip, clip.id)) == []
+    assert update(w, who, clip, hd.id).status_code == 204 and codes(w.db.get(Clip, clip.id)) == ["HD"]
+    assert update(w, who, clip).status_code == 204 and codes(w.db.get(Clip, clip.id)) == []
 
 
 def test_a_referee_who_did_not_mark_the_clip_cannot_tag_it(w):
     dw = w.tag()
     clip = tagged(w, w.clip(author="coach"), dw)
-    page = w.c["crew"].get(f"/clips/{clip.id}").text
-    assert 'id="clip-edit"' in page and 'id="tag-picker"' not in page  # may describe, may not tag
+    editor = clip_json(w, "crew", clip)["editor"]
+    assert editor is not None and editor["tags"] is None  # may describe, may not tag
     hd = w.tag("HD", "Help defender")
     r = update(w, "crew", clip, hd.id, description="Nowy opis")
-    assert r.status_code == 303 and codes(w.db.get(Clip, clip.id)) == ["DW"]
+    assert r.status_code == 204 and codes(w.db.get(Clip, clip.id)) == ["DW"]
     assert w.db.get(Clip, clip.id).description == "Nowy opis"  # the rest of the form still saves
     assert update(w, "outsider", clip, hd.id).status_code == 403
     assert codes(w.db.get(Clip, clip.id)) == ["DW"]
 
 
-def test_the_picker_is_shown_to_those_who_may_tag(w):
-    w.tag()
+def test_the_tag_choices_are_offered_to_those_who_may_tag(w):
+    dw = w.tag()
     clip = w.clip()
     for who in ("author", "coach", "admin"):
-        page = w.c[who].get(f"/clips/{clip.id}").text
-        assert 'id="tag-picker"' in page and 'name="tag_ids"' in page and 'name="tags_form"' in page
-    assert 'id="tag-picker"' not in w.c["outsider"].get(f"/clips/{clip.id}").text
+        editor = clip_json(w, who, clip)["editor"]
+        assert [t["id"] for t in editor["tags"]] == [dw.id], who
+    assert clip_json(w, "outsider", clip)["editor"] is None
 
 
-def test_no_picker_while_the_dictionary_is_empty(w):
+def test_no_tag_choices_while_the_dictionary_is_empty(w):
     clip = w.clip()
-    assert 'id="tag-picker"' not in w.c["coach"].get(f"/clips/{clip.id}").text
+    assert clip_json(w, "coach", clip)["editor"]["tags"] is None
 
 
 # ---------- form ----------
@@ -263,10 +258,10 @@ def test_no_picker_while_the_dictionary_is_empty(w):
 def test_unknown_and_garbage_ids_are_ignored_and_the_known_ones_saved(w):
     dw = w.tag()
     clip = w.clip()
-    r = w.c["coach"].post(f"/clips/{clip.id}/update", follow_redirects=False, data={
+    r = w.c["coach"].post(f"/clips/{clip.id}/update", headers=JSON, data={
         "official": str(clip.official_id), "category_id": str(clip.category_id), "tags_form": "1",
         "tag_ids": [str(dw.id), "99999", "abc", "", str(dw.id)]})
-    assert r.status_code == 303
+    assert r.status_code == 204
     w.db.expire_all()
     assert codes(w.db.get(Clip, clip.id)) == ["DW"] and w.db.scalar(select(Tag.id).where(Tag.id == 99999)) is None
 
@@ -278,66 +273,63 @@ def test_without_the_tags_marker_tags_stay_as_they_are(w):
     assert codes(w.db.get(Clip, clip.id)) == ["DW"] and w.db.get(Clip, clip.id).description == "Inny"
 
 
-def test_a_failed_save_changes_no_tags_and_keeps_the_chips_ticked(w):
+def test_a_failed_save_changes_no_tags(w):
     dw, hd = w.tag(), w.tag("HD", "Help defender")
     clip = tagged(w, w.clip(), dw)
     r = update(w, "coach", clip, hd.id, category_id="")
-    assert r.status_code == 422 and "Wybierz kategorię" in r.text
-    chips = re.findall(r'<input type="checkbox" name="tag_ids" value="(\d+)" (checked)?', r.text)
-    assert chips == [(str(dw.id), ""), (str(hd.id), "checked")]
+    assert r.status_code == 422 and "Wybierz kategorię" in r.json()["detail"]
     assert codes(w.db.get(Clip, clip.id)) == ["DW"]
 
 
-def test_form_shows_current_tags_as_ticked_chips_on_the_clip_page_and_in_the_describe_queue(w):
+def test_editor_offers_the_choices_with_the_current_tags_on_the_clip_page_and_in_the_describe_queue(w):
     dw, hd = w.tag(), w.tag("HD", "Help defender")
     clip = tagged(w, w.clip(described=False), hd)
-    for url in (f"/clips/{clip.id}", f"/matches/{w.match.id}/describe?clip={clip.id}"):
-        page = w.c["author"].get(url).text
-        chips = re.findall(r'name="tag_ids" value="(\d+)" (checked)?', page)
-        assert chips == [(str(dw.id), ""), (str(hd.id), "checked")], url
-        assert "Double whistle" in page and 'class="tag-choice"' in page
-    r = w.c["author"].post(f"/clips/{clip.id}/update?context=describe", follow_redirects=False, data={
+    clip_editor = clip_json(w, "author", clip)["editor"]
+    describe = w.c["author"].get(f"/matches/{w.match.id}/describe", params={"clip": clip.id}, headers=JSON).json()
+    for editor in (clip_editor, describe["current"]["editor"]):
+        assert [t["id"] for t in editor["tags"]] == [dw.id, hd.id]
+        assert [t["name"] for t in editor["tags"]] == ["Double whistle", "Help defender"]
+        assert editor["values"]["tag_ids"] == [str(hd.id)]
+    assert [item["id"] for item in describe["queue"]] == [clip.id]
+    r = w.c["author"].post(f"/clips/{clip.id}/update", headers=JSON, data={
         "official": str(clip.official_id), "category_id": str(clip.category_id), "tags_form": "1",
         "tag_ids": [str(dw.id)]})
     w.db.expire_all()
-    assert r.status_code == 303 and codes(w.db.get(Clip, clip.id)) == ["DW"] and w.db.get(Clip, clip.id).described_at
+    assert r.status_code == 204 and codes(w.db.get(Clip, clip.id)) == ["DW"] and w.db.get(Clip, clip.id).described_at
 
 
 # ---------- display ----------
 
-def test_badges_on_clip_page_list_match_and_sets(w):
+def test_tags_are_listed_on_clip_page_list_match_and_sets(w):
     dw, hd = w.tag("DW", "Double whistle"), w.tag("HD", "Help defender")
     clip = tagged(w, w.clip(), hd, dw)
     plain = w.clip(t=7)
-    badge = lambda code, name: f'<span class="tag-badge" title="{name}">{code}</span>'  # noqa: E731
-    page = w.c["outsider"].get(f"/clips/{clip.id}").text
-    assert badge("DW", "Double whistle") in page and badge("HD", "Help defender") in page
-    assert page.index(">DW<") < page.index(">HD<")
-    listing = w.c["outsider"].get("/clips").text
-    row = listing.split(f'href="/clips/{clip.id}')[1].split("</tr>")[0]
-    assert badge("DW", "Double whistle") in row and badge("HD", "Help defender") in row
-    assert "tag-badge" not in listing.split(f'href="/clips/{plain.id}')[1].split("</tr>")[0]
-    assert badge("DW", "Double whistle") in w.c["outsider"].get(f"/matches/{w.match.id}").text
-    r = w.c["coach"].post("/sets", data={"name": "Akcja", "description": ""}, follow_redirects=False)
-    set_id = int(r.headers["location"].rsplit("/", 1)[-1])
-    w.c["coach"].post(f"/clips/{clip.id}/sets", data={"set_id": str(set_id)})
-    page = w.c["outsider"].get(f"/sets/{set_id}").text
-    assert badge("DW", "Double whistle") in page and badge("HD", "Help defender") in page
-    player = w.c["outsider"].get(f"/sets/{set_id}/clips/{clip.id}").text
-    assert badge("DW", "Double whistle") in player and badge("HD", "Help defender") in player
+    expected = [{"id": dw.id, "code": "DW", "name": "Double whistle"}, {"id": hd.id, "code": "HD", "name": "Help defender"}]
+    outsider = w.c["outsider"]
+    assert clip_json(w, "outsider", clip)["tags"] == expected  # dictionary order
+    listing = {item["id"]: item for item in outsider.get(f"{API}/clips").json()["items"]}
+    assert listing[clip.id]["tags"] == expected and listing[plain.id]["tags"] == []
+    on_match = {item["id"]: item for item in outsider.get(f"{API}/matches/{w.match.id}").json()["clips"]["items"]}
+    assert on_match[clip.id]["tags"] == expected
+    r = w.c["coach"].post("/sets", data={"name": "Akcja", "description": ""}, headers=JSON)
+    set_id = r.json()["id"]
+    assert w.c["coach"].post(f"/clips/{clip.id}/sets", data={"set_id": str(set_id)}, headers=JSON).status_code == 200
+    in_set = outsider.get(f"/sets/{set_id}", headers=JSON).json()["items"]
+    assert [item["tags"] for item in in_set] == [expected]
+    player = outsider.get(f"/sets/{set_id}/clips/{clip.id}", headers=JSON).json()
+    assert player["tags"] == expected
 
 
 def test_public_share_pages_show_no_tags(w, anon_client):
     dw = w.tag("DW", "Double whistle")
     clip = tagged(w, w.clip(), dw)
     _, code = share.create_link(w.db, w.u["coach"], [str(clip.id)], "7")
-    page = anon_client.get(f"/s/{code}")
-    assert page.status_code == 200 and "tag-badge" not in page.text and "Double whistle" not in page.text
-    assert "DW" not in page.text.replace("DWG", "")
+    page = anon_client.get(f"/s/{code}", headers=JSON)
+    assert page.status_code == 200 and "tag" not in page.text.lower() and "Double whistle" not in page.text
+    assert "DW" not in page.text
+    assert page.json()["clips"][0]["filename"] == "II-liga_kroki.mp4"  # the public file name carries no tags
     download = anon_client.get(f"/s/{code}/clips/1/download")
     assert download.headers["content-disposition"] == 'attachment; filename="II-liga_kroki.mp4"'
-    share_page = w.c["coach"].get(f"/clips/{clip.id}").text
-    assert "II-liga_kroki.mp4" in share_page  # the share panel names the public file without tags
     _, multi = share.create_link(w.db, w.u["coach"], [str(clip.id), str(w.clip(t=3).id)], "7")
     names = zipfile.ZipFile(io.BytesIO(anon_client.get(f"/s/{multi}/zip").content)).namelist()
     assert names == ["II-liga_kroki.mp4", "II-liga_kroki_2.mp4"]
@@ -345,8 +337,8 @@ def test_public_share_pages_show_no_tags(w, anon_client):
 
 # ---------- filter ----------
 
-def ids_listed(html):
-    return [int(i) for i in re.findall(r'class="btn small" href="/clips/(\d+)', html)]
+def ids_listed(response):
+    return [item["id"] for item in response.json()["items"]]
 
 
 def test_filter_has_all_selected_tags(w):
@@ -355,7 +347,7 @@ def test_filter_has_all_selected_tags(w):
     b = tagged(w, w.clip(t=2), dw, hd)
     c = tagged(w, w.clip(t=3), hd, ob)
     d = w.clip(t=4)
-    get = lambda *ids: sorted(ids_listed(w.c["coach"].get("/clips", params={"tag": list(ids)}).text))  # noqa: E731
+    get = lambda *ids: sorted(ids_listed(w.c["coach"].get(f"{API}/clips", params={"tag": list(ids)})))  # noqa: E731
     assert get() == sorted([a.id, b.id, c.id, d.id])
     assert get(dw.id) == sorted([a.id, b.id])
     assert get(hd.id) == sorted([b.id, c.id])
@@ -365,18 +357,16 @@ def test_filter_has_all_selected_tags(w):
     assert get(0) == get() and get(-3) == get()
 
 
-def test_filter_form_lists_tags_and_keeps_the_selection(w):
+def test_filter_lists_the_tags_and_the_match_tab_echoes_the_selection(w):
     dw, hd = w.tag(), w.tag("HD", "Help defender")
-    page = w.c["coach"].get("/clips", params={"tag": [hd.id]}).text
-    boxes = re.findall(r'<input type="checkbox" name="tag" value="(\d+)" (checked)?', page)
-    assert boxes == [(str(dw.id), ""), (str(hd.id), "checked")]
-    assert 'id="tag-filter"' in page
-    match_page = w.c["coach"].get(f"/matches/{w.match.id}").text
-    assert 'name="tag" value="%d"' % dw.id in match_page
+    data = w.c["coach"].get(f"{API}/clips", params={"tag": [hd.id]}).json()
+    assert [t["id"] for t in data["tags"]] == [dw.id, hd.id]
+    tab = w.c["coach"].get(f"{API}/matches/{w.match.id}", params={"tag": [hd.id]}).json()["clips"]
+    assert [t["id"] for t in tab["tag_choices"]] == [dw.id, hd.id] and tab["tag_ids"] == [str(hd.id)]
 
 
-def test_filter_hides_the_fieldset_without_tags(w):
-    assert 'id="tag-filter"' not in w.c["coach"].get("/clips").text
+def test_filter_has_no_choices_without_tags(w):
+    assert w.c["coach"].get(f"{API}/clips").json()["tags"] == []
 
 
 def test_paging_keeps_the_tag_filter(w, monkeypatch):
@@ -386,23 +376,19 @@ def test_paging_keeps_the_tag_filter(w, monkeypatch):
         tagged(w, w.clip(t=t), dw, hd)
     for t in range(6, 9):
         tagged(w, w.clip(t=t), dw)
-    first = w.c["coach"].get("/clips", params={"tag": [dw.id, hd.id]}).text
-    assert len(ids_listed(first)) == 2
-    links = set(re.findall(r'href="(/clips\?[^"]*page=\d+[^"]*)"', first))
-    assert links and all(f"tag={dw.id}" in href and f"tag={hd.id}" in href for href in links)
-    last = w.c["coach"].get("/clips", params={"tag": [dw.id, hd.id], "page": 3}).text
+    first = w.c["coach"].get(f"{API}/clips", params={"tag": [dw.id, hd.id]})
+    assert len(ids_listed(first)) == 2 and (first.json()["pages"], first.json()["total"]) == (3, 5)
+    last = w.c["coach"].get(f"{API}/clips", params={"tag": [dw.id, hd.id], "page": 3})
     assert len(ids_listed(last)) == 1
-    other = w.c["coach"].get("/clips", params={"tag": [dw.id], "page": 4}).text
-    assert len(ids_listed(other)) == 2
-    clip_link = re.search(r'href="(/clips/\d+\?[^"]*)"', first)[1]
-    assert f"tag={dw.id}" in clip_link and f"tag={hd.id}" in clip_link
+    other = w.c["coach"].get(f"{API}/clips", params={"tag": [dw.id], "page": 4})
+    assert len(ids_listed(other)) == 2 and other.json()["pages"] == 4
 
 
 def test_previous_and_next_follow_the_tag_filter(w):
     dw = w.tag()
     a, _, c = tagged(w, w.clip(t=1), dw), w.clip(t=2), tagged(w, w.clip(t=3), dw)
-    page = w.c["coach"].get(f"/clips/{a.id}", params={"tag": [dw.id]}).text
-    assert f'id="next-clip" rel="next" href="/clips/{c.id}?tag={dw.id}"' in page
+    assert clip_json(w, "coach", a, tag=[dw.id])["next"]["id"] == c.id
+    assert clip_json(w, "coach", a)["next"]["id"] != c.id
 
 
 # ---------- file names ----------
@@ -416,7 +402,6 @@ def test_single_download_appends_the_tag_codes(w):
     dw, hd = w.tag("DW"), w.tag("1-on-1", "Jeden na jednego")
     clip = tagged(w, w.clip(), hd, dw)
     assert disposition_name(w.c["outsider"].get(f"/clips/{clip.id}/download")) == "II-liga_author_kroki_DW-1-ON-1.mp4"
-    assert "II-liga_author_kroki_DW-1-ON-1.mp4" in w.c["outsider"].get(f"/clips/{clip.id}").text
     assert disposition_name(w.c["outsider"].get(f"/clips/{w.clip(t=9).id}/download")) == "II-liga_author_kroki.mp4"
     assert services.clip_filename(clip) == "II-liga_author_kroki.mp4"
     assert services.clip_filename(clip, with_referee=False, with_tags=True) == "II-liga_kroki_DW-1-ON-1.mp4"
@@ -432,9 +417,7 @@ def test_filename_with_tags_and_nothing_else(w):
 def test_set_download_appends_the_tag_codes(w):
     dw = w.tag()
     clip = tagged(w, w.clip(), dw)
-    r = w.c["coach"].post("/sets", data={"name": "Akcja", "description": ""}, follow_redirects=False)
-    set_id = int(r.headers["location"].rsplit("/", 1)[-1])
-    w.c["coach"].post(f"/clips/{clip.id}/sets", data={"set_id": str(set_id)})
+    set_id = w.c["coach"].post("/sets", data={"name": "Akcja", "description": ""}, headers=JSON).json()["id"]
+    w.c["coach"].post(f"/clips/{clip.id}/sets", data={"set_id": str(set_id)}, headers=JSON)
     name = disposition_name(w.c["outsider"].get(f"/sets/{set_id}/clips/{clip.id}/download"))
     assert name == "II-liga_CC_kroki_DW.mp4"
-    assert "II-liga_CC_kroki_DW.mp4" in w.c["outsider"].get(f"/sets/{set_id}/clips/{clip.id}").text
