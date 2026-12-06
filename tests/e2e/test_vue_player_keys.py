@@ -127,8 +127,6 @@ def test_clicking_a_marker_in_the_list_and_the_timeline_seeks(vue_ui, vue_server
     wait_time(page, duration / 2, 1.5)
 
 
-@pytest.mark.xfail(strict=True, reason="a clicked timeline slider keeps the arrow keys: they move it by 1% of the "
-                   "recording instead of seeking 1 s / 5 s with Shift (isTypingTarget treats input[type=range] as a text field)")
 def test_arrow_keys_still_seek_after_the_timeline_was_clicked(vue_ui):
     page, *_ = open_recording(vue_ui)
     page.evaluate(f"{VIDEO}.pause()")

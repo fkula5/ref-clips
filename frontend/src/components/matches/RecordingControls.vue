@@ -81,7 +81,9 @@ const syncFullscreen = () => { isFullscreen.value = Boolean(document.fullscreenE
 
 function keyboard(event: KeyboardEvent) {
   const target = event.composedPath()[0]
-  if (event.defaultPrevented || hasModifier(event) || isTypingTarget(event)) return
+  // The timeline slider is a pointer target that keeps focus after a click, so the page keys have to win over its native arrow handling.
+  const onTimeline = target instanceof HTMLElement && target.matches('input.timeline-seek')
+  if (event.defaultPrevented || hasModifier(event) || (!onTimeline && isTypingTarget(event))) return
   const key = event.key.toLowerCase()
   if (target instanceof HTMLElement && target.closest('button, a, [role="button"]')
     && !['z', 'm', 'q', 'i', 'o', 'backspace', 'escape'].includes(key)) return
