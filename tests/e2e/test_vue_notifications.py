@@ -110,3 +110,47 @@ def test_marking_one_and_all_as_read(vue_ui, vue_server, clip):
     expect(referee.get_by_role("button", name="Oznacz wszystkie jako przeczytane")).to_have_count(0)
     referee.reload()
     expect(referee.get_by_role("link", name="Powiadomienia", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize("leave", ["back", "reload"])
+def test_two_comment_notifications_on_one_clip_are_read_when_the_list_is_seen_again(vue_ui, vue_server, clip, leave):
+    vue_server.add_comment(clip, "coach", "Pierwszy")
+    vue_server.add_comment(clip, "coach", "Drugi")
+    referee = vue_ui.page("referee")
+    referee.goto("/notifications")
+    items = referee.locator(".q-item.row-highlighted")
+    expect(items).to_have_count(2)
+    expect(referee.get_by_role("link", name="Powiadomienia, nieprzeczytane: 2")).to_be_visible()
+
+    items.first.get_by_role("button", name="Otwórz").click()
+    expect(referee).to_have_url(re.compile(rf"/clips/{clip}#komentarze$"))
+    if leave == "back":
+        referee.go_back()
+    else:
+        referee.goto("/notifications")
+    expect(referee).to_have_url(re.compile(r"/notifications$"))
+    expect(items).to_have_count(0)  # both are about the clip that was opened
+    expect(referee.get_by_role("link", name="Powiadomienia", exact=True)).to_be_visible()
+
+
+@pytest.mark.xfail(strict=True, reason="AppHeader refreshes the bell only after a navigation and every 60 s, not when the "
+                                       "tab comes back to the front")
+def test_the_bell_refreshes_when_the_tab_comes_back_to_the_front(vue_ui, vue_server, clip):
+    referee = vue_ui.page("referee")
+    referee.goto("/matches")
+    expect(referee.get_by_role("link", name="Powiadomienia", exact=True)).to_be_visible()
+    vue_server.add_comment(clip, "coach", "Nowy komentarz")
+    referee.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(referee.get_by_role("link", name="Powiadomienia, nieprzeczytane: 1")).to_be_visible()
+
+
+@pytest.mark.xfail(strict=True, reason="AppHeader does not refresh the bell on pageshow, so a page restored from the "
+                                       "back-forward cache keeps a stale count")
+def test_the_bell_refreshes_when_the_page_is_restored_from_the_back_forward_cache(vue_ui, vue_server, clip):
+    vue_server.add_comment(clip, "coach", "Komentarz")
+    referee = vue_ui.page("referee")
+    referee.goto("/matches")
+    expect(referee.get_by_role("link", name="Powiadomienia, nieprzeczytane: 1")).to_be_visible()
+    mark_everything_read(vue_server, "referee")
+    referee.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+    expect(referee.get_by_role("link", name="Powiadomienia", exact=True)).to_be_visible()
