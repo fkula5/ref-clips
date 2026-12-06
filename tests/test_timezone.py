@@ -64,7 +64,7 @@ def test_templates_do_not_use_strftime():
     assert offenders == []
 
 
-def test_match_page_shows_local_time(db, make_client):
+def test_match_comments_show_local_time(db, make_client):
     from app.models import Comment
     from tests.helpers import make_match
 
@@ -72,5 +72,5 @@ def test_match_page_shows_local_time(db, make_client):
     match = make_match(db)
     db.add(Comment(match_id=match.id, author_id=user.id, body="Test", created_at=datetime(2026, 7, 15, 22, 30)))
     db.commit()
-    page = client.get(f"/matches/{match.id}").text
-    assert "16.07.2026 00:30" in page and "15.07.2026 22:30" not in page
+    (item,) = client.get(f"/matches/{match.id}/comments", headers={"Accept": "application/json"}).json()["items"]
+    assert item["date"] == "16.07.2026 00:30"

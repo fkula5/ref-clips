@@ -211,7 +211,7 @@ def test_clip_outside_recording_ends_in_error_state(client, db):
     outside = db.get(Clip, outside.id)
     assert outside.status == "error" and "moment poza nagraniem" in outside.error.lower()
     assert outside.clip_path is None
-    assert "Moment poza nagraniem" in client.get(f"/clips/{outside.id}").text
+    assert "Moment poza nagraniem" in client.get(f"/api/frontend/clips/{outside.id}").json()["cut_error"]
 
 
 @needs_ffmpeg
