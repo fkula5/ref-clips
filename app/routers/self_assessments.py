@@ -109,7 +109,7 @@ def open_standalone(db: Session = Depends(get_db),
                     user: User = require(permissions.can_create_standalone_self_assessment)):
     sa = self_assessments.create_standalone(db, user)
     db.commit()
-    return JSONResponse({"id": sa.id, "editing": True})
+    return JSONResponse({"id": sa.id, "editing": True}, headers={"Location": f"/self-assessments/{sa.id}/edit"})
 
 
 @router.post("/matches/{match_id}/self-assessments")

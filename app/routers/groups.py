@@ -92,7 +92,9 @@ def create_group(db: Session = Depends(get_db),
     except GroupError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from exc
-    return _result(id=group.id)
+    response = _result(id=group.id)
+    response.headers["Location"] = f"/groups/{group.id}"  # the audit log takes the new group from it
+    return response
 
 
 @router.get("/{group_id}")
