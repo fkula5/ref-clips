@@ -3,6 +3,12 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { hasModifier, isTypingTarget, seekDelta } from '../../composables/useSeekKeys'
 import MediaPlayer from '../common/MediaPlayer.vue'
 
+const shortcuts: [string, string][] = [
+  ['Spacja', 'odtwarzanie'], ['← / →', '±1 s'], ['Shift + ← / →', '±5 s'], [', / .', 'klatka'], ['[ / ]', 'tempo'],
+  ['Z', 'szybkie cięcie'], ['Backspace', 'cofnij'], ['M', 'znacznik z notatką'], ['Q', 'początek kwarty'],
+  ['I / O', 'ręczne granice'], ['F', 'pełny ekran'],
+]
+
 type Point = { id: string; time: number; label: string; period?: boolean }
 const props = defineProps<{
   id: number; name: string; start: number; fps: number; canClip: boolean; canRange: boolean; canMark: boolean;
@@ -153,17 +159,16 @@ defineExpose({ seek, currentTime, element, preview: (start: number, end: number)
       <q-btn flat dense :icon="isFullscreen || fullWindow ? 'fullscreen_exit' : 'fullscreen'" :aria-label="fullscreenLabel" @click="fullscreen" />
       <q-btn flat dense icon="keyboard" aria-label="Skróty klawiszowe" :aria-expanded="help" @click="help = !help" />
     </div>
-    <p v-if="help" class="q-ma-sm shortcut-help">
-      Spacja odtwarzanie · ← / → ±1 s · Shift + ← / → ±5 s · , / . klatka · [ / ] tempo ·
-      Z szybkie cięcie · Backspace cofnij · M znacznik z notatką · Q początek kwarty · I / O ręczne granice · F pełny ekran
-    </p>
+    <dl v-if="help" class="q-ma-sm shortcut-help">
+      <div v-for="[keys, action] in shortcuts" :key="keys"><dt><kbd>{{ keys }}</kbd></dt><dd>{{ action }}</dd></div>
+    </dl>
     <slot :ready="Boolean(duration)" />
   </section>
 </template>
 
 <style scoped>
 .recording-studio {
-  --quarter-color: #b3cce1;
+  --quarter-color: var(--player-quarter);
   --clip-color: var(--brand-orange);
   --range-color: var(--player-range);
   --position-color: var(--brand-cream);
@@ -188,9 +193,13 @@ defineExpose({ seek, currentTime, element, preview: (start: number, end: number)
 .studio-toolbar { padding: 0 6px 2px; }
 .studio-clock { font-variant-numeric: tabular-nums; font-size: 0.85rem; }
 .shortcut-help, .sync-label { color: var(--player-muted); }
+.shortcut-help { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 16px; }
+.shortcut-help div { display: flex; gap: 8px; align-items: baseline; }
+.shortcut-help dt, .shortcut-help dd { margin: 0; }
+.shortcut-help kbd { font: inherit; font-weight: 600; color: var(--player-focus); }
 .sync-label { margin: 4px 6px; font-size: 0.8rem; }
 .timeline { position: relative; height: 22px; margin: 5px 12px; background: var(--player-track); border-radius: 4px; }
-.timeline:focus-within { outline: 2px solid #fff; outline-offset: 2px; }
+.timeline:focus-within { outline: 2px solid var(--player-focus); outline-offset: 2px; }
 .timeline-seek { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .range-selection { position: absolute; inset-block: 0; }
 .timeline-playhead { position: absolute; inset-block: 0; pointer-events: none; }
@@ -200,8 +209,8 @@ defineExpose({ seek, currentTime, element, preview: (start: number, end: number)
 }
 .timeline-point[disabled] { cursor: default; }
 .timeline-period { top: 0; height: 22px; }
-.timeline-point:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-.timeline-point, .legend-clip { border: 2px solid #f5eee2; border-radius: 50%; background: var(--clip-color); }
+.timeline-point:focus-visible { outline: 2px solid var(--player-focus); outline-offset: 2px; }
+.timeline-point, .legend-clip { border: 2px solid var(--player-marker-ring); border-radius: 50%; background: var(--clip-color); }
 .timeline-period, .legend-period { border-radius: 3px; background: var(--quarter-color); }
 .range-selection, .legend-range { background: var(--range-color); }
 .timeline-playhead, .legend-position { width: 2px; background: var(--position-color); }

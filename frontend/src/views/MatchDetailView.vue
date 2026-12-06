@@ -98,7 +98,7 @@ function changeFilters(filters: Record<string, string>, tags: string[]) {
     <template v-if="match">
       <header class="page-heading q-mt-md">
         <div>
-          <p class="muted">{{ dateFormatter.format(new Date(match.date + 'T12:00:00')) }} · {{ match.level || 'Bez ligi' }}</p>
+          <p class="muted meta-row"><span>{{ dateFormatter.format(new Date(match.date + 'T12:00:00')) }}</span><span>{{ match.level || 'Bez ligi' }}</span></p>
           <h1>{{ match.teams }}</h1>
           <p class="muted q-mb-xs team-colors">
             <template v-for="(team, index) in match.teams_detail" :key="index">

@@ -40,7 +40,7 @@ const cutStatus = { new: 'Do wycięcia', queued: 'W kolejce', cut: 'Wycięty', e
     <q-separator />
     <q-card-section>
       <div class="row items-center justify-between q-gutter-sm">
-        <h2 class="text-h6 q-mb-none">Znaczniki ({{ recording.clips.length }})</h2>
+        <h2 class="text-h6 q-mb-none heading-wrap">Znaczniki ({{ recording.clips.length }})</h2>
         <q-btn v-if="recording.can_clip && undescribed" flat color="primary" :label="`Opisz znaczniki (${undescribed})`"
           :to="{ name: 'describe-queue', params: { id: recording.match_id }, query: { video_id: String(recording.video_id) } }" />
       </div>

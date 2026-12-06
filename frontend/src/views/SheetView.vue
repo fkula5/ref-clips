@@ -67,7 +67,7 @@ async function remove() {
 <template>
   <q-page class="matches-page document-page">
     <q-btn flat class="print-hide" label="Wróć do meczu" :to="data ? { name: 'match-detail', params: { id: data.match.id }, hash: '#arkusz' } : { name: 'matches' }" />
-    <header class="page-heading"><div><h1>Arkusz oceny sędziów</h1><p v-if="data" class="muted">{{ data.match.title }} · {{ data.author }} · {{ data.published ? 'Opublikowany' : 'Szkic' }}</p></div></header>
+    <header class="page-heading"><div><h1>Arkusz oceny sędziów</h1><p v-if="data" class="muted meta-row"><span>{{ data.match.title }}</span><span>{{ data.author }}</span><span>{{ data.published ? 'Opublikowany' : 'Szkic' }}</span></p></div></header>
     <LoadingSkeleton v-if="loading && !data" variant="detail" label="Ładowanie arkusza oceny" />
     <q-banner v-if="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
     <q-banner v-if="notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>

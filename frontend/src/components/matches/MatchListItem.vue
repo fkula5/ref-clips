@@ -16,7 +16,10 @@ const dateLabel = (value: string) => dateFormatter.format(new Date(`${value}T12:
         <span v-else>Bez ligi</span>
       </div>
       <h3>{{ match.teams }}</h3>
-      <p class="crew" :class="match.officials.length ? 'info-person' : 'info-context'">{{ match.officials.map(official => `${official.function}: ${official.name}`).join(' · ') || 'Nie podano obsady' }}</p>
+      <p class="crew meta-row" :class="match.officials.length ? 'info-person' : 'info-context'">
+        <template v-if="match.officials.length"><span v-for="official in match.officials" :key="`${official.function}-${official.name}`">{{ official.function }}: {{ official.name }}</span></template>
+        <span v-else>Nie podano obsady</span>
+      </p>
     </div>
     <div class="match-summary">
       <q-badge class="state-badge" :data-status="match.state.code" :label="match.state.label" :title="match.state.detail" />
