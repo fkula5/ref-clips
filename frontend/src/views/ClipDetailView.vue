@@ -169,7 +169,7 @@ watch(() => clip.value?.pending, (pending, _, onCleanup) => {
 </template>
 
 <style scoped>
-.clip-heading-time { color: var(--text-time); font-variant-numeric: tabular-nums; }
+.clip-heading-time { font-variant-numeric: tabular-nums; }
 .clip-facts { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 12px; }
 .clip-facts dt { font-size: 0.8rem; color: var(--text-muted); }
 .clip-facts dd { margin: 2px 0 0; }

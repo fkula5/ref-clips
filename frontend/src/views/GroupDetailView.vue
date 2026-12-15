@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { clipCount } from '../utils/plural'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -75,7 +76,7 @@ async function edit(values: Record<string, string>) {
           <p v-if="!data.pinned.length" class="muted">Brak przypiętych zestawów.</p>
           <q-list v-else separator>
             <q-item v-for="set in data.pinned" :key="set.id" clickable :to="{ name: 'set-detail', params: { id: set.id } }">
-              <q-item-section>{{ set.name }}</q-item-section><q-item-section side>{{ set.clips }} klipów</q-item-section>
+              <q-item-section>{{ set.name }}</q-item-section><q-item-section side>{{ clipCount(set.clips) }}</q-item-section>
             </q-item>
           </q-list>
         </q-card-section>
