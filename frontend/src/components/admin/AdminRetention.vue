@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { clipCount } from '../../utils/plural'
 import LoadingSkeleton from '../common/LoadingSkeleton.vue'
 import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -121,7 +122,7 @@ async function purge() {
             <RouterLink v-if="video.match_id" class="row-link" :to="{ name: 'match-detail', params: { id: video.match_id } }">{{ video.match }}</RouterLink>
             <span v-else>{{ video.match }}</span>
             <q-item-label><MetaRow :items="[video.name, video.status, size(video.size)]" /></q-item-label>
-            <q-item-label caption><MetaRow :items="[`${video.clips} klipów`, `${video.pending} w kolejce`, `Wgrano ${video.uploaded}`, `Termin ${video.expires || 'bez terminu'}`]" /></q-item-label>
+            <q-item-label caption><MetaRow :items="[clipCount(video.clips), `${video.pending} w kolejce`, `Wgrano ${video.uploaded}`, video.expires ? `Termin ${video.expires}` : 'Bez terminu']" /></q-item-label>
             <q-item-label v-if="video.blocker" caption>{{ video.blocker }}</q-item-label>
             <div v-else><q-btn flat dense color="negative" label="Usuń pełne nagranie" @click="pending = video; confirmPurge = true" /></div>
           </q-item-section>

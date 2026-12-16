@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { clipCount } from '../utils/plural'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -41,7 +42,7 @@ async function create(values: Record<string, string>) {
             <q-item-label v-if="set.description" caption lines="2">{{ set.description }}</q-item-label>
             <q-item-label v-if="set.groups.length" caption><MetaRow :items="set.groups.map(group => group.name)" /></q-item-label>
           </q-item-section>
-          <q-item-section side>{{ set.clips }} klipów</q-item-section>
+          <q-item-section side>{{ clipCount(set.clips) }}</q-item-section>
         </q-item>
       </q-list>
       <q-pagination v-if="data.pages > 1" class="q-mt-md" :model-value="data.page" :max="data.pages" boundary-numbers @update:model-value="page => router.replace({ query: { page: String(page) } })" />

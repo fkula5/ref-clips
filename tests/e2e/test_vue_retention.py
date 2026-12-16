@@ -85,7 +85,7 @@ def test_admin_removes_the_full_recording_early_while_the_clips_still_play(vue_u
         expect(page.get_by_role("listitem").filter(has_text=label).first).to_be_visible()
     row = page.get_by_role("listitem").filter(has_text="Zniknie – Nagranie")
     expect(row).to_have_count(1)
-    expect(row).to_contain_text("1 klipów")
+    expect(row).to_contain_text("1 klip")
     page.goto(f"/clips/{clip_id}")
     page.wait_for_function("() => document.querySelector('video')?.readyState >= 1")
     expect(page.get_by_role("link", name="Pokaż w pełnym nagraniu")).to_be_visible()

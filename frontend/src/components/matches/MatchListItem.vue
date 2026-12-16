@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { clipCount } from '../../utils/plural'
 import type { Match } from '../../types/api'
 
 defineProps<{ match: Match }>()
@@ -23,7 +24,7 @@ const dateLabel = (value: string) => dateFormatter.format(new Date(`${value}T12:
     </div>
     <div class="match-summary">
       <q-badge class="state-badge" :data-status="match.state.code" :label="match.state.label" :title="match.state.detail" />
-      <span><q-icon name="movie" /> {{ match.clips }} klipów</span>
+      <span><q-icon name="movie" /> {{ clipCount(match.clips) }}</span>
       <span v-if="match.has_scoresheet" title="Protokół"><q-icon name="description" aria-label="Protokół" /> protokół</span>
       <small v-if="match.undescribed">Do opisania: {{ match.undescribed }}</small>
     </div>
