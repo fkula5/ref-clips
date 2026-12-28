@@ -86,7 +86,7 @@ function changePage(page: number) {
           <q-select v-for="(label, name) in labels" :key="name" v-model="filters[name]" :options="library?.options[name] ?? []" :label="label" clearable outlined dense emit-value map-options />
           <q-input v-model="filters.since" type="date" label="Data meczu od" stack-label outlined dense />
         </div>
-        <TagPicker v-if="library?.tags.length" v-model="tagIds" :choices="library.tags" legend="Tagi" hint="Klip ma wszystkie zaznaczone tagi." class="q-mt-md" />
+        <TagPicker v-if="library?.tags.length" v-model="tagIds" :choices="library.tags" legend="Tagi" hint="Klip ma wszystkie zaznaczone tagi." class="q-my-md" />
         <div class="filter-actions">
           <q-btn type="submit" color="primary" label="Filtruj" :loading="loading" />
           <q-btn flat label="Wyczyść" :to="{ name: 'clips' }" @click="close()" />
