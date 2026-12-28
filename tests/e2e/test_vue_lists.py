@@ -105,6 +105,8 @@ def test_the_only_mine_filter_keeps_the_matches_the_user_is_in(vue_ui, world):
 def test_pagination_keeps_the_filters_and_back_returns_to_the_previous_page(vue_ui, world):
     page = vue_ui.page("admin")
     page.goto("/matches")
+    # The league options arrive with the list; a select clicked before that does not open its menu.
+    expect(page.locator(ROWS).first).to_be_visible()
     page.evaluate("window.__bez_przeladowania = true")
     choose(page, "Liga", PAGINATION_LEVEL)
     apply_filters(page)
