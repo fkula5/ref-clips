@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.28.0](https://github.com/fkula5/ref-clips/compare/v1.27.1...v1.28.0) (2026-12-28)
+
+
+### Features
+
+* add workspace tables and move existing data into the default workspace ([#120](https://github.com/fkula5/ref-clips/issues/120)) ([1b8ecd4](https://github.com/fkula5/ref-clips/commit/1b8ecd4b0d04e2bcbc8f65a29e89ac844d4834ec))
+
 ## [1.27.1](https://github.com/fkula5/ref-clips/compare/v1.27.0...v1.27.1) (2026-12-28)
 
 
