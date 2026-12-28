@@ -68,7 +68,7 @@ def _data(sheet: Sheet, user: User) -> JSONResponse:
 
 @router.post("/matches/{match_id}/sheets")
 def open_sheet(db: Session = Depends(get_db), match: Match = Depends(get_match),
-               user: User = require(permissions.can_create_sheet)):
+               user: User = require(permissions.can_create_sheet, get_match)):
     try:
         sheet, _ = sheets.create(db, match, user)
     except SheetError as exc:

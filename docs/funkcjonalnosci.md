@@ -18,8 +18,8 @@ A tool for basketball referees and coaches for **analysing referee decisions in 
 | Role | Who it is | What it does |
 |---|---|---|
 | **Referee** | member of a training group | uploads matches, marks and describes their own situations, responds to comments, browses the library |
-| **Coach** | observer / instructor | points out situations to describe, rates, comments, publishes clips to the library, manages the category dictionary and the assessment sheet elements |
-| **Admin** | group leader | manages accounts and roles, retention and disk (the dictionaries, including leagues, are shared with coaches) |
+| **Coach** | observer / instructor | points out situations to describe, rates, comments, publishes clips to the library |
+| **Admin** | group leader | manages accounts and roles, retention and disk, and the shared dictionaries |
 
 Referee functions in a match crew: **CC** (first referee), **U1** (second), **U2** (optional third).
 
@@ -48,8 +48,8 @@ Priority: **M** = must be in the MVP · **S** = worth having · **P** = later (o
 | M-03 | Editing and deleting a match (with its recordings and clips) | ✅ | |
 | M-04 | Match list on the home page | ✅ | |
 | M-05 | Dictionary of referees (people repeatedly chosen for crews) | ✅ (created automatically) | |
-| M-06 | Dictionary of league levels (a list instead of free text): the „Ligi” admin tab (admins and coaches) and a list-only league field in the match form; see README, „Administrator panel” | ✅ | |
-| M-08 | Clip tags: the „Tagi” admin tab (admins and coaches) keeps short codes with a full name (e.g. DW – Double whistle); tags are ticked in the clip form (author referee, coaches, admins), shown as badges (not on public links), filtered in the clip list (all selected tags) and appended to the file name of logged-in downloads; see README, „Administrator panel” | ✅ | |
+| M-06 | Dictionary of league levels (a list instead of free text): the „Ligi” admin tab (admins only) and a list-only league field in the match form; see README, „Administrator panel” | ✅ | |
+| M-08 | Clip tags: the „Tagi” admin tab (admins only) keeps short codes with a full name (e.g. DW – Double whistle); tags are ticked in the clip form (author referee, coaches, admins), shown as badges (not on public links), filtered in the clip list (all selected tags) and appended to the file name of logged-in downloads; see README, „Administrator panel” | ✅ | |
 | M-09 | Clips without a match: „Dodaj klip bez meczu” on the clip list uploads an already trimmed file (max 500 MB, 5 min; the clip is the whole file) with league (list only), who whistles (CC/U1/U2 or whole crew), the referee (account or typed name), category, tags and a description; shown with a „bez meczu” marker and a source filter, rated, commented, put in sets, shared and in the referee's profile like any clip; see README, „Clips without a match” | ✅ | |
 | M-07 | Match scoresheet („Protokół”): on the match page, up to 10 files per match (PDF, JPEG, PNG, WebP, HEIC/HEIF; 20 MB each; type checked by the file's magic bytes). Uploaded from a phone too (camera or photos); the crew's referees, coaches and admins upload and delete (with confirmation), every logged-in user views and downloads. Images show as thumbnails, PDF opens in a new tab, HEIC is a download tile. The match list marks matches that have one; deleting the match deletes the files. Not in public share links or training sets. Details: `docs/match-scoresheet.md` | ✅ | |
 
@@ -130,7 +130,7 @@ field are public.
 | C-03 | Drawing on a still frame (arrows, lines, positions) attached to a comment | ⬜ | |
 | C-04 | A coach's rating separate from the referee's self-assessment | ⬜ | |
 | C-05 | A reference to the FIBA rule / interpretation for a clip | ⬜ | |
-| C-06 | Qualifier assessment sheet: a descriptive assessment of the match crew (a comment on each item for each referee, overall assessment and recommendation, a note about the pair), draft and publication, printing to PDF; items editable in the admin panel by a coach or admin. Details: `docs/arkusz-kwalifikatora.md` | ✅ | |
+| C-06 | Qualifier assessment sheet: a descriptive assessment of the match crew (a comment on each item for each referee, overall assessment and recommendation, a note about the pair), draft and publication, printing to PDF; items editable in the admin panel by an admin. Details: `docs/arkusz-kwalifikatora.md` | ✅ | |
 | C-07 | Referee self-assessment („Arkusz samooceny RC 2026/27”): a digital copy of the Excel sheet. Each referee of a match crew fills in one sheet per match: at least 3 clips picked from the match (time and name fill in from the clip, the description is copied from the clip and can be edited in the sheet only) and answers to three open questions; draft, then „Wyślij” (locked afterwards, an admin can return it to draft). Coaches and admins see submitted sheets only; the report looks like the Excel sheet and downloads as PDF; submitting notifies the coaches of the author's groups (bell and e-mail digest). A referee can also fill in a sheet for a match that is not in the system (typed header and rows), and add manual rows to a match sheet for clips not cut in the app. Details: `docs/samoocena-sedziow.md` | ✅ | |
 
 ### 4.7 Dictionaries and settings

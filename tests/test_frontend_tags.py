@@ -13,9 +13,8 @@ def codes(clip):
     return [t.code for t in clip.tags]
 
 
-@pytest.mark.parametrize("who", ["admin", "coach"])
-def test_dictionary_tab_lists_and_changes_tags_as_json(w, who):
-    client = w.c[who]
+def test_dictionary_tab_lists_and_changes_tags_as_json(w):
+    client = w.c["admin"]
     first = w.tag("DW", "Double whistle", "Dwa gwizdki")
     listing = client.get("/admin/tags", headers=JSON)
     assert listing.status_code == 200 and listing.headers["Cache-Control"] == "no-store"
@@ -54,8 +53,8 @@ def test_dictionary_errors_are_json_with_the_classic_status(w):
     assert [t.code for t in tags.ordered(w.db)] == ["DW"]
 
 
-@pytest.mark.parametrize("who", ["author", "outsider"])
-def test_referees_cannot_reach_the_dictionary_json(w, who):
+@pytest.mark.parametrize("who", ["author", "outsider", "coach"])
+def test_only_an_administrator_reaches_the_dictionary_json(w, who):
     tag = w.tag()
     client = w.c[who]
     assert client.get("/admin/tags", headers=JSON).status_code == 403
@@ -73,10 +72,10 @@ def test_dictionary_json_needs_a_session_and_a_csrf_token(w, anon_client):
     assert tags.ordered(w.db) == []
 
 
-def test_admin_home_lists_the_tags_section_for_coaches_and_admins(w):
-    for who in ("admin", "coach"):
-        sections = [s["id"] for s in w.c[who].get("/admin", headers=JSON).json()["sections"]]
-        assert "tags" in sections
+def test_admin_home_lists_the_tags_section_for_admins_only(w):
+    sections = [s["id"] for s in w.c["admin"].get("/admin", headers=JSON).json()["sections"]]
+    assert "tags" in sections
+    assert w.c["coach"].get("/admin", headers=JSON).status_code == 403
 
 
 def test_clip_detail_carries_badges_and_the_tag_chips_only_for_those_who_may_tag(w):

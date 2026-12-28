@@ -6,12 +6,13 @@ from sqlalchemy import select
 
 from app import permissions as p
 from app.models import (Clip, Comment, GroupMember, Match, MatchOfficial, Notification, Rating, SelfAssessment,
-                        ShareLink, Sheet, TrainingGroup, User, Video)
-from tests.helpers import (JSON, TUS, category_named, make_match, make_ready_video, make_user, mark_periods, tus_create,
+                        ShareLink, Sheet, TrainingGroup, TrainingSet, User, Video)
+from tests.helpers import (JSON, TUS, category_named, give_roles, make_match, make_ready_video, make_user, mark_periods, tus_create,
                            tus_metadata)
 
 ME = 10
 OTHER = 99
+WS = 1
 
 ROLE_SETS = {
     "brak ról": (),
@@ -26,12 +27,12 @@ ROLE_SETS = {
 
 def user(roles, *, active=True) -> User:
     u = User(id=ME, email="u@example.com", name="U", is_active=active)
-    u.set_roles(roles)
+    give_roles(u, roles, WS)
     return u
 
 
 def match(*, in_crew=False, owner=OTHER, extra_crew=True) -> Match:
-    m = Match(created_by=owner)
+    m = Match(created_by=owner, workspace_id=WS)
     m.officials = [MatchOfficial(function="CC", user_id=ME if in_crew else OTHER)]
     if extra_crew:
         m.officials.append(MatchOfficial(function="U1", name="Wpisany Sędzia"))
@@ -44,13 +45,17 @@ def clip(*, in_crew=False, author=OTHER) -> Clip:
 
 def alone(*, in_clip=False, owner=OTHER) -> Match:
     """The hidden carrier of a clip without a match: one crew slot, created by the clip's author."""
-    m = Match(created_by=owner, standalone=True)
+    m = Match(created_by=owner, standalone=True, workspace_id=WS)
     m.officials = [MatchOfficial(function="CC", user_id=ME if in_clip else OTHER)]
     return m
 
 
 def sheet(*, author=OTHER, published=False, in_crew=False) -> Sheet:
     return Sheet(match=match(in_crew=in_crew), coach_id=author, status="published" if published else "draft")
+
+
+def rating(*, coach=OTHER) -> Rating:
+    return Rating(clip=clip(), coach_id=coach)
 
 
 def self_assessment(*, author=OTHER, submitted=False) -> SelfAssessment:
@@ -77,11 +82,11 @@ ROWS = [
          **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
     _row("słownik kategorii", lambda u, _: p.can_manage_categories(u), [None],
-         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
-            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+         **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
     _row("panel administracji", lambda u, _: p.can_access_admin(u), [None],
-         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
-            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+         **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
     _row("retencja i dysk", lambda u, _: p.can_manage_retention(u), [None],
          **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
@@ -92,21 +97,21 @@ ROWS = [
          **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
     _row("elementy arkusza", lambda u, _: p.can_manage_sheet_elements(u), [None],
-         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
-            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+         **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
     _row("słownik lig", lambda u, _: p.can_manage_leagues(u), [None],
-         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
-            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+         **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
     _row("słownik tagów", lambda u, _: p.can_manage_tags(u), [None],
-         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
-            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+         **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
     _row("przeglądanie", lambda u, _: p.can_view(u), [None],
          **{k: (True,) for k in ROLE_SETS}),
-    _row("nowy mecz (formularz)", lambda u, _: p.can_create_match(u), [None],
+    _row("nowy mecz (formularz)", lambda u, _: p.can_create_match(u, WS), [None],
          **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (True,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
     # 4b. a referee may save only with themself in the crew; scenarios: me in the crew / without me
-    _row("zapis meczu z obsadą", lambda u, ids: p.can_save_match(u, ids), [[ME, None], [OTHER, None], []],
+    _row("zapis meczu z obsadą", lambda u, ids: p.can_save_match(u, WS, ids), [[ME, None], [OTHER, None], []],
          **{"brak ról": (False, False, False), "admin": (True, True, True), "coach": (True, True, True),
             "referee": (True, False, False), "admin+coach": (True, True, True),
             "admin+referee": (True, True, True), "coach+referee": (True, True, True)}),
@@ -136,7 +141,7 @@ ROWS = [
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),
             "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, True)}),
-    _row("dodawanie klipu bez meczu", lambda u, _: p.can_add_standalone_clip(u), [None],
+    _row("dodawanie klipu bez meczu", lambda u, _: p.can_add_standalone_clip(u, WS), [None],
          **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (True,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
     # own (author) / the referee in the clip / foreign
@@ -150,7 +155,7 @@ ROWS = [
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),
             "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, True)}),
-    _row("ocena klipu", lambda u, _: p.can_rate(u), [None],
+    _row("ocena klipu", lambda u, c: p.can_rate(u, c), [clip()],
          **{"brak ról": (False,), "admin": (False,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (False,), "coach+referee": (True,)}),
     _row("komentowanie", lambda u, _: p.can_comment(u), [None],
@@ -199,12 +204,12 @@ ROWS = [
             "coach+referee": (True, False)}),
     # 8d. scenarios: own / foreign
     _row("edycja oceny", lambda u, r: p.can_edit_rating(u, r),
-         [Rating(coach_id=ME), Rating(coach_id=OTHER)],
+         [rating(coach=ME), rating()],
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, False),
             "referee": (False, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, False)}),
     _row("usuwanie oceny", lambda u, r: p.can_delete_rating(u, r),
-         [Rating(coach_id=ME), Rating(coach_id=OTHER)],
+         [rating(coach=ME), rating()],
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, False),
             "referee": (False, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, False)}),
@@ -220,7 +225,7 @@ ROWS = [
             "coach+referee": (True, False)}),
     # 9. Qualifier assessment sheet: coach role only (the admin role alone is not enough, as with clip
     # ratings)
-    _row("zakładanie arkusza", lambda u, _: p.can_create_sheet(u), [None],
+    _row("zakładanie arkusza", lambda u, m: p.can_create_sheet(u, m), [match()],
          **{"brak ról": (False,), "admin": (False,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (False,), "coach+referee": (True,)}),
     _row("edycja arkusza", lambda u, s: p.can_edit_sheet(u, s), [sheet(author=ME), sheet(author=OTHER)],
@@ -247,10 +252,10 @@ ROWS = [
             "coach+referee": (True, True, False, True, True)}),
     # self-assessment: starting needs a referee role and a place in the crew; the author edits and deletes only
     # a draft; coaches and admins see only submitted sheets; only an admin reopens
-    _row("lista samoocen", lambda u, _: p.can_see_self_assessments(u), [None],
+    _row("lista samoocen", lambda u, _: p.can_see_self_assessments(u, WS), [None],
          **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (True,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
-    _row("wysłane samooceny wszystkich", lambda u, _: p.can_view_submitted_self_assessments(u), [None],
+    _row("wysłane samooceny wszystkich", lambda u, _: p.can_view_submitted_self_assessments(u, WS), [None],
          **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
     # in the crew / not in the crew
@@ -259,7 +264,7 @@ ROWS = [
          **{"brak ról": (False, False), "admin": (False, False), "coach": (False, False),
             "referee": (True, False), "admin+coach": (False, False), "admin+referee": (True, False),
             "coach+referee": (True, False)}),
-    _row("zakładanie samooceny spoza systemu", lambda u, _: p.can_create_standalone_self_assessment(u), [None],
+    _row("zakładanie samooceny spoza systemu", lambda u, _: p.can_create_standalone_self_assessment(u, WS), [None],
          **{"brak ról": (False,), "admin": (False,), "coach": (False,), "referee": (True,),
             "admin+coach": (False,), "admin+referee": (True,), "coach+referee": (True,)}),
     # own draft / own submitted / foreign draft
@@ -285,7 +290,7 @@ ROWS = [
             "referee": (False,) * 4, "admin+coach": (True, True, False, False),
             "admin+referee": (True, True, False, False), "coach+referee": (False,) * 4}),
     # groups; view and manage: I am its coach / I am only a referee in it / I am not in it
-    _row("tworzenie grupy", lambda u, _: p.can_create_group(u), [None],
+    _row("tworzenie grupy", lambda u, _: p.can_create_group(u, WS), [None],
          **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
     _row("moje grupy", lambda u, _: p.can_see_my_groups(u), [None], **{k: (True,) for k in ROLE_SETS}),
@@ -300,12 +305,17 @@ ROWS = [
     _row("profil sędziego", lambda u, _: p.can_view_referee_profile(u), [None],
          **{"brak ról": (True,), "admin": (True,), "coach": (True,), "referee": (True,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
-    _row("własny profil sędziego", lambda u, _: p.has_own_referee_profile(u), [None],
+    _row("własny profil sędziego", lambda u, _: p.has_own_referee_profile(u, WS), [None],
          **{"brak ról": (False,), "admin": (False,), "coach": (False,), "referee": (True,),
             "admin+coach": (False,), "admin+referee": (True,), "coach+referee": (True,)}),
-    # training sets: any coach or admin edits any set
-    _row("edycja zestawu", lambda u, _: p.can_edit_set(u), [None],
-         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
+    # training sets: any coach of the workspace or admin edits any of its sets
+    *[_row(label, check, [None], **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
+                                    "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)})
+      for label, check in (("nowy zestaw", lambda u, _: p.can_create_set(u, WS)),
+                           ("edycja zestawu", lambda u, _: p.can_edit_set(u, TrainingSet(workspace_id=WS))),
+                           ("dodanie klipu do zestawu", lambda u, _: p.can_add_clip_to_set(u, clip())))],
+    _row("sprawdzenie miejsca na pliki", lambda u, _: p.can_upload_somewhere(u), [None],
+         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (True,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
     # notifications: only the recipient (own / foreign)
     _row("podgląd powiadomienia", lambda u, n: p.can_view_notification(u, n),
@@ -324,7 +334,7 @@ def test_permission_table(name, check, scenarios, expected, roles_name):
 def test_admin_home_is_the_first_area_the_user_may_open():
     assert p.admin_home_url(user(["admin"])) == "/admin/users"
     assert p.admin_home_url(user(["admin", "coach"])) == "/admin/users"
-    assert p.admin_home_url(user(["coach"])) == "/admin/categories"
+    assert p.admin_home_url(user(["coach"])) is None
     assert p.admin_home_url(user(["referee"])) is None and p.admin_home_url(None) is None
 
 
@@ -346,7 +356,7 @@ def test_inactive_user_and_anonymous_have_no_access():
     assert not p.can_view(inactive) and not p.can_comment(inactive)
     assert not p.can_view_notification(inactive, Notification(recipient_id=ME))
     assert not p.can_view_notification(None, Notification(recipient_id=ME))
-    assert not p.can_view(None) and not p.can_manage_users(None) and not p.can_create_match(None)
+    assert not p.can_view(None) and not p.can_manage_users(None) and not p.can_create_match(None, WS)
     assert not p.can_upload_to_match(None, match(in_crew=True))
     assert not p.can_manage_scoresheet(None, match(in_crew=True))
     assert not p.can_manage_scoresheet(inactive, match(in_crew=True))
@@ -357,17 +367,18 @@ def test_inactive_user_and_anonymous_have_no_access():
     assert not p.can_revoke_share(inactive, ShareLink(created_by=ME)) and not p.can_revoke_share(None, ShareLink())
     own = sheet(author=ME, published=True, in_crew=True)
     assert not any(f(inactive, own) for f in (p.can_view_sheet, p.can_edit_sheet, p.can_delete_sheet))
-    assert not p.can_view_sheet(None, own) and not p.can_create_sheet(None) and not p.can_manage_sheet_elements(None)
+    assert not p.can_view_sheet(None, own) and not p.can_create_sheet(None, match()) and not p.can_manage_sheet_elements(None)
     mine = self_assessment(author=ME, submitted=True)
     assert not any(f(inactive, mine) for f in (p.can_view_self_assessment, p.can_edit_self_assessment,
                                                p.can_delete_self_assessment, p.can_reopen_self_assessment))
-    assert not p.can_fill_self_assessment(inactive, match(in_crew=True)) and not p.can_see_self_assessments(inactive)
-    assert not p.can_create_standalone_self_assessment(inactive) and not p.can_create_standalone_self_assessment(None)
-    assert not p.can_view_self_assessment(None, mine) and not p.can_view_submitted_self_assessments(None)
+    assert not p.can_fill_self_assessment(inactive, match(in_crew=True)) and not p.can_see_self_assessments(inactive, WS)
+    assert not p.can_create_standalone_self_assessment(inactive, WS)
+    assert not p.can_create_standalone_self_assessment(None, WS)
+    assert not p.can_view_self_assessment(None, mine) and not p.can_view_submitted_self_assessments(None, WS)
     assert not any(f(inactive, group("coach")) for f in (p.can_view_group, p.can_manage_group))
-    assert not p.can_create_group(inactive) and not p.can_see_my_groups(None) and not p.can_view_group(None, group())
+    assert not p.can_create_group(inactive, WS) and not p.can_see_my_groups(None) and not p.can_view_group(None, group())
     assert not p.can_view_referee_profile(inactive) and not p.can_view_referee_profile(None)
-    assert not p.has_own_referee_profile(user(["referee"], active=False))
+    assert not p.has_own_referee_profile(user(["referee"], active=False), WS)
 
 
 @pytest.fixture()
@@ -451,7 +462,7 @@ def test_forbidden_requests_are_rejected_by_server(world, db):
     assert db.get(Clip, world["clip"].id).described_at is None
     assert db.get(Video, world["video"].id).purged_at is None
     assert db.query(Video).count() == 1 and db.query(User).filter_by(email="x@example.com").count() == 0
-    assert "admin" not in db.get(User, world["member_user"].id).roles
+    assert not db.get(User, world["member_user"].id).is_admin
 
 
 def test_only_the_owner_and_an_admin_are_offered_the_match_delete(world):

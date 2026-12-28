@@ -88,20 +88,23 @@ def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
 
 @router.get("/self-assessments")
 def list_page(request: Request, db: Session = Depends(get_db),
-              user: User = require(permissions.can_see_self_assessments),
+              user: User = require(permissions.can_view),
               workspace_id: int | None = Depends(current_workspace)):
+    # Without a workspace there is no role to ask about, and the lists below are empty anyway.
+    if workspace_id is not None and not permissions.can_see_self_assessments(user, workspace_id):
+        raise HTTPException(403, "Brak uprawnień do tej operacji")
     submitted, pager, mine = self_assessments.listing(db, user, parse_page(request.query_params.get("page")),
                                                       workspace_id)
     return JSONResponse({
         "mine": [summary(sa) for sa in mine], "submitted": [summary(sa) for sa in submitted],
         "page": pager.page, "pages": pager.pages,
-        "can_create": permissions.can_create_standalone_self_assessment(user),
-        "staff": permissions.can_view_submitted_self_assessments(user),
+        "can_create": permissions.can_create_standalone_self_assessment(user, workspace_id),
+        "staff": permissions.can_view_submitted_self_assessments(user, workspace_id),
     }, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/self-assessments/new")
-def new_standalone(user: User = require(permissions.can_create_standalone_self_assessment),
+def new_standalone(user: User = require(permissions.can_create_standalone_self_assessment, creation_workspace),
                    workspace_id: int = Depends(creation_workspace)):
     """Nothing is created here (a reload must not start another draft): the Vue screen asks first."""
     return JSONResponse({"can_create": True}, headers={"Cache-Control": "no-store"})
@@ -109,7 +112,7 @@ def new_standalone(user: User = require(permissions.can_create_standalone_self_a
 
 @router.post("/self-assessments/new")
 def open_standalone(db: Session = Depends(get_db),
-                    user: User = require(permissions.can_create_standalone_self_assessment),
+                    user: User = require(permissions.can_create_standalone_self_assessment, creation_workspace),
                     workspace_id: int = Depends(creation_workspace)):
     sa = self_assessments.create_standalone(db, user, workspace_id)
     db.commit()

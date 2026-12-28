@@ -84,7 +84,7 @@ def _save(db: Session, user: User, match: Match, form: dict[str, str]) -> None:
     if not leagues.allowed_for_match(db, form["level"], match.level):
         raise services.MatchFormError("Wybierz ligę z listy.")
     officials = services.officials_from_form(db, form, match.workspace_id, _assigned(match))
-    if not permissions.can_save_match(user, [user_id for _, user_id, _ in officials]):
+    if not permissions.can_save_match(user, match.workspace_id, [user_id for _, user_id, _ in officials]):
         raise services.MatchForbiddenError(
             "Jako sędzia możesz zapisać tylko mecz, w którego obsadzie jesteś — wybierz swoje konto "
             "na jednej z pozycji.")
@@ -95,14 +95,15 @@ def _save(db: Session, user: User, match: Match, form: dict[str, str]) -> None:
 
 
 @router.get("/matches/new")
-def new_match(db: Session = Depends(get_db), user: User = require(permissions.can_create_match),
+def new_match(db: Session = Depends(get_db), user: User = require(permissions.can_create_match, creation_workspace),
               workspace_id: int = Depends(creation_workspace)):
     referee = user.id in {u.id for u in services.referee_candidates(db, workspace_id)}
     return _form_response(db, user, None, _form_values(None, user if referee else None), workspace_id)
 
 
 @router.post("/matches")
-def create_match(db: Session = Depends(get_db), user: User = require(permissions.can_create_match),
+def create_match(db: Session = Depends(get_db),
+                 user: User = require(permissions.can_create_match, creation_workspace),
                  workspace_id: int = Depends(creation_workspace), form: dict[str, str] = Depends(match_form)):
     match = Match(created_by=user.id, workspace_id=workspace_id)
     try:

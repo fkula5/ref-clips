@@ -39,7 +39,7 @@ from app.routers import clips_v2, videos
 from app.storage import storage
 from app.timeutil import utcnow
 from tests.conftest import login_client
-from tests.helpers import (TUS, category_named, make_match, make_ready_video, make_standalone_clip, make_upload,
+from tests.helpers import (TUS, category_named, join, make_match, make_ready_video, make_standalone_clip, make_upload,
                            make_user, mark_periods, tus_metadata)
 
 OTHER_WORKSPACE_ID = 2
@@ -151,12 +151,6 @@ DECLARED_IDS = {
 # Content
 
 
-def _move(db, user, workspace_id: int) -> None:
-    db.execute(delete(WorkspaceMember).where(WorkspaceMember.user_id == user.id))
-    db.add(WorkspaceMember(workspace_id=workspace_id, user_id=user.id, status="active"))
-    db.commit()
-
-
 def _file(key: str, content: bytes) -> str:
     with storage.open_write(key) as fh:
         fh.write(content)
@@ -181,7 +175,7 @@ def build_world(db, workspace_id: int, tag: str) -> SimpleNamespace:
     """One workspace's content of every kind, all of it owned by one account with every non-admin role."""
     def account(kind, *roles):
         user = make_user(db, roles, email=f"{kind}-{tag}@example.com", name=f"{kind.title()} {tag.upper()}")
-        _move(db, user, workspace_id)
+        join(db, user, workspace_id)
         return user
 
     owner = account("owner", "coach", "referee")
@@ -515,9 +509,9 @@ def test_a_foreign_object_looks_missing(worlds, key, case):
         assert absent.status_code == case.hidden, absent.text
 
     assert_hidden(stranger)
-    _move(db, theirs.owner, DEFAULT_WORKSPACE_ID)
+    join(db, theirs.owner, DEFAULT_WORKSPACE_ID)
     assert_hidden(owner)
-    _move(db, theirs.owner, theirs.workspace_id)
+    join(db, theirs.owner, theirs.workspace_id)
     r = _call(owner, method, path, case, theirs.ids)
     assert r.status_code == case.status, f"a member must get {case.status}: {r.status_code} {r.text}"
 
@@ -718,7 +712,7 @@ def test_the_socket_closes_when_the_membership_ends(worlds, monkeypatch):
     monkeypatch.setattr(watch, "SESSION_RECHECK_SECONDS", 0.05)
     with _connect(login_client(worlds.db, worlds.b.owner), worlds.b.ids["room"]) as ws:
         assert ws.receive_json()["type"] == "welcome"
-        _move(worlds.db, worlds.b.owner, DEFAULT_WORKSPACE_ID)
+        join(worlds.db, worlds.b.owner, DEFAULT_WORKSPACE_ID)
         with pytest.raises(WebSocketDisconnect) as closed:
             # A receive with nothing to read blocks for good, so every turn sends something to read.
             for _ in range(100):

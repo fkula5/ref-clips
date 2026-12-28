@@ -3,13 +3,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app import (accounts, activity, audit, audit_log, categories, config, disk, leagues, permissions, retention, services,
                  sheet_elements, tags, uploads, workspaces)
 from app.auth import require
 from app.db import get_db
-from app.loaders import current_workspace
+from app.loaders import creation_workspace, current_workspace
 from app.models import USER_ROLES, VIDEO_STATUSES, Category, League, SheetElement, Tag, User, Video
 from app.pagination import parse_page
 from app.textutil import format_clock
@@ -73,10 +73,18 @@ def _invite_url(request: Request, token: str) -> str:
     return f"{base}/set-password/{token}"
 
 
-def _users_page(db: Session):
-    users = db.scalars(select(User).order_by(User.is_active.desc(), User.name)).all()
+def _editable_roles(user: User, workspace_id: int) -> list[str]:
+    """What "Zapisz role" writes: the global admin role and the roles stored in the administrator's workspace."""
+    member = user.membership(workspace_id)
+    return sorted(({"admin"} if user.is_admin else set()) | (member.roles if member else set()))
+
+
+def _users_page(db: Session, workspace_id: int):
+    users = db.scalars(select(User).options(selectinload(User.member_rows))
+                       .order_by(User.is_active.desc(), User.name)).all()
     return _json({
-        "items": [{"id": user.id, "name": user.name, "email": user.email, "roles": sorted(user.roles),
+        "items": [{"id": user.id, "name": user.name, "email": user.email,
+                   "roles": _editable_roles(user, workspace_id),
                    "active": user.is_active, "has_password": user.password_hash is not None} for user in users],
         "roles": [{"value": key, "label": label} for key, label in USER_ROLES.items()],
         "invite": None,
@@ -91,15 +99,17 @@ def _get_user(db: Session, user_id: int) -> User:
 
 
 @router.get("/users")
-def users_page(db: Session = Depends(get_db), _admin: User = admin_only):
-    return _users_page(db)
+def users_page(db: Session = Depends(get_db), _admin: User = admin_only,
+               workspace_id: int = Depends(creation_workspace)):
+    return _users_page(db, workspace_id)
 
 
 @router.post("/users")
 def create_user(request: Request, db: Session = Depends(get_db), admin: User = admin_only,
+                workspace_id: int = Depends(creation_workspace),
                 email: str = Form(""), name: str = Form(""), roles: list[str] = Form(default=[])):
     try:
-        user = accounts.create_user(db, email=email, name=name, roles=roles)
+        user = accounts.create_user(db, email=email, name=name, roles=roles, workspace_id=workspace_id)
     except accounts.AccountError as exc:
         db.rollback()
         raise HTTPException(422, str(exc)) from exc
@@ -109,10 +119,10 @@ def create_user(request: Request, db: Session = Depends(get_db), admin: User = a
 
 @router.post("/users/{user_id}/roles")
 def update_roles(user_id: int, db: Session = Depends(get_db), admin: User = admin_only,
-                 roles: list[str] = Form(default=[])):
+                 workspace_id: int = Depends(creation_workspace), roles: list[str] = Form(default=[])):
     user = _get_user(db, user_id)
     try:
-        accounts.update_roles(db, user, roles)
+        accounts.update_roles(db, user, roles, workspace_id=workspace_id)
     except accounts.AccountError as exc:
         db.rollback()
         raise HTTPException(422, str(exc)) from exc

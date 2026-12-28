@@ -79,7 +79,7 @@ def group_list(request: Request, db: Session = Depends(get_db),
     mark_seen(request, db, group_ids=[g.id for g in items])
     pinned = training_sets.pinned_sets(db, [g.id for g in items])
     return JSONResponse({
-        "can_create": permissions.can_create_group(user),
+        "can_create": permissions.can_create_group(user, workspace_id),
         "items": [{**_summary(g), "viewable": permissions.can_view_group(user, g),
                    "pinned": _pins(pinned.get(g.id, []))} for g in items],
     }, headers={"Cache-Control": "no-store"})
@@ -87,7 +87,7 @@ def group_list(request: Request, db: Session = Depends(get_db),
 
 @router.post("")
 def create_group(db: Session = Depends(get_db),
-                 user: User = require(permissions.can_create_group),
+                 user: User = require(permissions.can_create_group, creation_workspace),
                  workspace_id: int = Depends(creation_workspace),
                  name: str = Form(""), description: str = Form("")):
     try:

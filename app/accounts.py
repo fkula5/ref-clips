@@ -7,7 +7,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import config, security
-from app.models import USER_ROLES, AuthSession, Invite, LoginAttempt, User
+from app.models import DEFAULT_WORKSPACE_ID, USER_ROLES, AuthSession, Invite, LoginAttempt, User
 from app.timeutil import utcnow
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -167,10 +167,12 @@ def _clean_roles(roles) -> set[str]:
 
 def _active_admins_except(db: Session, user_id: int) -> int:
     admins = db.scalars(select(User).where(User.is_active.is_(True), User.id != user_id)).all()
-    return sum(1 for u in admins if "admin" in u.roles)
+    return sum(1 for u in admins if u.is_admin)
 
 
-def create_user(db: Session, *, email: str, name: str, roles, password: str | None = None) -> User:
+def create_user(db: Session, *, email: str, name: str, roles, workspace_id: int,
+                password: str | None = None) -> User:
+    """The account becomes a member of `workspace_id`, which is where its coach and referee roles apply."""
     email, name = normalize_email(email), " ".join(name.split())
     if not valid_email(email):
         raise AccountError("Podaj poprawny adres e-mail.")
@@ -178,8 +180,10 @@ def create_user(db: Session, *, email: str, name: str, roles, password: str | No
         raise AccountError("Podaj imię i nazwisko.")
     if db.scalar(select(User.id).where(User.email == email)) is not None:
         raise AccountError("Konto z tym adresem e-mail już istnieje.")
+    wanted = _clean_roles(roles)
     user = User(email=email, name=name[:100])
-    user.set_roles(_clean_roles(roles))
+    user.set_admin("admin" in wanted)
+    user.set_member_roles(workspace_id, wanted)
     if password is not None:
         user.password_hash = security.hash_password(password)
     db.add(user)
@@ -187,17 +191,25 @@ def create_user(db: Session, *, email: str, name: str, roles, password: str | No
     return user
 
 
-def update_roles(db: Session, user: User, roles) -> None:
+def update_roles(db: Session, user: User, roles, *, workspace_id: int) -> None:
+    """Admin is global; coach and referee are saved in the given workspace. A role change never adds an existing
+    account to a workspace.
+    """
     wanted = _clean_roles(roles)
-    if "admin" in user.roles and "admin" not in wanted and user.is_active \
+    if user.is_admin and "admin" not in wanted and user.is_active \
             and _active_admins_except(db, user.id) == 0:
         raise AccountError("Musi zostać co najmniej jeden aktywny administrator.")
-    user.set_roles(wanted)
+    if user.membership(workspace_id) is not None:
+        user.set_member_roles(workspace_id, wanted)
+    elif wanted - {"admin"}:
+        raise AccountError("To konto nie należy do tej organizacji, więc nie można nadać mu w niej roli "
+                           "szkoleniowca ani sędziego.")
+    user.set_admin("admin" in wanted)
     db.commit()
 
 
 def set_active(db: Session, user: User, active: bool) -> None:
-    if not active and "admin" in user.roles and user.is_active \
+    if not active and user.is_admin and user.is_active \
             and _active_admins_except(db, user.id) == 0:
         raise AccountError("Musi zostać co najmniej jeden aktywny administrator.")
     user.is_active = active
@@ -213,8 +225,9 @@ def ensure_admin(db: Session, *, email: str, name: str, password: str) -> tuple[
     email = normalize_email(email)
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
-        return create_user(db, email=email, name=name, roles=["admin"], password=password), True
-    user.set_roles(user.roles | {"admin"})
+        return create_user(db, email=email, name=name, roles=["admin"], password=password,
+                           workspace_id=DEFAULT_WORKSPACE_ID), True
+    user.set_admin(True)
     user.password_hash = security.hash_password(password)
     user.is_active = True
     db.commit()

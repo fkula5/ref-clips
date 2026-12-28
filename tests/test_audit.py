@@ -104,15 +104,16 @@ def test_unmatched_routes_are_not_recorded(client, anon_client, db):
 
 
 def test_denied_and_failed_requests_are_recorded_with_their_status(make_client, anon_client, db):
+    boss, admin_user = make_client("admin")
+    assert boss.post("/admin/leagues/999/delete", headers=JSON).status_code == 404
     coach, user = make_client("coach")
-    assert coach.post("/admin/leagues/999/delete", headers=JSON).status_code == 404
     assert coach.post("/admin/users", data={"name": "x", "email": "x@example.com"}, headers=JSON).status_code == 403
     ref, _ = make_client("referee")
     assert ref.post("/admin/retention/rejections/clear", headers=JSON).status_code == 403
     anon = TestClient(app)
     assert anon.post("/matches/1/delete", headers=JSON).status_code == 401
     got = [(e.action, e.status_code, e.user_id) for e in events(db)]
-    assert got == [("league.delete", 404, user.id), ("user.invite", 403, user.id),
+    assert got == [("league.delete", 404, admin_user.id), ("user.invite", 403, user.id),
                    ("rejection.clear", 403, got[2][2]), ("match.delete", 401, None)]
     assert events(db)[-1].user_label == ""
 

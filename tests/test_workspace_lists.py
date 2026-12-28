@@ -19,17 +19,10 @@ from app.models import (DEFAULT_WORKSPACE_ID, AuthSession, Clip, GroupMember, Ma
                         TrainingSetGroup, UploadSession, User, Workspace, WorkspaceMember)
 from app.timeutil import utcnow
 from app.workspaces import NO_WORKSPACE_MESSAGE
-from tests.helpers import TUS, category_named, make_user, tus_metadata
+from tests.helpers import TUS, category_named, give_roles, join, make_user, tus_metadata
 from tests.test_workspace_isolation import MISSING, OTHER_WORKSPACE_ID, ROUTES, Caller, build_world
 
 A, B = DEFAULT_WORKSPACE_ID, OTHER_WORKSPACE_ID
-
-
-def join(db, user, *workspace_ids) -> None:
-    """Makes the account an active member of exactly these workspaces."""
-    db.execute(delete(WorkspaceMember).where(WorkspaceMember.user_id == user.id))
-    db.add_all(WorkspaceMember(workspace_id=ws, user_id=user.id, status="active") for ws in workspace_ids)
-    db.commit()
 
 
 def select_workspace(db, user, workspace_id: int | None) -> None:
@@ -75,6 +68,17 @@ def w(db, monkeypatch):
 
 def show(w, world) -> None:
     select_workspace(w.db, w.dual, world.workspace_id)
+
+
+def dictionary_manager(w, world):
+    """A client of the global administrator looking at `world`; the dictionaries are theirs alone."""
+    client = Caller(w.db, w.admin).main
+
+    def look_at(other) -> None:
+        select_workspace(w.db, w.admin, other.workspace_id)
+
+    look_at(world)
+    return client, look_at
 
 
 def get(client, url, **params) -> dict:
@@ -442,22 +446,22 @@ def test_dictionary_counts_show_the_current_workspace(w):
     db.get(Clip, w.b.ids["clip"]).tags.append(tag)
     db.commit()
     element = db.scalars(select(SheetRow.element_id).limit(1)).one()
-    show(w, w.a)
+    client, look_at = dictionary_manager(w, w.a)
 
     def row(url, key, value):
-        return next(item for item in get(w.client, url)["items"] if item[key] == value)
+        return next(item for item in get(client, url)["items"] if item[key] == value)
 
     tagged = row("/admin/tags", "id", tag.id)
     assert (tagged["used"], tagged["used_elsewhere"]) == (0, True)
     for url, key, value in (("/admin/categories", "name", "kroki"), ("/admin/leagues", "name", "II liga"),
                             ("/admin/sheet-elements", "id", element)):
         here = row(url, key, value)
-        show(w, w.b)
+        look_at(w.b)
         there = row(url, key, value)
-        show(w, w.a)
+        look_at(w.a)
         assert here["used"] == there["used"] > 0, url  # both worlds are built alike
         assert here["used_elsewhere"] and there["used_elsewhere"], url
-    show(w, w.b)
+    look_at(w.b)
     tagged = row("/admin/tags", "id", tag.id)
     assert (tagged["used"], tagged["used_elsewhere"]) == (1, False)
 
@@ -468,9 +472,9 @@ def test_dictionary_counts_show_the_current_workspace(w):
 def test_a_dictionary_entry_used_elsewhere_cannot_be_deleted(w, url, lookup):
     """The guard counts everywhere, and its message gives away no number of another workspace."""
     key, value = lookup
-    show(w, w.a)
-    entry = next(item for item in get(w.client, url)["items"] if item[key] == value)
-    r = w.client.post(f"{url}/{entry['id']}/delete")
+    client, _ = dictionary_manager(w, w.a)
+    entry = next(item for item in get(client, url)["items"] if item[key] == value)
+    r = client.post(f"{url}/{entry['id']}/delete")
     assert r.status_code == 409 and "w innej organizacji" in r.json()["detail"], r.text
     assert not any(ch.isdigit() for ch in r.json()["detail"])
 
@@ -481,8 +485,8 @@ def test_deleting_a_tag_does_not_give_away_the_count_of_another_workspace(w):
     w.db.commit()
     w.db.get(Clip, w.b.ids["clip"]).tags.append(tag)
     w.db.commit()
-    show(w, w.a)
-    notice = w.client.post(f"/admin/tags/{tag.id}/delete").json()["notice"]
+    client, _ = dictionary_manager(w, w.a)
+    notice = client.post(f"/admin/tags/{tag.id}/delete").json()["notice"]
     assert "zdjęty z klipów: 0" in notice and "w innych organizacjach" in notice
 
 
@@ -739,7 +743,7 @@ def test_nothing_is_created_without_a_workspace(w, name):
     r = call(w, w.client)
     assert (r.status_code, r.json()["detail"]) == (403, NO_WORKSPACE_MESSAGE)
     assert set(w.db.scalars(select(model.id))) == before
-    join(w.db, w.dual, A)
+    join(w.db, w.dual, A, roles=["coach", "referee"])
     assert call(w, w.client).status_code in (200, 201)
 
 
@@ -808,9 +812,7 @@ def test_every_get_route_is_classified():
 
 
 def test_an_administrator_is_listed_as_a_referee_only_with_a_membership(w):
-    w.admin.set_roles(["admin", "referee"])
-    w.db.commit()
     viewer = user_named(w.db, w.a, "owner")
     assert referee_profile.referee_or_none(w.db, viewer, w.admin.id, A) is None
-    join(w.db, w.admin, A)
+    join(w.db, w.admin, A, roles=["referee"])
     assert referee_profile.referee_or_none(w.db, viewer, w.admin.id, A) is not None

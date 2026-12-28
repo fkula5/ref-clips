@@ -273,7 +273,7 @@ def test_admin_role_change_leaving_no_admin_is_rejected(admin, db):
     r = admin[0].post(f"/admin/users/{admin_user.id}/roles", data={"roles": ["coach"]}, headers=JSON)
     assert r.status_code == 422 and "co najmniej jeden aktywny administrator" in r.json()["detail"]
     db.expire_all()
-    assert "admin" in db.get(User, admin_user.id).roles and other.roles == {"coach"}
+    assert db.get(User, admin_user.id).is_admin and other.roles_in(1) == {"coach"}
 
 
 # The pages the Vue shell answers never reach the server's error page, so these use addresses it leaves alone.

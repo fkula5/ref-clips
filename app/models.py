@@ -7,8 +7,7 @@ import datetime as dt
 from datetime import datetime
 
 from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey,
-                        ForeignKeyConstraint, Index, Integer, String, Table, Text, UniqueConstraint, delete, event,
-                        func, insert, literal, select)
+                        ForeignKeyConstraint, Index, Integer, String, Table, Text, UniqueConstraint, event, func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -70,18 +69,54 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
-    role_rows: Mapped[list[UserRole]] = relationship(
-        cascade="all, delete-orphan", lazy="selectin", order_by="UserRole.role")
+    role_rows: Mapped[list[UserRole]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    member_rows: Mapped[list[WorkspaceMember]] = relationship(cascade="all, delete-orphan")
+    coordinated: Mapped[list[Workspace]] = relationship(viewonly=True)
+
+    # There is deliberately no `roles` attribute: coach and referee exist only in a workspace, so every check has to
+    # say in which one.
 
     @property
-    def roles(self) -> set[str]:
-        return {r.role for r in self.role_rows}
+    def is_admin(self) -> bool:
+        return any(r.role == "admin" for r in self.role_rows)
 
-    def set_roles(self, roles) -> None:
-        wanted = set(roles)
-        self.role_rows = [r for r in self.role_rows if r.role in wanted]
-        have = {r.role for r in self.role_rows}
-        self.role_rows.extend(UserRole(role=r) for r in sorted(wanted - have))
+    def set_admin(self, admin: bool) -> None:
+        if not admin:
+            self.role_rows = [r for r in self.role_rows if r.role != "admin"]
+        elif not self.is_admin:
+            self.role_rows.append(UserRole(role="admin"))
+
+    def membership(self, workspace_id: int | None) -> WorkspaceMember | None:
+        return next((m for m in self.member_rows if m.workspace_id == workspace_id), None)
+
+    def roles_in(self, workspace_id: int | None) -> set[str]:
+        """What the account may act as in the workspace: the global admin role, plus the coach and referee roles of
+        an active membership there. The coordinator counts as a coach.
+        """
+        roles = {"admin"} if self.is_admin else set()
+        member = self.membership(workspace_id)
+        if member is not None and member.status == "active":
+            roles |= member.roles
+            if any(w.id == workspace_id for w in self.coordinated):
+                roles.add("coach")
+        return roles
+
+    def roles_anywhere(self) -> set[str]:
+        """Only for what spans workspaces, such as the e-mail digest; never to decide about one object."""
+        return self.roles_in(None).union(*(self.roles_in(m.workspace_id) for m in self.member_rows))
+
+    def set_member_roles(self, workspace_id: int, roles) -> None:
+        """Replaces the coach and referee roles held in the workspace, making the account an active member first if
+        it is not one. Other role names are ignored.
+        """
+        member = self.membership(workspace_id)
+        if member is None:
+            member = WorkspaceMember(workspace_id=workspace_id, status="active")
+            self.member_rows.append(member)
+        wanted = set(roles) & set(WORKSPACE_ROLES)
+        added = sorted(wanted - member.roles)
+        member.role_rows = [r for r in member.role_rows if r.role in wanted]
+        member.role_rows.extend(WorkspaceMemberRole(role=r) for r in added)
 
 
 class UserRole(Base):
@@ -111,6 +146,12 @@ class WorkspaceMember(Base):
     status: Mapped[str] = mapped_column(String(10))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
+    role_rows: Mapped[list[WorkspaceMemberRole]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+    @property
+    def roles(self) -> set[str]:
+        return {r.role for r in self.role_rows}
+
 
 class WorkspaceMemberRole(Base):
     __tablename__ = "workspace_member_roles"
@@ -129,31 +170,6 @@ class WorkspaceMemberRole(Base):
 @event.listens_for(Workspace.__table__, "after_create")
 def _create_default_workspace(table, connection, **_kwargs) -> None:
     connection.execute(table.insert().values(id=DEFAULT_WORKSPACE_ID, name=DEFAULT_WORKSPACE_NAME))
-
-
-# user_roles is still the source of truth. Mapper events mirror it into the default workspace whichever code
-# path made the change; bulk insert()/delete() statements would bypass them.
-@event.listens_for(User, "after_insert")
-def _join_default_workspace(_mapper, connection, user: User) -> None:
-    connection.execute(insert(WorkspaceMember).values(
-        workspace_id=DEFAULT_WORKSPACE_ID, user_id=user.id, status="active"))
-
-
-@event.listens_for(UserRole, "after_insert")
-def _add_workspace_role(_mapper, connection, row: UserRole) -> None:
-    if row.role not in WORKSPACE_ROLES:
-        return
-    # Selected from the membership so that a role change can never add an account to the workspace.
-    membership = select(WorkspaceMember.workspace_id, WorkspaceMember.user_id, literal(row.role)).where(
-        WorkspaceMember.workspace_id == DEFAULT_WORKSPACE_ID, WorkspaceMember.user_id == row.user_id)
-    connection.execute(insert(WorkspaceMemberRole).from_select(["workspace_id", "user_id", "role"], membership))
-
-
-@event.listens_for(UserRole, "after_delete")
-def _remove_workspace_role(_mapper, connection, row: UserRole) -> None:
-    connection.execute(delete(WorkspaceMemberRole).where(
-        WorkspaceMemberRole.workspace_id == DEFAULT_WORKSPACE_ID,
-        WorkspaceMemberRole.user_id == row.user_id, WorkspaceMemberRole.role == row.role))
 
 
 class AuthSession(Base):

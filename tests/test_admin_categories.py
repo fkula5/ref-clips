@@ -266,15 +266,12 @@ def test_roles_without_admin_areas_get_403_on_every_admin_route(make_client, db)
             assert r.status_code == 403, (roles, method, path, r.status_code)
 
 
-def test_coach_gets_403_on_users_and_retention_but_not_on_dictionaries(make_client, db):
+def test_coach_gets_403_on_every_admin_route(make_client, db):
     for roles in (("coach",), ("coach", "referee")):
         client, _ = make_client(*roles)
-        for method, path in ADMIN_ONLY_ROUTES:
+        for method, path in ADMIN_ROUTES:
             r = getattr(client, method)(path, headers=JSON, follow_redirects=False)
             assert r.status_code == 403, (roles, method, path, r.status_code)
-        for method, path in DICTIONARY_ROUTES:
-            r = getattr(client, method)(path, headers=JSON, follow_redirects=False)
-            assert r.status_code != 403, (roles, method, path, r.status_code)
 
 
 def test_admin_post_routes_require_csrf_token(admin, db):

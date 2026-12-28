@@ -8,7 +8,7 @@ from sqlalchemy import event, select
 from app import config, groups, match_list, notify
 from app.db import engine
 from app.models import Clip, GroupMember, Notification, Rating, TrainingGroup, User, Video
-from tests.helpers import JSON, make_match, make_ready_video, make_user
+from tests.helpers import JSON, give_roles, make_match, make_ready_video, make_user
 
 NOW = datetime(2026, 11, 11, 12, 0)
 
@@ -369,7 +369,7 @@ def test_a_coach_who_removes_themself_leaves_the_group(w):
 
 def test_an_admin_who_is_also_a_coach_stays_on_the_group_after_removing_themself(w, db):
     user = w.u["admin"]
-    user.set_roles(["admin", "coach"])
+    give_roles(user, ["admin", "coach"])
     db.commit()
     post(w, "admin", f"/groups/{w.g.id}/coaches", user_id=str(user.id))
     r = post(w, "admin", f"/groups/{w.g.id}/coaches/{user.id}/remove")

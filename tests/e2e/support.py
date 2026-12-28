@@ -23,7 +23,7 @@ from sqlalchemy import create_engine, delete, event, select
 from sqlalchemy.orm import sessionmaker
 
 from app import accounts
-from app.models import Job, League, Match, MatchOfficial, User, Video
+from app.models import DEFAULT_WORKSPACE_ID, Job, League, Match, MatchOfficial, User, Video
 
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = "E2e-haslo-12345"
@@ -158,7 +158,8 @@ class Server:
                 if key == "admin":
                     user, _ = accounts.ensure_admin(db, email=email, name=name, password=PASSWORD)
                 else:
-                    user = accounts.create_user(db, email=email, name=name, roles=roles, password=PASSWORD)
+                    user = accounts.create_user(db, email=email, name=name, roles=roles, password=PASSWORD,
+                                                workspace_id=DEFAULT_WORKSPACE_ID)
                 self.users[key] = user.id
 
     def user_name(self, key: str) -> str:

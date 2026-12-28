@@ -1,5 +1,5 @@
-"""Every logged-in user views sets; every coach and admin edits every set (the check does not depend on the
-set), so each mutating route is `require(permissions.can_edit_set)`.
+"""Every member of a workspace views its sets; its coaches and admins edit every one of them, so each mutating
+route is `require(permissions.can_edit_set, get_training_set)`.
 """
 from __future__ import annotations
 
@@ -48,12 +48,12 @@ def set_list(request: Request, db: Session = Depends(get_db), user: User = requi
     rows, pager = training_sets.list_sets(db, workspace_id, parse_page(request.query_params.get("page")))
     return JSONResponse({
         "items": [{**_summary(row.training_set), "clips": row.clips} for row in rows],
-        "page": pager.page, "pages": pager.pages, "can_edit": permissions.can_edit_set(user),
+        "page": pager.page, "pages": pager.pages, "can_edit": permissions.can_create_set(user, workspace_id),
     }, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/sets")
-def create_set(db: Session = Depends(get_db), user: User = require(permissions.can_edit_set),
+def create_set(db: Session = Depends(get_db), user: User = require(permissions.can_create_set, creation_workspace),
                workspace_id: int = Depends(creation_workspace), name: str = Form(""), description: str = Form("")):
     try:
         training_set = training_sets.create_set(db, user, name, description, workspace_id)
@@ -69,7 +69,7 @@ def create_set(db: Session = Depends(get_db), user: User = require(permissions.c
 @router.get("/sets/{set_id}")
 def set_detail(db: Session = Depends(get_db),
                training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_view)):
-    editing = permissions.can_edit_set(user)
+    editing = permissions.can_edit_set(user, training_set)
     return JSONResponse({
         **_summary(training_set), "can_edit": editing,
         "items": [_item_data(item, training_set) for item in training_sets.items_of(db, training_set)],
@@ -91,7 +91,7 @@ def set_clip(request: Request, clip_id: int, db: Session = Depends(get_db),
         **_item_data(item, training_set), "set_id": training_set.id, "set_name": training_set.name,
         "index": index + 1, "total": len(items), "previous": items[index - 1].clip_id if index else None,
         "next": items[index + 1].clip_id if index + 1 < len(items) else None,
-        "can_edit": permissions.can_edit_set(user), "description": clip.description,
+        "can_edit": permissions.can_edit_set(user, training_set), "description": clip.description,
         "stream": f"/clips/{clip.id}/file?v={clip.clip_version}" if share.has_file(clip) else None,
     }, headers={"Cache-Control": "no-store"})
 
@@ -112,7 +112,8 @@ def set_clip_download(clip_id: int, db: Session = Depends(get_db),
 
 @router.post("/sets/{set_id}/edit")
 def update_set(db: Session = Depends(get_db),
-               training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set),
+               training_set: TrainingSet = Depends(get_training_set),
+               user: User = require(permissions.can_edit_set, get_training_set),
                name: str = Form(""), description: str = Form(""), show_names: str = Form("")):
     try:
         training_sets.update_set(db, training_set, name, description, show_names == "1")
@@ -124,14 +125,15 @@ def update_set(db: Session = Depends(get_db),
 
 @router.post("/sets/{set_id}/delete")
 def delete_set(db: Session = Depends(get_db), training_set: TrainingSet = Depends(get_training_set),
-               user: User = require(permissions.can_edit_set)):
+               user: User = require(permissions.can_edit_set, get_training_set)):
     training_sets.delete_set(db, training_set)
     return _result()
 
 
 @router.post("/sets/{set_id}/clips/{clip_id}/note")
 def save_note(clip_id: int, db: Session = Depends(get_db),
-              training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set),
+              training_set: TrainingSet = Depends(get_training_set),
+              user: User = require(permissions.can_edit_set, get_training_set),
               note: str = Form("")):
     try:
         training_sets.set_note(db, user, training_set, clip_id, note)
@@ -143,7 +145,8 @@ def save_note(clip_id: int, db: Session = Depends(get_db),
 
 @router.post("/sets/{set_id}/clips/{clip_id}/move")
 def move_clip(*, clip_id: int, db: Session = Depends(get_db),
-              training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set),
+              training_set: TrainingSet = Depends(get_training_set),
+              user: User = require(permissions.can_edit_set, get_training_set),
               direction: str = Form("")):
     try:
         training_sets.move_clip(db, user, training_set, clip_id, direction)
@@ -155,7 +158,8 @@ def move_clip(*, clip_id: int, db: Session = Depends(get_db),
 
 @router.post("/sets/{set_id}/clips/{clip_id}/remove")
 def remove_clip(*, clip_id: int, db: Session = Depends(get_db),
-                training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set)):
+                training_set: TrainingSet = Depends(get_training_set),
+                user: User = require(permissions.can_edit_set, get_training_set)):
     try:
         training_sets.remove_clip(db, user, training_set, clip_id)
     except SetError as exc:
@@ -166,7 +170,8 @@ def remove_clip(*, clip_id: int, db: Session = Depends(get_db),
 
 @router.post("/sets/{set_id}/groups")
 def pin_to_group(db: Session = Depends(get_db),
-                 training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set),
+                 training_set: TrainingSet = Depends(get_training_set),
+                 user: User = require(permissions.can_edit_set, get_training_set),
                  group_id: str = Form("")):
     try:
         training_sets.pin(db, user, training_set, group_id)
@@ -179,7 +184,7 @@ def pin_to_group(db: Session = Depends(get_db),
 @router.post("/sets/{set_id}/groups/{group_id}/unpin")
 def unpin_from_group(*, group_id: int, db: Session = Depends(get_db),
                      training_set: TrainingSet = Depends(get_training_set),
-                     user: User = require(permissions.can_edit_set)):
+                     user: User = require(permissions.can_edit_set, get_training_set)):
     try:
         training_sets.unpin(db, user, training_set, group_id)
     except SetError as exc:
@@ -190,7 +195,7 @@ def unpin_from_group(*, group_id: int, db: Session = Depends(get_db),
 
 @router.post("/clips/{clip_id}/sets")
 def add_clip_to_set(db: Session = Depends(get_db), clip: Clip = Depends(get_clip),
-                    user: User = require(permissions.can_edit_set),
+                    user: User = require(permissions.can_add_clip_to_set, get_clip),
                     set_id: str = Form(""), new_name: str = Form("")):
     try:
         training_set = training_sets.add_clip_to(db, user, clip, set_id, new_name)

@@ -238,7 +238,7 @@ def set_password(anon_client, link, password=PASSWORD, password2=None):
 def test_invite_is_single_use(admin, anon_client, db):
     link = invite_link(admin[0], name="Nowy Sędzia", email="Nowy@Example.com")
     user = db.scalar(select(User).where(User.email == "nowy@example.com"))
-    assert user.password_hash is None and user.roles == {"referee"}
+    assert user.password_hash is None and user.roles_in(1) == {"referee"}
     raw_token = link.rsplit("/", 1)[1]
     assert db.scalar(select(Invite)).token_hash == security.hash_token(raw_token) != raw_token
     page = anon_client.get(link_path(link), headers=JSON)
@@ -322,7 +322,7 @@ def test_create_admin_command(db, monkeypatch, anon_client):
     argv = ["--email", "Szef@Example.com", "--name", "Szef Admin", "--password", "bardzo-dlugie-haslo"]
     assert create_admin.main(argv) == 0
     user = db.scalar(select(User).where(User.email == "szef@example.com"))
-    assert user.roles == {"admin"} and user.is_active
+    assert user.roles_in(1) == {"admin"} and user.is_active
     assert api_login(anon_client, "szef@example.com", "bardzo-dlugie-haslo").status_code == 200
     assert create_admin.main([*argv[:-1], "inne-bardzo-dlugie-haslo"]) == 0
     db.expire_all()

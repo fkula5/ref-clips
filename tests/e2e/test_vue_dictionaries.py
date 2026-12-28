@@ -33,7 +33,7 @@ def rename(page, name: str, new_name: str, merge: bool = False) -> None:
     page.get_by_role("button", name="Zapisz", exact=True).click()
 
 
-def test_a_league_is_added_renamed_by_a_coach_and_the_match_form_offers_it(vue_ui):
+def test_a_league_is_added_renamed_and_the_match_form_offers_it(vue_ui):
     vue_ui.allow("status of 409")
     admin = vue_ui.page("admin")
     admin.goto("/admin/leagues")
@@ -44,14 +44,9 @@ def test_a_league_is_added_renamed_by_a_coach_and_the_match_form_offers_it(vue_u
     add_entry(admin, "liga panelowa")
     expect(admin.get_by_role("alert").filter(has_text="już istnieje")).to_be_visible()
 
-    coach = vue_ui.page("coach")
-    coach.goto("/admin/leagues")
-    expect(coach.get_by_role("tab", name="Ligi")).to_be_visible()
-    expect(coach.get_by_role("tab", name="Użytkownicy")).to_have_count(0)
-    expect(coach.get_by_role("tab", name="Retencja i dysk")).to_have_count(0)
-    rename(coach, "Liga Panelowa", "Liga Przemianowana")
-    expect(coach.get_by_role("status").filter(has_text="Zapisano ligę „Liga Przemianowana”")).to_be_visible()
-    expect(entry(coach, "Liga Panelowa")).to_have_count(0)
+    rename(admin, "Liga Panelowa", "Liga Przemianowana")
+    expect(admin.get_by_role("status").filter(has_text="Zapisano ligę „Liga Przemianowana”")).to_be_visible()
+    expect(entry(admin, "Liga Panelowa")).to_have_count(0)
 
     referee = vue_ui.page("referee")
     referee.goto("/matches/new")
@@ -66,8 +61,8 @@ def test_a_league_is_added_renamed_by_a_coach_and_the_match_form_offers_it(vue_u
     expect(referee).to_have_url(re.compile(r"/matches/\d+$"))
     expect(referee.get_by_text("Liga Przemianowana").first).to_be_visible()
 
-    coach.reload()  # the match uses it now: only deactivating is offered
-    used = entry(coach, "Liga Przemianowana")
+    admin.reload()  # the match uses it now: only deactivating is offered
+    used = entry(admin, "Liga Przemianowana")
     expect(used).to_contain_text("Mecze: 1")
     expect(used.get_by_role("button", name="Usuń")).to_have_count(0)
     expect(used.get_by_role("button", name="Dezaktywuj")).to_be_visible()
@@ -179,25 +174,22 @@ def test_a_category_is_added_with_aliases_deactivated_and_the_describe_form_lose
     expect(entry(admin, "Faul w ataku")).to_contain_text("Aktywna")
 
 
-def test_a_coach_edits_a_category_and_a_referee_has_no_administration(vue_ui):
+def test_an_admin_edits_a_category_and_nobody_else_has_administration(vue_ui):
     vue_ui.allow("status of 403")
-    coach = vue_ui.page("coach")
-    coach.goto("/matches")
-    coach.get_by_role("link", name="Administracja").first.click()
-    expect(coach).to_have_url(re.compile(r"/admin/categories$"))
-    expect(coach.get_by_role("tab", name="Kategorie")).to_be_visible()
-    expect(coach.get_by_role("tab", name="Elementy arkusza")).to_be_visible()
-    add_entry(coach, "Faul trenera")
-    expect(coach.get_by_role("status").filter(has_text="Dodano kategorię „Faul trenera”")).to_be_visible()
-    entry(coach, "Faul trenera").get_by_role("button", name="Edytuj").click()
-    coach.get_by_label("Nazwa", exact=True).fill("Faul trenera 2")
-    coach.get_by_role("button", name="Zapisz", exact=True).click()
-    expect(coach.get_by_role("status").filter(has_text="Zapisano kategorię „Faul trenera 2”")).to_be_visible()
-    expect(entry(coach, "Faul trenera 2")).to_have_count(1)
+    admin = vue_ui.page("admin")
+    admin.goto("/admin/categories")
+    add_entry(admin, "Faul z panelu")
+    expect(admin.get_by_role("status").filter(has_text="Dodano kategorię „Faul z panelu”")).to_be_visible()
+    entry(admin, "Faul z panelu").get_by_role("button", name="Edytuj").click()
+    admin.get_by_label("Nazwa", exact=True).fill("Faul z panelu 2")
+    admin.get_by_role("button", name="Zapisz", exact=True).click()
+    expect(admin.get_by_role("status").filter(has_text="Zapisano kategorię „Faul z panelu 2”")).to_be_visible()
+    expect(entry(admin, "Faul z panelu 2")).to_have_count(1)
 
-    referee = vue_ui.page("referee")
-    referee.goto("/matches")
-    expect(referee.get_by_role("link", name="Administracja")).to_have_count(0)
-    referee.goto("/admin/categories")
-    expect(referee.get_by_role("alert")).to_be_visible()
-    expect(referee.get_by_role("tab")).to_have_count(0)
+    for role in ("coach", "referee"):
+        page = vue_ui.page(role)
+        page.goto("/matches")
+        expect(page.get_by_role("link", name="Administracja")).to_have_count(0)
+        page.goto("/admin/categories")
+        expect(page.get_by_role("alert")).to_be_visible()
+        expect(page.get_by_role("tab")).to_have_count(0)

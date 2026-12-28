@@ -6,10 +6,10 @@ import pytest
 from sqlalchemy import select
 
 from app import audit, config, logfilter, permissions, share
-from app.models import Clip, Comment, ShareLink, Video
+from app.models import Clip, Comment, ShareLink, User, Video
 from app.storage import storage
 from app.timeutil import local, utcnow
-from tests.helpers import JSON, make_match, make_ready_video
+from tests.helpers import JSON, give_roles, make_match, make_ready_video
 from tests.test_audit import events
 
 CONTENT = bytes(range(256)) * 16
@@ -67,9 +67,13 @@ def test_anonymous_cannot_create_and_unknown_recording_is_404(world, anon_client
 
 
 def test_permission_function_follows_roles_and_match_relation(world):
-    users = {"admin": SimpleNamespace(id=900, is_active=True, roles={"admin"}),
-             "ref_roles_only": SimpleNamespace(id=901, is_active=True, roles={"referee"}),
-             "inactive": SimpleNamespace(id=world.coach_user.id, is_active=False, roles={"coach"})}
+    def account(user_id, role, *, active=True):
+        user = User(id=user_id, email=f"{user_id}@x.pl", name="U", is_active=active)
+        give_roles(user, [role])
+        return user
+
+    users = {"admin": account(900, "admin"), "ref_roles_only": account(901, "referee"),
+             "inactive": account(world.coach_user.id, "coach", active=False)}
     assert permissions.can_share_video(users["admin"], world.video)
     assert not permissions.can_share_video(users["ref_roles_only"], world.video)
     assert not permissions.can_share_video(users["inactive"], world.video)

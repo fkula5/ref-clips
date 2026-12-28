@@ -121,7 +121,7 @@ def test_vue_writes_use_existing_match_and_feedback_rules(db, make_client):
     referee, _ = make_client("referee")
     json = {"Accept": "application/json"}
     new_form = coach.get("/matches/new", headers=json).json()
-    assert new_form["can_manage_leagues"] is True
+    assert new_form["can_manage_leagues"] is False
     form = new_form["values"]
     response = coach.post("/matches", data=form, headers=json)
     assert response.status_code == 422
@@ -253,8 +253,7 @@ def test_session_and_admin_tell_the_vue_app_what_the_user_may_open(make_client):
     assert referee.get("/admin", headers=json).status_code == 403
     sections = [item["id"] for item in admin.get("/admin", headers=json).json()["sections"]]
     assert sections == ["users", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"]
-    assert [item["id"] for item in coach.get("/admin", headers=json).json()["sections"]] == [
-        "categories", "sheet-elements", "leagues", "tags"]
+    assert coach.get("/admin", headers=json).status_code == 403
 
 
 def test_admin_rejection_actions_answer_json_for_the_vue_app(db, client):

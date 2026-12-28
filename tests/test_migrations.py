@@ -716,7 +716,7 @@ def test_workspaces_migration_keeps_all_data_and_fills_the_default_workspace(tmp
     old_schema, old_rows = _schema_and_rows(engine, columns)
     assert all(old_rows[table] for table in WORKSPACE_SCOPED)
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "mvp0020")
     engine = create_engine(url)
     schema, rows = _schema_and_rows(engine, columns)
     for table, before in old_schema.items():
@@ -747,3 +747,79 @@ def test_workspaces_migration_keeps_all_data_and_fills_the_default_workspace(tmp
     command.upgrade(cfg, "head")
     with create_engine(url).connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM workspace_members")).scalar() == 5
+
+
+# What an installation between stages 1 and 4 can hold on top of the data above: rows that the mirroring missed, and
+# a second workspace (only possible by hand so far) whose roles user_roles knows nothing about.
+BEFORE_MEMBER_ROLES = [
+    # account 2: a role change that reached user_roles but not the membership, in both directions
+    "DELETE FROM workspace_member_roles WHERE user_id = 2",
+    "INSERT INTO workspace_member_roles VALUES (1, 2, 'referee')",
+    # account 3: no membership at all
+    "DELETE FROM workspace_members WHERE user_id = 3",
+    # account 6: in both workspaces, referee in the first and coach in the second
+    "INSERT INTO users (id, email, name, is_active) VALUES (6, 'two@b.pl', 'Two', 1)",
+    "INSERT INTO workspaces (id, name) VALUES (2, 'RC 2026/27')",
+    "INSERT INTO workspace_members (workspace_id, user_id, status) VALUES (1, 6, 'active'), (2, 6, 'active')",
+    "INSERT INTO workspace_member_roles VALUES (1, 6, 'referee'), (2, 6, 'coach')",
+    "INSERT INTO user_roles (user_id, role) VALUES (6, 'referee')",
+    # account 7: only in the second workspace
+    "INSERT INTO users (id, email, name, is_active) VALUES (7, 'other@b.pl', 'Other', 1)",
+    "INSERT INTO workspace_members (workspace_id, user_id, status) VALUES (2, 7, 'active')",
+    "INSERT INTO workspace_member_roles VALUES (2, 7, 'referee')",
+]
+
+
+def test_member_roles_migration_moves_coach_and_referee_to_the_memberships_and_back(tmp_path, foreign_keys_on):
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "mvp0019")
+    with create_engine(url).begin() as conn:
+        for statement in BEFORE_WORKSPACES:
+            conn.exec_driver_sql(statement)
+    command.upgrade(cfg, "mvp0020")
+    with create_engine(url).begin() as conn:
+        for statement in BEFORE_MEMBER_ROLES:
+            conn.exec_driver_sql(statement)
+
+    def rows(sql):
+        with create_engine(url).connect() as conn:
+            assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+            return [tuple(r) for r in conn.exec_driver_sql(sql)]
+
+    global_roles = "SELECT user_id, role FROM user_roles ORDER BY user_id, role"
+    member_roles = "SELECT workspace_id, user_id, role FROM workspace_member_roles ORDER BY 1, 2, 3"
+    members = "SELECT workspace_id, user_id, status FROM workspace_members ORDER BY 1, 2"
+    expected_members = [(1, n, "active") for n in (1, 2, 3, 4, 5, 6)] + [(2, 6, "active"), (2, 7, "active")]
+    expected_roles = [(1, 1, "coach"), (1, 1, "referee"), (1, 2, "coach"), (1, 3, "referee"), (1, 5, "coach"),
+                      (1, 5, "referee"), (1, 6, "referee"), (2, 6, "coach"), (2, 7, "referee")]
+
+    command.upgrade(cfg, "head")
+    assert rows(global_roles) == [(1, "admin"), (4, "admin")]
+    assert rows(members) == expected_members
+    assert rows(member_roles) == expected_roles
+    with create_engine(url).connect() as conn:
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+
+    command.downgrade(cfg, "mvp0020")
+    restored = [(1, "admin"), (1, "coach"), (1, "referee"), (2, "coach"), (3, "referee"), (4, "admin"), (5, "coach"),
+                (5, "referee"), (6, "coach"), (6, "referee"), (7, "referee")]
+    assert rows(global_roles) == restored
+    assert rows(member_roles) == expected_roles
+
+    command.upgrade(cfg, "head")  # the union from the downgrade must not spread roles between workspaces
+    assert rows(global_roles) == [(1, "admin"), (4, "admin")]
+    assert rows(member_roles) == expected_roles
+
+
+def test_member_roles_downgrade_does_not_turn_a_pending_role_into_a_global_one(tmp_path, foreign_keys_on):
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "head")
+    with create_engine(url).begin() as conn:
+        conn.exec_driver_sql("INSERT INTO users (id, email, name, is_active) VALUES (1, 'p@b.pl', 'P', 1)")
+        conn.exec_driver_sql("INSERT INTO workspace_members (workspace_id, user_id, status) VALUES (1, 1, 'pending')")
+        conn.exec_driver_sql("INSERT INTO workspace_member_roles VALUES (1, 1, 'referee')")
+    command.downgrade(cfg, "mvp0020")
+    with create_engine(url).connect() as conn:
+        assert conn.exec_driver_sql("SELECT * FROM user_roles").all() == []

@@ -7,13 +7,13 @@ too. The filters below take that id; None (an account without a membership) matc
 """
 from __future__ import annotations
 
-from sqlalchemy import or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.orm import Session
 
 from app import permissions
 from app.models import (DEFAULT_WORKSPACE_ID, AuthSession, Clip, Comment, Match, MatchScoresheet, Notification,
                         PeriodMark, Rating, SelfAssessment, ShareLink, Sheet, TrainingGroup, TrainingSet,
-                        UploadSession, User, Video, WorkspaceMember)
+                        UploadSession, User, Video, Workspace, WorkspaceMember, WorkspaceMemberRole)
 
 NO_WORKSPACE_MESSAGE = "Nie należysz do żadnej organizacji, więc nie możesz dodawać treści."
 
@@ -30,6 +30,17 @@ def member_ids(workspace_id: int | None):
     """
     return select(WorkspaceMember.user_id).where(
         WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.status == "active")
+
+
+def role_holder_ids(workspace_id: int | None, role: str):
+    """Subquery: the active members who hold the role there; the SQL twin of `User.roles_in`."""
+    holds = exists(select(WorkspaceMemberRole.role).where(
+        WorkspaceMemberRole.workspace_id == WorkspaceMember.workspace_id,
+        WorkspaceMemberRole.user_id == WorkspaceMember.user_id, WorkspaceMemberRole.role == role))
+    if role == permissions.COACH:
+        holds = or_(holds, exists(select(Workspace.id).where(
+            Workspace.id == WorkspaceMember.workspace_id, Workspace.coordinator_id == WorkspaceMember.user_id)))
+    return member_ids(workspace_id).where(holds)
 
 
 def is_listed(db: Session, user_id: int, workspace_id: int | None) -> bool:
@@ -53,13 +64,13 @@ def current(db: Session, user: User, session: AuthSession) -> int | None:
     if session.workspace_id is not None and is_member(db, user, session.workspace_id):
         return session.workspace_id
     first = db.scalar(memberships(user.id).order_by(WorkspaceMember.workspace_id).limit(1))
-    if first is None and permissions.ADMIN in user.roles:
+    if first is None and user.is_admin:
         return DEFAULT_WORKSPACE_ID
     return first
 
 
 def is_member(db: Session, user: User, workspace_id: int) -> bool:
-    if permissions.ADMIN in user.roles:
+    if user.is_admin:
         return True
     membership = db.get(WorkspaceMember, (workspace_id, user.id))
     return membership is not None and membership.status == "active"
@@ -100,7 +111,7 @@ def workspace_of(db: Session, obj) -> int:
 
 
 def can_access(db: Session, user: User, obj) -> bool:
-    if permissions.ADMIN in user.roles:
+    if user.is_admin:
         return True
     found = _workspaces_of(db, obj)
     if not found:  # a share link whose clips are all gone: only its creator still has business with it

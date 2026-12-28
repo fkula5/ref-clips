@@ -6,7 +6,7 @@ import pytest
 from playwright.sync_api import expect
 
 from app import accounts
-from app.models import User
+from app.models import DEFAULT_WORKSPACE_ID, User
 from tests.e2e.support import overflow
 
 counter = itertools.count(1)
@@ -14,14 +14,15 @@ counter = itertools.count(1)
 
 def make_user(vue_server, name: str, email: str) -> int:
     with vue_server.db() as db:
-        user = accounts.create_user(db, email=email, name=name, roles=["referee"], password=None)
+        user = accounts.create_user(db, email=email, name=name, roles=["referee"], password=None,
+                                    workspace_id=DEFAULT_WORKSPACE_ID)
         db.commit()
         return user.id
 
 
 def roles_of(vue_server, user_id: int) -> set[str]:
     with vue_server.db() as db:
-        return set(db.get(User, user_id).roles)
+        return db.get(User, user_id).roles_in(DEFAULT_WORKSPACE_ID)
 
 
 @pytest.mark.parametrize("mobile", [False, True], ids=["desktop", "phone"])

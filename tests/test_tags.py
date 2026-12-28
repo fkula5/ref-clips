@@ -94,8 +94,8 @@ def tab_items(w, who="admin"):
     return w.c[who].get("/admin/tags", headers=JSON).json()["items"]
 
 
-@pytest.mark.parametrize("who", ["author", "crew", "outsider"])
-def test_referees_get_403_everywhere_on_the_tab(w, who):
+@pytest.mark.parametrize("who", ["author", "crew", "outsider", "coach"])
+def test_only_an_administrator_opens_and_changes_the_tab(w, who):
     tag = w.tag()
     assert w.c[who].get("/admin/tags", headers=JSON).status_code == 403
     assert w.c[who].post("/admin/tags", data={"code": "XX", "name": "Nowy"}, headers=JSON).status_code == 403
@@ -107,16 +107,16 @@ def test_referees_get_403_everywhere_on_the_tab(w, who):
     assert [(t.code, t.name) for t in tags.ordered(w.db)] == [("DW", "Double whistle")]
 
 
-def test_the_admin_home_is_only_for_coaches_and_admins(w):
+def test_the_admin_home_is_only_for_admins(w):
     from app import permissions
-    assert permissions.admin_home_url(w.u["author"]) is None
-    for who in ("admin", "coach"):
-        assert "tags" in [s["id"] for s in w.c[who].get("/admin", headers=JSON).json()["sections"]]
-    assert w.c["author"].get("/admin", headers=JSON).status_code == 403
+    assert permissions.admin_home_url(w.u["author"]) is None and permissions.admin_home_url(w.u["coach"]) is None
+    assert "tags" in [s["id"] for s in w.c["admin"].get("/admin", headers=JSON).json()["sections"]]
+    for who in ("author", "coach"):
+        assert w.c[who].get("/admin", headers=JSON).status_code == 403
 
 
 def test_create_trims_uppercases_and_appends(w):
-    r = w.c["coach"].post("/admin/tags", headers=JSON,
+    r = w.c["admin"].post("/admin/tags", headers=JSON,
                           data={"code": " dw ", "name": "  Double   whistle ", "description": " Dwa gwizdki "})
     assert r.status_code == 200 and r.json()["notice"] == "Dodano tag DW — Double whistle."
     w.c["admin"].post("/admin/tags", data={"code": "HD", "name": "Help defender"}, headers=JSON)
@@ -151,7 +151,7 @@ def test_hyphen_and_digits_are_allowed(w):
 def test_rename_propagates_to_clips_and_checks_uniqueness(w):
     dw, hd = w.tag("DW"), w.tag("HD", "Help defender")
     clip = tagged(w, w.clip(), dw)
-    r = w.c["coach"].post(f"/admin/tags/{dw.id}/update", headers=JSON,
+    r = w.c["admin"].post(f"/admin/tags/{dw.id}/update", headers=JSON,
                           data={"code": "dw2", "name": "Podwójny gwizdek", "description": "d"})
     assert r.status_code == 200 and r.json()["notice"] == "Zapisano tag DW2."
     w.db.expire_all()
@@ -159,11 +159,11 @@ def test_rename_propagates_to_clips_and_checks_uniqueness(w):
     assert codes(clip) == ["DW2"] and clip.tags[0].name == "Podwójny gwizdek"
     shown = w.c["coach"].get(f"{API}/clips/{clip.id}").json()["tags"]
     assert shown == [{"id": dw.id, "code": "DW2", "name": "Podwójny gwizdek"}]
-    r = w.c["coach"].post(f"/admin/tags/{dw.id}/update", data={"code": "hd", "name": "X"}, headers=JSON)
+    r = w.c["admin"].post(f"/admin/tags/{dw.id}/update", data={"code": "hd", "name": "X"}, headers=JSON)
     assert r.status_code == 409 and "już istnieje" in r.json()["detail"]
-    assert w.c["coach"].post(f"/admin/tags/{hd.id}/update", data={"code": "Hd", "name": "Help"},
+    assert w.c["admin"].post(f"/admin/tags/{hd.id}/update", data={"code": "Hd", "name": "Help"},
                              headers=JSON).status_code == 200  # own code
-    assert w.c["coach"].post("/admin/tags/9999/update", data={"code": "Q", "name": "Q"}, headers=JSON).status_code == 404
+    assert w.c["admin"].post("/admin/tags/9999/update", data={"code": "Q", "name": "Q"}, headers=JSON).status_code == 404
 
 
 def test_move_swaps_neighbours_and_stops_at_the_ends(w):

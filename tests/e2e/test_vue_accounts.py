@@ -9,6 +9,7 @@ import pytest
 from playwright.sync_api import expect
 
 from app import accounts
+from app.models import DEFAULT_WORKSPACE_ID
 from tests.e2e.conftest import vue_login
 from tests.e2e.support import PASSWORD, USERS, wait_until
 
@@ -102,7 +103,8 @@ def test_an_unknown_address_gets_the_neutral_message_and_no_mail(vue_ui, vue_ser
 def test_mailed_link_sets_a_new_password_and_it_works_once(vue_ui, vue_server):
     email = "zapomniane@example.com"
     with vue_server.db() as db:
-        accounts.create_user(db, email=email, name="Zofia Zapominalska", roles=["referee"], password=PASSWORD)
+        accounts.create_user(db, email=email, name="Zofia Zapominalska", roles=["referee"], password=PASSWORD,
+                             workspace_id=DEFAULT_WORKSPACE_ID)
     before = len(vue_server.outbox())
     page = vue_ui.page()
     page.goto("/auth/reset")

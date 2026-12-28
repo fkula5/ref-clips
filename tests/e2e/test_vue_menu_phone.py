@@ -1,5 +1,5 @@
-"""The header on a phone and on a desktop in the Vue interface: the menu button, the keyboard, closing, the way coaches
-reach the dictionaries (the menu part of the removed test_mobile.py)."""
+"""The header on a phone and on a desktop in the Vue interface: the menu button, the keyboard, closing, the way an admin
+reaches the dictionaries (the menu part of the removed test_mobile.py)."""
 import re
 
 from playwright.sync_api import Page, expect
@@ -43,13 +43,12 @@ def test_the_phone_header_collapses_into_a_menu(vue_ui):
     expect(menu(page)).to_have_count(0)
 
 
-def test_a_coach_reaches_the_dictionaries_from_the_phone_menu(vue_ui):
-    page = vue_ui.page("coach", mobile=True, viewport={"width": 375, "height": 800})
+def test_an_admin_reaches_the_dictionaries_from_the_phone_menu(vue_ui):
+    page = vue_ui.page("admin", mobile=True, viewport={"width": 375, "height": 800})
     page.goto("/matches")
     opener(page).tap()
     menu(page).get_by_role("link", name="Administracja").tap()
     expect(page).to_have_url(re.compile(r"/admin"))
-    expect(page.get_by_role("tab", name="Użytkownicy")).to_have_count(0)  # coaches have the dictionaries only
     for path in ("/admin/categories", "/admin/sheet-elements", "/admin/leagues"):
         page.goto(path)
         page.wait_for_load_state("networkidle")

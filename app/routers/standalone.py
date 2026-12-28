@@ -22,7 +22,8 @@ def default_values(user: User, referee_ids: set[int]) -> dict:
 
 
 @router.get("/clips/new")
-def new_standalone_clip(db: Session = Depends(get_db), user: User = require(permissions.can_add_standalone_clip),
+def new_standalone_clip(db: Session = Depends(get_db),
+                        user: User = require(permissions.can_add_standalone_clip, creation_workspace),
                         workspace_id: int = Depends(creation_workspace)):
     referees = services.referee_candidates(db, workspace_id)
     return JSONResponse({

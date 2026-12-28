@@ -6,11 +6,12 @@ from sqlalchemy.orm import Session
 
 from app import (
     accounts, audit, auth, clip_list, config, feedback, groups, leagues, match_list, permissions, retention,
-    scoresheets, security, self_assessments, services, share, sheets, standalone, tags, training_sets,
+    scoresheets, security, self_assessments, services, share, sheets, standalone, tags, training_sets, workspaces,
 )
 from app.db import get_db
 from app.loaders import current_workspace, get_clip, get_match
-from app.models import CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, Clip, Match, User, Video
+from app.models import (CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, AuthSession, Clip, Match, User,
+                        Video)
 from app.routers.auth import THROTTLE_MESSAGE
 from app.routers.clips import convert_percent
 from app.routers.describe import cut_problem, editor_data, tag_data
@@ -24,12 +25,15 @@ public_router = APIRouter(prefix="/api/frontend", dependencies=auth.PUBLIC)
 router = APIRouter(prefix="/api/frontend", dependencies=auth.PROTECTED)
 
 
-def user_data(user: User) -> dict:
+def user_data(db: Session, user: User, session: AuthSession) -> dict:
+    """Roles and the menu flags are those of the session's current workspace."""
+    workspace_id = workspaces.current(db, user, session)
     return {"id": user.id, "name": user.name, "email": user.email,
-            "roles": sorted(user.roles), "can_create_match": permissions.can_create_match(user),
+            "roles": sorted(user.roles_in(workspace_id)),
+            "can_create_match": permissions.can_create_match(user, workspace_id),
             "can_access_admin": permissions.can_access_admin(user),
-            "can_see_self_assessments": permissions.can_see_self_assessments(user),
-            "can_add_standalone_clip": permissions.can_add_standalone_clip(user)}
+            "can_see_self_assessments": permissions.can_see_self_assessments(user, workspace_id),
+            "can_add_standalone_clip": permissions.can_add_standalone_clip(user, workspace_id)}
 
 
 def match_data(match: Match, state: services.MatchState) -> dict:
@@ -132,14 +136,15 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
         "sharing": sharing,
         "set_choices": [{
             "id": choice.id, "name": choice.name, "has_clip": choice.has_clip,
-        } for choice in training_sets.choices_for(db, clip)] if playable and permissions.can_edit_set(user) else None,
+        } for choice in training_sets.choices_for(db, clip)]
+        if playable and permissions.can_add_clip_to_set(user, clip) else None,
         "cut_error": problem["message"] if problem else None,
         "can_recut": bool(problem and problem["can_recut"] and permissions.can_manage_clips(user, clip.match)),
         "can_delete": permissions.can_delete_clip(user, clip),
         "pending": clip.status in ("new", "queued"),
         "adjust": {"start": start, "end": end, "time": clip.time_sec, "video_id": video.id, "fps": video.fps or 25}
         if config.ENABLE_V2_FEATURES and full_recording and permissions.can_manage_clips(user, clip.match) else None,
-        "can_rate": permissions.can_rate(user),
+        "can_rate": permissions.can_rate(user, clip),
         "verdicts": [{"value": key, "label": label} for key, label in RATING_VERDICTS.items()],
         "unavailable": clip.status == "cut" and not playable,
         "stream_url": f"/clips/{clip.id}/file?v={clip.clip_version}" if playable else None,
@@ -186,16 +191,17 @@ def login(request: Request, db: Session = Depends(get_db),
     accounts.end_session(db, request.cookies.get(config.SESSION_COOKIE))
     token = accounts.create_session(db, user)
     session = accounts.get_session(db, token)
-    response = JSONResponse({"user": user_data(user), "csrf_token": session.csrf_token},
+    response = JSONResponse({"user": user_data(db, user, session), "csrf_token": session.csrf_token},
                             headers={"Cache-Control": "no-store"})
     auth.set_session_cookie(response, token)
     return response
 
 
 @router.get("/session")
-def session(request: Request, response: Response, user: User = Depends(auth.current_user)):
+def session(request: Request, response: Response, db: Session = Depends(get_db),
+            user: User = Depends(auth.current_user)):
     response.headers["Cache-Control"] = "no-store"
-    return {"user": user_data(user), "csrf_token": request.state.session.csrf_token}
+    return {"user": user_data(db, user, request.state.session), "csrf_token": request.state.session.csrf_token}
 
 
 @router.post("/logout")
@@ -274,7 +280,8 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
         "pending": (any(v.status in ("uploading", "queued", "processing") for v in match.videos)
                     or any(clip.status in ("new", "queued") for clip in clips)),
         "documents": {
-            "can_start_sheet": permissions.can_create_sheet(user) and not any(s.coach_id == user.id for s in match.sheets),
+            "can_start_sheet": permissions.can_create_sheet(user, match)
+                               and not any(s.coach_id == user.id for s in match.sheets),
             "can_start_assessment": permissions.can_fill_self_assessment(user, match) and not self_assessments.own_in(match, user),
             "sheets": [{"id": s.id, "author": s.coach.name, "published": s.is_published,
                         "can_edit": permissions.can_edit_sheet(user, s)} for s in sheets.visible_to(user, match)],

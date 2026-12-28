@@ -28,18 +28,16 @@ def test_log_tabs_are_for_administrators_only(make_client, anon_client, path):
 
 
 def test_admin_home_lists_the_tabs_each_role_may_open(make_client):
-    expected = {
-        "admin": ["users", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"],
-        "coach": ["categories", "sheet-elements", "leagues", "tags"],
-    }
-    for role, ids in expected.items():
-        client, _ = make_client(role)
-        data = client.get("/admin", headers=JSON).json()
-        assert [s["id"] for s in data["sections"]] == ids and "classic" not in data
-        labels = {s["id"]: s["label"] for s in data["sections"]}
-        assert labels.get("activity", "Trwające") == "Trwające" and labels.get("audit", "Dziennik") == "Dziennik"
-    referee, _ = make_client("referee")
-    assert referee.get("/admin", headers=JSON).status_code == 403
+    admin, _ = make_client("admin")
+    data = admin.get("/admin", headers=JSON).json()
+    assert [s["id"] for s in data["sections"]] == [
+        "users", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"]
+    assert "classic" not in data
+    labels = {s["id"]: s["label"] for s in data["sections"]}
+    assert labels["activity"] == "Trwające" and labels["audit"] == "Dziennik"
+    for role in ("coach", "referee"):
+        other, _ = make_client(role)
+        assert other.get("/admin", headers=JSON).status_code == 403
 
 
 # ---------- Dziennik ----------
@@ -217,8 +215,6 @@ def test_rejection_actions_need_the_admin_role_and_csrf(make_client, anon_client
         other, _ = make_client(role)
         assert other.post(f"/admin/retention/rejections/{rid}/delete", headers=JSON).status_code == 403
         assert other.post("/admin/retention/rejections/clear", headers=JSON).status_code == 403
-    coach, _ = make_client("coach")
-    assert coach.get("/admin", headers=JSON).json()["rejected"] == 0  # the warning is for those who may act on it
     assert anon_client.post("/admin/retention/rejections/clear", headers=JSON).status_code == 401
     db.rollback()
     assert db.query(UploadRejection).count() == 1

@@ -1,5 +1,8 @@
 """Roles add up: one role granting the right is enough. Routes enforce these via `auth.require(...)`;
 templates only hide unavailable buttons.
+
+Coach and referee are held per workspace. A rule about an object reads them in the object's workspace; a rule without
+an object takes the `workspace_id` to read them in (the current one of the request). Only admin is global.
 """
 from __future__ import annotations
 
@@ -8,8 +11,17 @@ from collections.abc import Iterable
 ADMIN, COACH, REFEREE = "admin", "coach", "referee"
 
 
-def _has(user, *roles: str) -> bool:
-    return user is not None and bool(user.roles & set(roles))
+def _has(user, workspace_id: int | None, *roles: str) -> bool:
+    return user is not None and bool(user.roles_in(workspace_id) & set(roles))
+
+
+def _is_admin(user) -> bool:
+    return user is not None and user.is_admin
+
+
+def _workspace_of_assessment(sa) -> int | None:
+    """Its own column only counts while there is no match."""
+    return sa.match.workspace_id if sa.match else sa.workspace_id
 
 
 def is_official(user, match) -> bool:
@@ -18,39 +30,41 @@ def is_official(user, match) -> bool:
 
 
 def _staff_or_official(user, match) -> bool:
-    return _has(user, ADMIN, COACH) or (_has(user, REFEREE) and is_official(user, match))
+    ws = match.workspace_id
+    return _has(user, ws, ADMIN, COACH) or (_has(user, ws, REFEREE) and is_official(user, match))
 
 
 def can_manage_users(user) -> bool:
-    return _has(user, ADMIN)
+    return _is_admin(user)
 
 
+# The dictionaries are shared by all workspaces, so no workspace role changes them.
 def can_manage_categories(user) -> bool:
-    return _has(user, ADMIN, COACH)
+    return _is_admin(user)
 
 
 def can_manage_sheet_elements(user) -> bool:
-    return _has(user, ADMIN, COACH)
+    return _is_admin(user)
 
 
 def can_manage_leagues(user) -> bool:
-    return _has(user, ADMIN, COACH)
+    return _is_admin(user)
 
 
 def can_manage_tags(user) -> bool:
-    return _has(user, ADMIN, COACH)
+    return _is_admin(user)
 
 
 def can_manage_retention(user) -> bool:
-    return _has(user, ADMIN)
+    return _is_admin(user)
 
 
 def can_view_audit(user) -> bool:
-    return _has(user, ADMIN)
+    return _is_admin(user)
 
 
 def can_view_activity(user) -> bool:
-    return _has(user, ADMIN)
+    return _is_admin(user)
 
 
 def admin_home_url(user) -> str | None:
@@ -79,19 +93,24 @@ def can_edit_comment(user, comment) -> bool:
 
 
 def can_delete_comment(user, comment) -> bool:
-    return can_view(user) and (_has(user, ADMIN) or comment.author_id == user.id)
+    return can_view(user) and (_is_admin(user) or comment.author_id == user.id)
 
 
-def can_create_match(user) -> bool:
-    return _has(user, ADMIN, COACH, REFEREE)
+def can_create_match(user, workspace_id: int | None) -> bool:
+    return _has(user, workspace_id, ADMIN, COACH, REFEREE)
 
 
-def can_save_match(user, official_user_ids: Iterable[int | None]) -> bool:
-    if not can_create_match(user):
+def can_save_match(user, workspace_id: int | None, official_user_ids: Iterable[int | None]) -> bool:
+    if not can_create_match(user, workspace_id):
         return False
-    if _has(user, ADMIN, COACH):
+    if _has(user, workspace_id, ADMIN, COACH):
         return True
     return user.id in set(official_user_ids)
+
+
+def can_upload_somewhere(user) -> bool:
+    """The room left on the disk is the same for every workspace, so this one is not about a particular one."""
+    return user is not None and bool(user.roles_anywhere())
 
 
 def can_upload_to_match(user, match) -> bool:
@@ -109,7 +128,7 @@ def can_download_recording(user, match) -> bool:
 
 
 def can_edit_match(user, match) -> bool:
-    return _has(user, ADMIN) or (_has(user, COACH, REFEREE) and match.created_by == user.id)
+    return _is_admin(user) or (_has(user, match.workspace_id, COACH, REFEREE) and match.created_by == user.id)
 
 
 def can_delete_match(user, match) -> bool:
@@ -117,16 +136,17 @@ def can_delete_match(user, match) -> bool:
     match; otherwise a referee who created it could erase the assessment of their own work or a colleague's
     self-assessment.
     """
-    if _has(user, ADMIN):
+    if _is_admin(user):
         return True
     return (can_edit_match(user, match) and not any(sheet.is_published for sheet in match.sheets)
             and not any(sa.is_submitted for sa in match.self_assessments))
 
 
 def can_delete_video(user, video) -> bool:
-    if _has(user, ADMIN):
+    if _is_admin(user):
         return True
-    return _has(user, COACH, REFEREE) and user.id in (video.created_by, video.match.created_by)
+    return (_has(user, video.match.workspace_id, COACH, REFEREE)
+            and user.id in (video.created_by, video.match.created_by))
 
 
 def can_manage_clips(user, match) -> bool:
@@ -134,19 +154,25 @@ def can_manage_clips(user, match) -> bool:
     the referee in the clip count as the crew.
     """
     if match.standalone:
-        return _has(user, ADMIN, COACH) or (
-            _has(user, REFEREE) and (match.created_by == user.id or is_official(user, match)))
+        ws = match.workspace_id
+        return _has(user, ws, ADMIN, COACH) or (
+            _has(user, ws, REFEREE) and (match.created_by == user.id or is_official(user, match)))
     return _staff_or_official(user, match)
 
 
-def can_add_standalone_clip(user) -> bool:
+def can_add_standalone_clip(user, workspace_id: int | None) -> bool:
     """A clip without a match: referees (as its author), coaches and admins."""
-    return can_create_match(user) and can_view(user)
+    return can_create_match(user, workspace_id) and can_view(user)
+
+
+def _staff_or_author(user, clip) -> bool:
+    ws = clip.match.workspace_id
+    return _has(user, ws, ADMIN, COACH) or (_has(user, ws, REFEREE) and clip.author_id == user.id)
 
 
 def can_edit_standalone_clip(user, clip) -> bool:
     """League, function and referee of a clip without a match: staff, or the referee who added it."""
-    return can_view(user) and (_has(user, ADMIN, COACH) or (_has(user, REFEREE) and clip.author_id == user.id))
+    return can_view(user) and _staff_or_author(user, clip)
 
 
 def can_describe_clip(user, clip) -> bool:
@@ -157,47 +183,48 @@ def can_tag_clip(user, clip) -> bool:
     """Coaches and admins tag any clip; a referee only the clips they marked. Tags are saved with the description
     form, so the route still needs `can_describe_clip`.
     """
-    return can_view(user) and (_has(user, ADMIN, COACH) or (_has(user, REFEREE) and clip.author_id == user.id))
+    return can_view(user) and _staff_or_author(user, clip)
 
 
 def can_delete_clip(user, clip) -> bool:
-    return _has(user, ADMIN) or (_has(user, COACH, REFEREE) and clip.author_id == user.id)
+    return _is_admin(user) or (_has(user, clip.match.workspace_id, COACH, REFEREE) and clip.author_id == user.id)
 
 
 def can_share_clip(user, clip) -> bool:
-    return can_view(user) and (_has(user, ADMIN, COACH) or (_has(user, REFEREE) and clip.author_id == user.id))
+    return can_view(user) and _staff_or_author(user, clip)
 
 
 def can_share_video(user, video) -> bool:
     """A whole recording is shared by staff, or by a referee of the match: its crew or the one who added it."""
     match = video.match
-    return can_view(user) and (_has(user, ADMIN, COACH) or (
-        _has(user, REFEREE) and (match.created_by == user.id or is_official(user, match))))
+    ws = match.workspace_id
+    return can_view(user) and (_has(user, ws, ADMIN, COACH) or (
+        _has(user, ws, REFEREE) and (match.created_by == user.id or is_official(user, match))))
 
 
 def can_revoke_share(user, link) -> bool:
-    return can_view(user) and (_has(user, ADMIN) or link.created_by == user.id)
+    return can_view(user) and (_is_admin(user) or link.created_by == user.id)
 
 
-def can_rate(user) -> bool:
+def can_rate(user, clip) -> bool:
     """Coach role only (the admin role alone is not enough)."""
-    return _has(user, COACH)
+    return _has(user, clip.match.workspace_id, COACH)
 
 
 def can_edit_rating(user, rating) -> bool:
-    return _has(user, ADMIN) or (_has(user, COACH) and rating.coach_id == user.id)
+    return _is_admin(user) or (_has(user, rating.clip.match.workspace_id, COACH) and rating.coach_id == user.id)
 
 
 def can_delete_rating(user, rating) -> bool:
     return can_edit_rating(user, rating)
 
 
-def can_create_sheet(user) -> bool:
+def can_create_sheet(user, match) -> bool:
     """Coach role only (the admin role alone is not enough, as with ratings).
     One sheet per (match, coach) is enforced by the database; opening it again edits the existing
     one.
     """
-    return _has(user, COACH)
+    return _has(user, match.workspace_id, COACH)
 
 
 def can_edit_sheet(user, sheet) -> bool:
@@ -209,7 +236,7 @@ def can_publish_sheet(user, sheet) -> bool:
 
 
 def can_delete_sheet(user, sheet) -> bool:
-    return can_view(user) and (_has(user, ADMIN) or (sheet.coach_id == user.id and sheet.status == "draft"))
+    return can_view(user) and (_is_admin(user) or (sheet.coach_id == user.id and sheet.status == "draft"))
 
 
 def can_view_sheet(user, sheet) -> bool:
@@ -218,27 +245,28 @@ def can_view_sheet(user, sheet) -> bool:
         return False
     if sheet.coach_id == user.id:
         return True
-    return sheet.status == "published" and (_has(user, ADMIN, COACH) or is_official(user, sheet.match))
+    return sheet.status == "published" and (
+        _has(user, sheet.match.workspace_id, ADMIN, COACH) or is_official(user, sheet.match))
 
 
-def can_see_self_assessments(user) -> bool:
+def can_see_self_assessments(user, workspace_id: int | None) -> bool:
     """Whether the self-assessment list is offered: referees (their own sheets), coaches and admins."""
-    return can_view(user) and _has(user, ADMIN, COACH, REFEREE)
+    return can_view(user) and _has(user, workspace_id, ADMIN, COACH, REFEREE)
 
 
-def can_view_submitted_self_assessments(user) -> bool:
+def can_view_submitted_self_assessments(user, workspace_id: int | None) -> bool:
     """Coaches and admins read every submitted self-assessment; the list page and the match card use this."""
-    return can_view(user) and _has(user, ADMIN, COACH)
+    return can_view(user) and _has(user, workspace_id, ADMIN, COACH)
 
 
 def can_fill_self_assessment(user, match) -> bool:
     """Only a referee of the match's crew (an account-linked slot) starts a self-assessment of that match."""
-    return can_view(user) and _has(user, REFEREE) and is_official(user, match)
+    return can_view(user) and _has(user, match.workspace_id, REFEREE) and is_official(user, match)
 
 
-def can_create_standalone_self_assessment(user) -> bool:
+def can_create_standalone_self_assessment(user, workspace_id: int | None) -> bool:
     """A referee may describe a match that is not in the system; coaches and admins only with the role too."""
-    return can_view(user) and _has(user, REFEREE)
+    return can_view(user) and _has(user, workspace_id, REFEREE)
 
 
 def can_edit_self_assessment(user, sa) -> bool:
@@ -258,12 +286,12 @@ def can_view_self_assessment(user, sa) -> bool:
         return False
     if sa.user_id == user.id:
         return True
-    return sa.status == "submitted" and can_view_submitted_self_assessments(user)
+    return sa.status == "submitted" and can_view_submitted_self_assessments(user, _workspace_of_assessment(sa))
 
 
 def can_reopen_self_assessment(user, sa) -> bool:
     """Admin only: returns a submitted sheet to draft so the author can edit it again."""
-    return can_view(user) and _has(user, ADMIN) and sa.status == "submitted"
+    return can_view(user) and _is_admin(user) and sa.status == "submitted"
 
 
 def can_view_notification(user, notification) -> bool:
@@ -275,8 +303,8 @@ def is_group_coach(user, group) -> bool:
     return user is not None and any(m.user_id == user.id and m.role == "coach" for m in group.members)
 
 
-def can_create_group(user) -> bool:
-    return can_view(user) and _has(user, ADMIN, COACH)
+def can_create_group(user, workspace_id: int | None) -> bool:
+    return can_view(user) and _has(user, workspace_id, ADMIN, COACH)
 
 
 def can_see_my_groups(user) -> bool:
@@ -285,7 +313,7 @@ def can_see_my_groups(user) -> bool:
 
 def can_view_group(user, group) -> bool:
     """Everybody else gets 404, so a group's referee list is not revealed to a coach who does not lead it."""
-    return can_view(user) and (_has(user, ADMIN) or is_group_coach(user, group))
+    return can_view(user) and (_is_admin(user) or is_group_coach(user, group))
 
 
 def can_manage_group(user, group) -> bool:
@@ -297,10 +325,19 @@ def can_view_referee_profile(user) -> bool:
     return can_view(user)
 
 
-def has_own_referee_profile(user) -> bool:
-    return can_view(user) and _has(user, REFEREE)
+def has_own_referee_profile(user, workspace_id: int | None) -> bool:
+    return can_view(user) and _has(user, workspace_id, REFEREE)
 
 
-def can_edit_set(user) -> bool:
-    """Every coach and admin may edit every set, so the check does not look at the set."""
-    return can_view(user) and _has(user, ADMIN, COACH)
+def can_create_set(user, workspace_id: int | None) -> bool:
+    return can_view(user) and _has(user, workspace_id, ADMIN, COACH)
+
+
+def can_edit_set(user, training_set) -> bool:
+    """Every coach of the set's workspace and every admin may edit it, whoever created it."""
+    return can_create_set(user, training_set.workspace_id)
+
+
+def can_add_clip_to_set(user, clip) -> bool:
+    """A clip goes only into a set of its own workspace, a new one included."""
+    return can_create_set(user, clip.match.workspace_id)

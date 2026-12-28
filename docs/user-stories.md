@@ -6,13 +6,13 @@ Scope: every screen reachable from the Vue interface, plus the public pages that
 
 ## Roles
 
-A user may hold several roles. A role grants a right only where the story says so; the admin role alone does not give rating or sheet rights.
+A user may hold several roles. Administrator is a role of the whole application; coach and referee are held in a workspace and apply to that workspace's content only. An action on a match, clip or other object takes the roles from the object's workspace, an action without one (adding a match, opening a list, the menu) from the current workspace. A workspace's coordinator counts as a coach there. A role grants a right only where the story says so; the admin role alone does not give rating or sheet rights.
 
 | Role | Polish label | Who | Main rights |
 |---|---|---|---|
 | Referee | „sędzia” | An account with the referee role | Adds matches they referee, uploads and describes their recordings and clips, fills in self-assessments, sees own profile |
-| Coach | „szkoleniowiec” | An account with the coach role | Rates clips, fills in assessment sheets, runs training groups and sets, adds clips without a match, manages dictionaries |
-| Admin | „administrator” | An account with the admin role | Manages accounts and roles, retention and disk, activity and audit log, all dictionaries; may delete any match, recording, clip, rating, comment or sheet (see the stories for the exact rules) |
+| Coach | „szkoleniowiec” | An account with the coach role | Rates clips, fills in assessment sheets, runs training groups and sets, adds clips without a match |
+| Admin | „administrator” | An account with the admin role | Manages accounts and roles, retention and disk, activity and audit log, the shared dictionaries; may delete any match, recording, clip, rating, comment or sheet (see the stories for the exact rules) |
 | Visitor | — | Anyone with a public link, no account | Opens a shared clip or recording at `/s/…`; cannot see anything else |
 
 Terms used in the stories:
@@ -577,7 +577,7 @@ As an admin, or as the author of a draft, I delete a sheet, so that a wrong or a
 - An admin can delete any sheet. A coach can delete only their own draft; a published sheet cannot be deleted by its author.
 
 ### SHT-07 Sheet dictionary changes do not rewrite sheets
-As an admin or coach, I rename or retire a sheet element, so that the dictionary stays tidy without changing old sheets.
+As an admin, I rename or retire a sheet element, so that the dictionary stays tidy without changing old sheets.
 
 - Renaming an element does not change sheets that already use it.
 - A deactivated element is not offered on new sheets.
@@ -705,22 +705,24 @@ As a recipient of a summary, I switch off all summaries from the e-mail, so that
 Admin pages are under „Administracja”. The menu item is shown when the user may open at least one area.
 
 ### ADM-01 Open administration
-As an admin, or as a coach who manages dictionaries, I open the administration page, so that I reach the areas I may use.
+As an admin, I open the administration page, so that I reach the areas I may use.
 
-- Sections and who sees them: „Użytkownicy” (admin), „Kategorie klipów”, „Elementy arkusza”, „Ligi” and „Tagi” (admin and coach), „Retencja i dysk” (admin), „Trwające” (admin, activity), „Dziennik” (admin, audit log).
-- A coach sees only the four dictionary sections.
+- Sections, all for admins only: „Użytkownicy”, „Kategorie klipów”, „Elementy arkusza”, „Ligi”, „Tagi”, „Retencja i dysk”, „Trwające” (activity) and „Dziennik” (audit log).
+- The dictionaries are shared by all workspaces, so coaches use them but do not change them.
 
 ### ADM-02 Create an account with an invite link
 As an admin, I create an account for a new user, so that the user can set their own password.
 
 - The form asks for e-mail (valid and unique), name (required, up to 100 characters) and at least one role: „administrator”, „szkoleniowiec” or „sędzia”.
 - „Utwórz konto i link” creates the account and shows a link, with „Skopiuj link do ustawienia hasła”, valid for 7 days.
+- The new account joins the administrator's current workspace, and its coach and referee roles apply there.
 - Creating a new link for the same account makes the older unused link useless.
 
 ### ADM-03 Change roles, activate and deactivate
 As an admin, I change an account's roles or switch it off, so that access matches the person's current role.
 
 - Roles can be changed with „Zapisz role”. An account keeps at least one role.
+- The list shows and saves coach and referee roles of the administrator's current workspace; „administrator” and deactivation apply everywhere. An account outside that workspace cannot be given a coach or referee role there.
 - The last active admin cannot lose the admin role or be deactivated: the server answers „Musi zostać co najmniej jeden aktywny administrator.”.
 - „Dezaktywuj” ends all sessions of the account and stops sign-in. „Aktywuj” restores access.
 - A new link cannot be made for an inactive account: the server answers „Konto jest nieaktywne — najpierw je aktywuj.”.
@@ -732,7 +734,7 @@ As an admin, I give an existing user a fresh link to set their password, so that
 - A new link makes the previous unused link useless.
 
 ### ADM-05 Manage categories
-As an admin or coach, I maintain the clip categories, so that describers choose from a clear list.
+As an admin, I maintain the clip categories, so that describers choose from a clear list.
 
 - Categories are grouped under the fixed groups „Faule”, „Naruszenia”, „Bez gwizdka”, „Mechanika” and „Inne”.
 - A name is required, up to 100 characters, and unique across names and aliases. Each alias is up to 60 characters, must contain a letter or digit, and the aliases of one category up to 1,000 characters together.
@@ -741,14 +743,14 @@ As an admin or coach, I maintain the clip categories, so that describers choose 
 - The custom category („własna”) cannot be deleted or deactivated.
 
 ### ADM-06 Manage sheet elements
-As an admin or coach, I maintain the criteria of the assessment sheet, so that sheets use the current list.
+As an admin, I maintain the criteria of the assessment sheet, so that sheets use the current list.
 
 - A name is required, up to 100 characters, and unique.
 - Elements can be renamed, deactivated, reactivated and moved. A deactivated element is not offered on new sheets.
 - An element used by any sheet cannot be deleted.
 
 ### ADM-07 Manage leagues
-As an admin or coach, I maintain the list of leagues, so that matches are filed under the right level.
+As an admin, I maintain the list of leagues, so that matches are filed under the right level.
 
 - A name is required, up to 100 characters.
 - Renaming to the name of an existing league offers „Połącz z istniejącą ligą o tej nazwie” and moves the matches over.
@@ -756,7 +758,7 @@ As an admin or coach, I maintain the list of leagues, so that matches are filed 
 - A league can be deleted only when no match and no clip without a match uses it.
 
 ### ADM-08 Manage tags
-As an admin or coach, I maintain the tags of clips, so that clips are described the same way.
+As an admin, I maintain the tags of clips, so that clips are described the same way.
 
 - A tag has a code (up to 12 characters: letters without Polish diacritics, digits, and hyphens), a name (required, up to 100 characters) and a description (up to 500 characters).
 - Tags can be reordered. The page shows how many clips use each tag.
