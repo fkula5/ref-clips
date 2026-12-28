@@ -323,9 +323,9 @@ def test_carrier_is_in_no_match_list_or_filter(world, db):
         assert clip.match_id not in [item["id"] for item in data["items"]], query
     assert [item["id"] for item in admin.get(f"{API}/matches").json()["items"]] == [real.id]
     from app import match_list
-    result = match_list.list_matches(db, match_list.parse_filters({}), ref.id)
+    result = match_list.list_matches(db, match_list.parse_filters({}), ref.id, workspace_id=1)
     assert result.total == 1 and [r.match.id for r in result.rows] == [real.id]
-    assert match_list.list_matches(db, match_list.parse_filters({"mine": "1"}), ref.id).total == 1
+    assert match_list.list_matches(db, match_list.parse_filters({"mine": "1"}), ref.id, workspace_id=1).total == 1
     options = admin.get(f"{API}/clips").json()["options"]["match_id"]
     assert [o["value"] for o in options] == [str(real.id)]
     assert not any("bez meczu" in o["label"] for o in options)
@@ -457,7 +457,7 @@ def test_referee_profile_shows_the_clip_but_not_a_fake_match(world, db):
     assert [c["id"] for c in data["clips"]] == [clip.id] and data["clips"][0]["match"] == "Klip bez meczu · II liga"
     assert [m["id"] for m in data["matches"]] == [real.id] and data["match_count"] == 1
     from app import referee_profile
-    profile = referee_profile.build(db, ref_user, ref_user, "all", 1)
+    profile = referee_profile.build(db, ref_user, ref_user, "all", 1, workspace_id=1)
     assert profile.match_count == 1 and [r.match.id for r in profile.matches] == [real.id]
     assert profile.total.clips == 1 and [c.id for c in profile.clips] == [clip.id]
 

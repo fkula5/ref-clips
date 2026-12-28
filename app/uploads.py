@@ -15,9 +15,9 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app import audit, config, permissions, services, standalone
+from app import audit, config, permissions, services, standalone, workspaces
 from app import video as vid
-from app.models import Match, UploadRejection, UploadSession, User, Video
+from app.models import DEFAULT_WORKSPACE_ID, Match, UploadRejection, UploadSession, User, Video
 from app.storage import storage
 from app.textutil import safe_filename
 from app.timeutil import utcnow
@@ -79,9 +79,15 @@ def parse_metadata(header: str | None) -> dict[str, str]:
     return result
 
 
-def active_upload(db: Session, user_id: int) -> UploadSession | None:
-    return db.scalar(select(UploadSession).where(
-        UploadSession.user_id == user_id, UploadSession.offset_bytes < UploadSession.size_bytes))
+def active_upload(db: Session, user: User) -> UploadSession | None:
+    """The unfinished upload the user can still reach: one left in a workspace they were removed from must not
+    block a new one.
+    """
+    query = select(UploadSession).where(
+        UploadSession.user_id == user.id, UploadSession.offset_bytes < UploadSession.size_bytes)
+    if permissions.ADMIN not in user.roles:
+        query = query.where(workspaces.belongs(UploadSession, workspaces.memberships(user.id)))
+    return db.scalar(query)
 
 
 def reserved_bytes(db: Session) -> int:
@@ -102,7 +108,7 @@ def acceptable_bytes(db: Session, user: User | None = None) -> int:
     """Largest file `check_space` would accept now. The user's own unfinished upload does not count: picking
     the same file again restarts it and frees its reservation."""
     free, reserved = storage.free_bytes(), reserved_bytes(db)
-    own = active_upload(db, user.id) if user is not None else None
+    own = active_upload(db, user) if user is not None else None
     if own is not None:
         if not is_idle(own):  # an idle upload is not in `reserved` to begin with
             reserved -= max(0, own.reserved_bytes - own.offset_bytes)
@@ -166,13 +172,14 @@ def discard(db: Session, up: UploadSession) -> None:
 
 
 def create_session(db: Session, user: User, match: Match | None, size: int, filename: str,
-                   label: str, content: str, details: standalone.Details | None = None) -> UploadSession:
+                   label: str, content: str, details: standalone.Details | None = None,
+                   workspace_id: int = DEFAULT_WORKSPACE_ID) -> UploadSession:
     """One unfinished upload per user: the same file (match, name, size) restarts, a different one gives
     an error with the upload to cancel. A clip without a match has no `match`: its `details` wait in the
     session until the file arrives (the carrier match is only created then).
     """
     match_id = match.id if match else None
-    previous = active_upload(db, user.id)
+    previous = active_upload(db, user)
     if previous is not None:
         if (previous.match_id, previous.filename, previous.size_bytes) == (match_id, filename, size):
             discard(db, previous)
@@ -188,8 +195,7 @@ def create_session(db: Session, user: User, match: Match | None, size: int, file
         id=secrets.token_hex(16), user_id=user.id, match_id=match_id, filename=filename,
         size_bytes=size, offset_bytes=0, reserved_bytes=size + config.DRAFT_RESERVE_BYTES,
         metadata_json=json.dumps(info), updated_at=utcnow())
-    if match is not None:
-        up.workspace_id = match.workspace_id
+    up.workspace_id = match.workspace_id if match is not None else workspace_id
     db.add(up)
     db.commit()
     storage.open_update(part_key(up.id)).close()

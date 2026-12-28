@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
@@ -74,7 +74,8 @@ class Details:
         return cls(**data)
 
 
-def check_header(db: Session, fields: Mapping[str, str], *, current_league: str = "") -> tuple[str, str, int | None, str | None]:
+def check_header(db: Session, fields: Mapping[str, str], workspace_id: int, *, current_league: str = "",
+                 assigned: Iterable[int | None] = ()) -> tuple[str, str, int | None, str | None]:
     """League, function and referee (account or typed name)."""
     league = (fields.get("league") or "").strip()
     if not league:
@@ -89,7 +90,7 @@ def check_header(db: Session, fields: Mapping[str, str], *, current_league: str 
     raw_user = (fields.get("referee_user") or "").strip()
     name = " ".join((fields.get("referee_name") or "").split())[:100]
     if raw_user.isdigit():
-        if int(raw_user) not in {u.id for u in services.referee_candidates(db)}:
+        if int(raw_user) not in {u.id for u in services.referee_candidates(db, workspace_id, assigned)}:
             raise StandaloneError("Wybrane konto nie jest aktywnym kontem sędziego.")
         return league, function, int(raw_user), None
     if name:
@@ -97,8 +98,8 @@ def check_header(db: Session, fields: Mapping[str, str], *, current_league: str 
     raise StandaloneError("Wybierz sędziego z listy kont albo wpisz jego imię i nazwisko.")
 
 
-def parse_details(db: Session, fields: Mapping[str, str], tag_ids=()) -> Details:
-    league, function, user_id, name = check_header(db, fields)
+def parse_details(db: Session, fields: Mapping[str, str], workspace_id: int, tag_ids=()) -> Details:
+    league, function, user_id, name = check_header(db, fields, workspace_id)
     try:
         category, custom, description = services.check_category_and_text(
             db, category_id=fields.get("category_id") or "", custom_category=fields.get("custom_category") or "",
@@ -139,7 +140,8 @@ def update_clip(db: Session, clip: Clip, user: User, fields: Mapping[str, str], 
     """
     match = clip.match
     if edit_header:
-        league, function, user_id, name = check_header(db, fields, current_league=match.level)
+        league, function, user_id, name = check_header(db, fields, match.workspace_id, current_league=match.level,
+                                                       assigned=[o.user_id for o in match.officials])
     try:
         category, custom, description = services.check_category_and_text(
             db, category_id=fields.get("category_id") or "", custom_category=fields.get("custom_category") or "",

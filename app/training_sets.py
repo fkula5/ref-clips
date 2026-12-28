@@ -12,7 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app import config, feedback, groups, services, share, workspaces
-from app.models import Clip, TrainingGroup, TrainingSet, TrainingSetClip, TrainingSetGroup, User
+from app.models import (DEFAULT_WORKSPACE_ID, Clip, Match, TrainingGroup, TrainingSet, TrainingSetClip, TrainingSetGroup,
+                        User)
 from app.pagination import Page, paginate
 
 NAME_MAX = 100
@@ -52,6 +53,9 @@ def clean_note(raw: str) -> str:
 
 def _with_counts():
     counts = (select(TrainingSetClip.set_id.label("set_id"), func.count().label("n"))
+              .join(TrainingSet, TrainingSet.id == TrainingSetClip.set_id)
+              .join(Clip, Clip.id == TrainingSetClip.clip_id)
+              .join(Match, (Match.id == Clip.match_id) & (Match.workspace_id == TrainingSet.workspace_id))
               .group_by(TrainingSetClip.set_id).subquery())
     return select(TrainingSet, func.coalesce(counts.c.n, 0)).outerjoin(counts, counts.c.set_id == TrainingSet.id)
 
@@ -60,10 +64,11 @@ def _by_name(query):
     return query.order_by(func.lower(TrainingSet.name), TrainingSet.id)
 
 
-def list_sets(db: Session, requested: int = 1) -> tuple[list[SetRow], Page]:
+def list_sets(db: Session, workspace_id: int | None, requested: int = 1) -> tuple[list[SetRow], Page]:
     size = config.SET_PAGE_SIZE
-    pager = paginate(db.scalar(select(func.count()).select_from(TrainingSet)) or 0, requested, size)
-    rows = db.execute(_by_name(_with_counts()).options(
+    here = TrainingSet.workspace_id == workspace_id
+    pager = paginate(db.scalar(select(func.count()).select_from(TrainingSet).where(here)) or 0, requested, size)
+    rows = db.execute(_by_name(_with_counts()).where(here).options(
         selectinload(TrainingSet.pins).selectinload(TrainingSetGroup.group)).limit(size).offset(pager.offset))
     return [SetRow(s, n) for s, n in rows], pager
 
@@ -73,15 +78,18 @@ def pinned_sets(db: Session, group_ids: list[int]) -> dict[int, list[SetRow]]:
     found: dict[int, list[SetRow]] = {}
     rows = db.execute(_by_name(_with_counts().add_columns(TrainingSetGroup.group_id)
                                .join(TrainingSetGroup, TrainingSetGroup.set_id == TrainingSet.id)
+                               .join(TrainingGroup, (TrainingGroup.id == TrainingSetGroup.group_id)
+                                     & (TrainingGroup.workspace_id == TrainingSet.workspace_id))
                                .where(TrainingSetGroup.group_id.in_(group_ids))))
     for training_set, n, group_id in rows:
         found.setdefault(group_id, []).append(SetRow(training_set, n))
     return found
 
 
-def create_set(db: Session, creator: User, name: str, description: str = "") -> TrainingSet:
+def create_set(db: Session, creator: User, name: str, description: str = "",
+               workspace_id: int = DEFAULT_WORKSPACE_ID) -> TrainingSet:
     name, description = _clean(name, description)
-    training_set = TrainingSet(name=name, description=description, created_by=creator.id)
+    training_set = TrainingSet(name=name, description=description, created_by=creator.id, workspace_id=workspace_id)
     db.add(training_set)
     db.flush()
     return training_set
@@ -100,7 +108,9 @@ def delete_set(db: Session, training_set: TrainingSet) -> None:
 
 def items_of(db: Session, training_set: TrainingSet) -> list[TrainingSetClip]:
     return list(db.scalars(
-        select(TrainingSetClip).where(TrainingSetClip.set_id == training_set.id)
+        select(TrainingSetClip).join(Clip, Clip.id == TrainingSetClip.clip_id)
+        .where(TrainingSetClip.set_id == training_set.id,
+               Clip.match_id.in_(workspaces.match_ids(training_set.workspace_id)))
         .options(selectinload(TrainingSetClip.clip).selectinload(Clip.match),
                  selectinload(TrainingSetClip.clip).selectinload(Clip.official),
                  selectinload(TrainingSetClip.clip).selectinload(Clip.category),
@@ -149,11 +159,10 @@ def add_clip_to(db: Session, user: User, clip: Clip, set_id: str, new_name: str)
         raise SetError("Wybierz istniejący zestaw albo wpisz nazwę nowego — nie oba naraz.")
     _require_ready(clip)
     if new_name:
-        training_set = create_set(db, user, new_name)
-        training_set.workspace_id = clip.match.workspace_id
+        training_set = create_set(db, user, new_name, workspace_id=clip.match.workspace_id)
     else:
         found = workspaces.get(db, user, TrainingSet, _int(set_id)) if _int(set_id) is not None else None
-        if found is None:
+        if found is None or found.workspace_id != clip.match.workspace_id:
             raise SetError("Wybierz zestaw z listy albo wpisz nazwę nowego.")
         training_set = found
     add_clip(db, training_set, clip)
@@ -165,9 +174,17 @@ def locate(items: list[TrainingSetClip], clip_id: int) -> int | None:
     return next((i for i, item in enumerate(items) if item.clip_id == clip_id), None)
 
 
-def _item(db: Session, user: User, training_set: TrainingSet, clip_id: int) -> TrainingSetClip:
+def item_of(db: Session, user: User, training_set: TrainingSet, clip_id: int) -> TrainingSetClip | None:
     item = db.get(TrainingSetClip, (training_set.id, clip_id))
-    if item is None or not workspaces.can_access(db, user, item.clip):
+    if (item is None or item.clip.match.workspace_id != training_set.workspace_id
+            or not workspaces.can_access(db, user, item.clip)):
+        return None
+    return item
+
+
+def _item(db: Session, user: User, training_set: TrainingSet, clip_id: int) -> TrainingSetClip:
+    item = item_of(db, user, training_set, clip_id)
+    if item is None:
         raise SetError("Tego klipu nie ma w zestawie.", 404)
     return item
 
@@ -200,7 +217,7 @@ def set_note(db: Session, user: User, training_set: TrainingSet, clip_id: int, r
 
 def pin(db: Session, user: User, training_set: TrainingSet, group_id: str) -> TrainingGroup:
     group = workspaces.get(db, user, TrainingGroup, _int(group_id)) if _int(group_id) is not None else None
-    if group is None:
+    if group is None or group.workspace_id != training_set.workspace_id:
         raise SetError("Wybierz grupę z listy.")
     if any(p.group_id == group.id for p in training_set.pins):
         raise SetError(f"Zestaw jest już przypięty do grupy „{group.name}”.", 409)
@@ -221,7 +238,7 @@ def unpin(db: Session, user: User, training_set: TrainingSet, group_id: int) -> 
 
 def unpinned_groups(db: Session, training_set: TrainingSet) -> list[TrainingGroup]:
     pinned = {p.group_id for p in training_set.pins}
-    return [g for g in groups.all_groups(db) if g.id not in pinned]
+    return [g for g in groups.all_groups(db, training_set.workspace_id) if g.id not in pinned]
 
 
 @dataclass
@@ -232,9 +249,12 @@ class Choice:
 
 
 def choices_for(db: Session, clip: Clip) -> list[Choice]:
-    """Every set, flagged when it already holds the clip (the clip page offers the rest)."""
+    """Every set of the clip's workspace, flagged when it already holds the clip (the clip page offers the
+    rest).
+    """
     holding = set(db.scalars(select(TrainingSetClip.set_id).where(TrainingSetClip.clip_id == clip.id)))
-    rows = db.execute(_by_name(select(TrainingSet.id, TrainingSet.name)))
+    rows = db.execute(_by_name(select(TrainingSet.id, TrainingSet.name)
+                               .where(TrainingSet.workspace_id == clip.match.workspace_id)))
     return [Choice(i, name, i in holding) for i, name in rows]
 
 

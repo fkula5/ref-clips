@@ -1,10 +1,22 @@
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app import workspaces
 from app.auth import current_user
 from app.db import get_db
 from app.models import Clip, Comment, Match, MatchScoresheet, PeriodMark, ShareLink, TrainingSet, User, Video
+
+
+def current_workspace(request: Request, db: Session = Depends(get_db),
+                      user: User = Depends(current_user)) -> int | None:
+    return workspaces.current(db, user, request.state.session)
+
+
+def creation_workspace(workspace_id: int | None = Depends(current_workspace)) -> int:
+    """Where content without a parent is created; content made from a parent takes the parent's workspace."""
+    if workspace_id is None:
+        raise HTTPException(403, workspaces.NO_WORKSPACE_MESSAGE)
+    return workspace_id
 
 
 def get_match(match_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)) -> Match:

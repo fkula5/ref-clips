@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app import permissions, share, training_sets, workspaces
 from app.auth import require
 from app.db import get_db
-from app.loaders import get_clip, get_training_set
+from app.loaders import creation_workspace, current_workspace, get_clip, get_training_set
 from app.models import Clip, TrainingSet, User
 from app.pagination import parse_page
 from app.storage import storage
@@ -23,7 +23,8 @@ router = APIRouter()
 def _summary(training_set: TrainingSet) -> dict:
     return {"id": training_set.id, "name": training_set.name, "description": training_set.description,
             "show_names": training_set.show_names,
-            "groups": [{"id": pin.group_id, "name": pin.group.name} for pin in training_set.pins]}
+            "groups": [{"id": pin.group_id, "name": pin.group.name} for pin in training_set.pins
+                       if pin.group.workspace_id == training_set.workspace_id]}
 
 
 def _result(**data):
@@ -42,8 +43,9 @@ def _item_data(item, training_set: TrainingSet) -> dict:
 
 
 @router.get("/sets")
-def set_list(request: Request, db: Session = Depends(get_db), user: User = require(permissions.can_view)):
-    rows, pager = training_sets.list_sets(db, parse_page(request.query_params.get("page")))
+def set_list(request: Request, db: Session = Depends(get_db), user: User = require(permissions.can_view),
+             workspace_id: int | None = Depends(current_workspace)):
+    rows, pager = training_sets.list_sets(db, workspace_id, parse_page(request.query_params.get("page")))
     return JSONResponse({
         "items": [{**_summary(row.training_set), "clips": row.clips} for row in rows],
         "page": pager.page, "pages": pager.pages, "can_edit": permissions.can_edit_set(user),
@@ -52,9 +54,9 @@ def set_list(request: Request, db: Session = Depends(get_db), user: User = requi
 
 @router.post("/sets")
 def create_set(db: Session = Depends(get_db), user: User = require(permissions.can_edit_set),
-               name: str = Form(""), description: str = Form("")):
+               workspace_id: int = Depends(creation_workspace), name: str = Form(""), description: str = Form("")):
     try:
-        training_set = training_sets.create_set(db, user, name, description)
+        training_set = training_sets.create_set(db, user, name, description, workspace_id)
     except SetError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from exc
@@ -99,8 +101,8 @@ def set_clip_download(clip_id: int, db: Session = Depends(get_db),
                       training_set: TrainingSet = Depends(get_training_set),
                       user: User = require(permissions.can_view)):
     """The file name follows the set's name setting, so hidden names never reach a downloaded file."""
-    item = db.get(training_sets.TrainingSetClip, (training_set.id, clip_id))
-    if item is None or not workspaces.can_access(db, user, item.clip):
+    item = training_sets.item_of(db, user, training_set, clip_id)
+    if item is None:
         raise HTTPException(404, "Tego klipu nie ma w zestawie")
     clip = item.clip
     if not clip.clip_path or not storage.exists(clip.clip_path):

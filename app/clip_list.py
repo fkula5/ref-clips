@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, feedback, groups, services, standalone, tags
+from app import config, feedback, groups, services, standalone, tags, workspaces
 from app.models import PERIODS, RATING_VERDICTS, Clip, Match, MatchOfficial, PeriodMark, Rating, Tag, Video
 from app.pagination import Page, paginate, parse_page
 
@@ -112,10 +112,10 @@ def _period_of_clip():
             .order_by(PeriodMark.time_sec.desc(), PeriodMark.id.desc()).limit(1).scalar_subquery())
 
 
-def _filtered(db: Session, *, match_id=None, video_id=None, person=None, category_id=None, period=None,
+def _filtered(db: Session, *, workspace_id: int | None, match_id=None, video_id=None, person=None, category_id=None, period=None,
               described=None, rating=None, group_id=None, ids=None, since: date | None = None,
               tag_ids=(), source=None):
-    stmt = select(Clip)
+    stmt = select(Clip).where(Clip.match_id.in_(workspaces.match_ids(workspace_id)))
     if source:
         stmt = stmt.where(standalone.filter_clause(source))
     if since:
@@ -150,7 +150,7 @@ def _filtered(db: Session, *, match_id=None, video_id=None, person=None, categor
     if person == TEAM:
         stmt = stmt.where(Clip.whole_team.is_(True))
     elif person:
-        stmt = stmt.where(Clip.official_id.in_([oid for oid, _, _ in services.person_officials(db, person)]))
+        stmt = stmt.where(Clip.official_id.in_([oid for oid, _, _ in services.person_officials(db, person, workspace_id)]))
     return stmt
 
 
@@ -175,21 +175,23 @@ def recent_clips(db: Session, limit: int, **filters) -> list[Clip]:
     return list(db.scalars(stmt))
 
 
-def _arguments(filters: ClipFilters, match_id: int | None) -> dict:
-    return dict(match_id=match_id or filters.match_id, video_id=filters.video_id,
+def _arguments(filters: ClipFilters, workspace_id: int | None, match_id: int | None) -> dict:
+    return dict(workspace_id=workspace_id, match_id=match_id or filters.match_id, video_id=filters.video_id,
                 person=filters.person or None, category_id=filters.category_id,
                 period=filters.period or None, described=filters.described or None,
                 rating=filters.rating or None, group_id=filters.group_id, since=filters.since,
                 tag_ids=filters.tag_ids, source=filters.source or None)
 
 
-def select_clips(db: Session, filters: ClipFilters, *, match_id: int | None = None) -> list[Clip]:
-    return query_clips(db, **_arguments(filters, match_id))
+def select_clips(db: Session, filters: ClipFilters, *, workspace_id: int | None,
+                 match_id: int | None = None) -> list[Clip]:
+    return query_clips(db, **_arguments(filters, workspace_id, match_id))
 
 
-def select_clip_page(db: Session, filters: ClipFilters, *, match_id: int | None = None) -> tuple[list[Clip], Page]:
+def select_clip_page(db: Session, filters: ClipFilters, *, workspace_id: int | None,
+                     match_id: int | None = None) -> tuple[list[Clip], Page]:
     size = config.CLIP_PAGE_SIZE
-    stmt = _filtered(db, **_arguments(filters, match_id))
+    stmt = _filtered(db, **_arguments(filters, workspace_id, match_id))
     pager = paginate(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0, filters.page, size)
     clips = list(db.scalars(_listing(stmt).limit(size).offset(pager.offset)))
     return clips, pager
@@ -208,5 +210,5 @@ def clip_stats(db: Session, clips: list[Clip]) -> dict[int, ClipStats]:
 
 
 def match_people(db: Session, match) -> list[tuple[str, str]]:
-    accounts = services.account_names(db)
+    accounts = services.account_names(db, match.workspace_id)
     return [(services.person_key(o.user_id, o.name, accounts), o.label) for o in match.officials]

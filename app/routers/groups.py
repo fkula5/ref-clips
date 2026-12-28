@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app import groups, permissions, training_sets, workspaces
 from app.auth import current_user, require
 from app.db import get_db
+from app.loaders import creation_workspace, current_workspace
 from app.groups import GroupError
 from app.models import TrainingGroup, User
 from app.pagination import parse_page
@@ -72,8 +73,9 @@ def group_data(request: Request, db: Session, group: TrainingGroup, days: int):
 
 @router.get("")
 def group_list(request: Request, db: Session = Depends(get_db),
-               user: User = require(permissions.can_see_my_groups)):
-    items = groups.groups_of(db, user)
+               user: User = require(permissions.can_see_my_groups),
+               workspace_id: int | None = Depends(current_workspace)):
+    items = groups.groups_of(db, user, workspace_id)
     mark_seen(request, db, group_ids=[g.id for g in items])
     pinned = training_sets.pinned_sets(db, [g.id for g in items])
     return JSONResponse({
@@ -86,9 +88,10 @@ def group_list(request: Request, db: Session = Depends(get_db),
 @router.post("")
 def create_group(db: Session = Depends(get_db),
                  user: User = require(permissions.can_create_group),
+                 workspace_id: int = Depends(creation_workspace),
                  name: str = Form(""), description: str = Form("")):
     try:
-        group = groups.create_group(db, user, name, description)
+        group = groups.create_group(db, user, name, description, workspace_id)
     except GroupError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from exc

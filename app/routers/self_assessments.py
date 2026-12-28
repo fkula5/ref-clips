@@ -16,7 +16,7 @@ from starlette.background import BackgroundTask
 from app import leagues, permissions, self_assessment_pdf, self_assessments, share, workspaces
 from app.auth import current_user, require
 from app.db import get_db
-from app.loaders import get_match
+from app.loaders import creation_workspace, current_workspace, get_match
 from app.models import Match, SelfAssessment, User
 from app.pagination import parse_page
 from app.timeutil import local
@@ -88,8 +88,10 @@ def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
 
 @router.get("/self-assessments")
 def list_page(request: Request, db: Session = Depends(get_db),
-              user: User = require(permissions.can_see_self_assessments)):
-    submitted, pager, mine = self_assessments.listing(db, user, parse_page(request.query_params.get("page")))
+              user: User = require(permissions.can_see_self_assessments),
+              workspace_id: int | None = Depends(current_workspace)):
+    submitted, pager, mine = self_assessments.listing(db, user, parse_page(request.query_params.get("page")),
+                                                      workspace_id)
     return JSONResponse({
         "mine": [summary(sa) for sa in mine], "submitted": [summary(sa) for sa in submitted],
         "page": pager.page, "pages": pager.pages,
@@ -99,15 +101,17 @@ def list_page(request: Request, db: Session = Depends(get_db),
 
 
 @router.get("/self-assessments/new")
-def new_standalone(user: User = require(permissions.can_create_standalone_self_assessment)):
+def new_standalone(user: User = require(permissions.can_create_standalone_self_assessment),
+                   workspace_id: int = Depends(creation_workspace)):
     """Nothing is created here (a reload must not start another draft): the Vue screen asks first."""
     return JSONResponse({"can_create": True}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/self-assessments/new")
 def open_standalone(db: Session = Depends(get_db),
-                    user: User = require(permissions.can_create_standalone_self_assessment)):
-    sa = self_assessments.create_standalone(db, user)
+                    user: User = require(permissions.can_create_standalone_self_assessment),
+                    workspace_id: int = Depends(creation_workspace)):
+    sa = self_assessments.create_standalone(db, user, workspace_id)
     db.commit()
     return JSONResponse({"id": sa.id, "editing": True}, headers={"Location": f"/self-assessments/{sa.id}/edit"})
 

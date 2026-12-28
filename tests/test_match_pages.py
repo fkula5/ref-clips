@@ -206,7 +206,7 @@ def test_match_filter_levels_are_leagues_in_order_then_legacy_values(client, db)
         make_match(db).level = level
     db.commit()
     expected = ["II liga", "Ekstraklasa", "Stara liga", "ii liga", "Juniorzy U18", "Żaki"]
-    assert leagues.filter_levels(db) == expected
+    assert leagues.filter_levels(db, 1) == expected
     assert client.get(f"{API}/matches").json()["levels"] == expected
 
 

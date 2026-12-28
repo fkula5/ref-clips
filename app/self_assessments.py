@@ -16,8 +16,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, notify, permissions, services, share, tags
-from app.models import Clip, Match, SelfAssessment, SelfAssessmentClip, User
+from app import config, notify, permissions, services, share, tags, workspaces
+from app.models import DEFAULT_WORKSPACE_ID, Clip, Match, SelfAssessment, SelfAssessmentClip, User
 from app.pagination import Page, paginate
 from app.textutil import format_clock, slugify
 from app.timeutil import utcnow
@@ -128,9 +128,9 @@ def get_or_create(db: Session, match: Match, user: User) -> tuple[SelfAssessment
     return sa, True
 
 
-def create_standalone(db: Session, user: User) -> SelfAssessment:
+def create_standalone(db: Session, user: User, workspace_id: int = DEFAULT_WORKSPACE_ID) -> SelfAssessment:
     now = utcnow()
-    sa = SelfAssessment(match_id=None, user_id=user.id, created_at=now, updated_at=now)
+    sa = SelfAssessment(match_id=None, user_id=user.id, workspace_id=workspace_id, created_at=now, updated_at=now)
     db.add(sa)
     db.flush()
     return sa
@@ -363,19 +363,21 @@ def clip_hint(sa: SelfAssessment) -> dict[int, str]:
     return {row.id: row.clip.description for row in sa.rows if row.clip is not None and row.clip.description}
 
 
-def listing(db: Session, user: User, requested: int) -> tuple[list[SelfAssessment], Page, list[SelfAssessment]]:
+def listing(db: Session, user: User, requested: int,
+            workspace_id: int | None) -> tuple[list[SelfAssessment], Page, list[SelfAssessment]]:
     """(submitted sheets the user may see, their pager, the user's own sheets with drafts)."""
     load = (selectinload(SelfAssessment.match), selectinload(SelfAssessment.author))
-    mine = list(db.scalars(select(SelfAssessment).where(SelfAssessment.user_id == user.id).options(*load)
+    here = workspaces.belongs(SelfAssessment, [workspace_id])
+    mine = list(db.scalars(select(SelfAssessment).where(SelfAssessment.user_id == user.id, here).options(*load)
                            .order_by(SelfAssessment.updated_at.desc(), SelfAssessment.id.desc())))
     submitted: list[SelfAssessment] = []
     pager = paginate(0, 1, config.SELF_ASSESSMENT_PAGE_SIZE)
     if permissions.can_view_submitted_self_assessments(user):
         total = db.scalar(select(func.count()).select_from(SelfAssessment)
-                          .where(SelfAssessment.status == "submitted")) or 0
+                          .where(SelfAssessment.status == "submitted", here)) or 0
         pager = paginate(total, requested, config.SELF_ASSESSMENT_PAGE_SIZE)
         submitted = list(db.scalars(
-            select(SelfAssessment).where(SelfAssessment.status == "submitted").options(*load)
+            select(SelfAssessment).where(SelfAssessment.status == "submitted", here).options(*load)
             .order_by(SelfAssessment.submitted_at.desc(), SelfAssessment.id.desc())
             .limit(pager.size).offset(pager.offset)))
     return submitted, pager, mine

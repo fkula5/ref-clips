@@ -304,7 +304,7 @@ def test_group_filter_works_with_match_pagination(w, db):
         crew_match(w, "r1", "Ktoś")
     crew_match(w, "r3", "Ktoś")
     filters = match_list.parse_filters({"group": str(w.g.id), "page": "2"})
-    page = match_list.list_matches(db, filters, w.u["r1"].id, page_size=2)
+    page = match_list.list_matches(db, filters, w.u["r1"].id, page_size=2, workspace_id=1)
     assert (page.total, len(page.rows), page.page) == (3, 1, 2)
     assert f"group={w.g.id}" in filters.query(1) and "page=2" in filters.query(2)
 

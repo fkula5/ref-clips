@@ -27,8 +27,12 @@ def ordered(db: Session) -> list[Tag]:
     return list(db.scalars(select(Tag).order_by(Tag.position, Tag.id)))
 
 
-def usage_counts(db: Session) -> dict[int, int]:
-    return {tag_id: n for tag_id, n in db.execute(select(clip_tags.c.tag_id, func.count()).group_by(clip_tags.c.tag_id))}
+def usage_counts(db: Session, *, within=None) -> dict[int, int]:
+    """`within` (match ids of one workspace) limits the count to the clips of those matches."""
+    query = select(clip_tags.c.tag_id, func.count()).group_by(clip_tags.c.tag_id)
+    if within is not None:
+        query = query.join(Clip, Clip.id == clip_tags.c.clip_id).where(Clip.match_id.in_(within))
+    return {tag_id: n for tag_id, n in db.execute(query)}
 
 
 def renumber(db: Session) -> list[Tag]:

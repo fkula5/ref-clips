@@ -34,7 +34,7 @@ def upload_space(user) -> dict:
     """The form's size check; `uploads.check_space` stays the authority when the upload is created."""
     with SessionLocal() as db:
         acceptable = min(uploads.acceptable_bytes(db, user), config.UPLOAD_MAX_BYTES)
-        own = uploads.active_upload(db, user.id)
+        own = uploads.active_upload(db, user)
         active = {"filename": own.filename, "size": own.size_bytes} if own else None
     return {"max_bytes": config.UPLOAD_MAX_BYTES, "acceptable_bytes": acceptable,
             "acceptable_label": gb_label(acceptable), "note": space_note(acceptable), "active": active}

@@ -1,6 +1,7 @@
 """In-app notifications. The creating functions never commit: they run in the transaction of the event, so a
 notification exists exactly when the event does. Nobody is notified about their own action, and only
-active accounts that may see the target get one (a set, so a person who is both crew and author gets one).
+active members of the target's workspace who may see it get one (a set, so a person who is both crew and author
+gets one). A member who leaves stops seeing that workspace's notifications.
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from datetime import timedelta
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, permissions
+from app import config, permissions, workspaces
 from app.models import (Clip, Comment, GroupMember, Match, Notification, Rating, SelfAssessment, Sheet, TrainingGroup,
                         User, Video)
 from app.pagination import Page, paginate
@@ -34,7 +35,9 @@ def _deliver(db: Session, recipients: Iterable[int | None], *, actor_id: int, ki
     if not wanted:
         return
     now = utcnow()
-    for user in db.scalars(select(User).where(User.id.in_(wanted)).order_by(User.id)):
+    workspace_id = workspaces.workspace_of(db, group or self_assessment or match)
+    for user in db.scalars(select(User).where(User.id.in_(wanted), User.id.in_(workspaces.member_ids(workspace_id)))
+                           .order_by(User.id)):
         if may_see(user):
             db.add(Notification(
                 recipient_id=user.id, kind=kind, actor_id=actor_id, match_id=match.id if match else None,
@@ -71,7 +74,9 @@ def self_assessment_submitted(db: Session, sa: SelfAssessment) -> None:
     """The coaches of the groups the author belongs to as a referee; the sheet itself is open to every coach
     and admin on the list page.
     """
-    groups = select(GroupMember.group_id).where(GroupMember.user_id == sa.user_id, GroupMember.role == "referee")
+    groups = (select(GroupMember.group_id).join(TrainingGroup, TrainingGroup.id == GroupMember.group_id)
+              .where(GroupMember.user_id == sa.user_id, GroupMember.role == "referee",
+                     TrainingGroup.workspace_id == workspaces.workspace_of(db, sa)))
     coaches = db.scalars(select(GroupMember.user_id).where(GroupMember.group_id.in_(groups),
                                                            GroupMember.role == "coach"))
     _deliver(db, coaches, actor_id=sa.user_id, kind="self_assessment", match=sa.match, self_assessment=sa,
@@ -82,9 +87,19 @@ def group_added(db: Session, group: TrainingGroup, user_id: int, actor_id: int) 
     _deliver(db, [user_id], actor_id=actor_id, kind="group_added", match=None, group=group)
 
 
+def addressed_to(user_id: int):
+    """The account's notifications about workspaces it still belongs to (all of them, not only the current one)."""
+    mine = workspaces.memberships(user_id)
+    return (Notification.recipient_id == user_id) & or_(
+        Notification.match_id.in_(select(Match.id).where(Match.workspace_id.in_(mine))),
+        Notification.group_id.in_(select(TrainingGroup.id).where(TrainingGroup.workspace_id.in_(mine))),
+        Notification.match_id.is_(None) & Notification.self_assessment_id.in_(
+            select(SelfAssessment.id).where(SelfAssessment.workspace_id.in_(mine))))
+
+
 def unread_count(db: Session, user_id: int) -> int:
     return db.scalar(select(func.count()).select_from(Notification).where(
-        Notification.recipient_id == user_id, Notification.read_at.is_(None))) or 0
+        addressed_to(user_id), Notification.read_at.is_(None))) or 0
 
 
 def bell_label(count: int) -> str:
@@ -96,7 +111,7 @@ def bell_label(count: int) -> str:
 
 def page_of(db: Session, user_id: int, requested: int) -> tuple[list[Notification], Page]:
     size = config.NOTIFICATION_PAGE_SIZE
-    mine = Notification.recipient_id == user_id
+    mine = addressed_to(user_id)
     pager = paginate(db.scalar(select(func.count()).select_from(Notification).where(mine)) or 0, requested, size)
     items = list(db.scalars(
         select(Notification).where(mine)
@@ -113,7 +128,7 @@ def mark_read(notification: Notification) -> None:
 
 
 def mark_all_read(db: Session, user_id: int) -> None:
-    db.execute(update(Notification).where(Notification.recipient_id == user_id, Notification.read_at.is_(None))
+    db.execute(update(Notification).where(addressed_to(user_id), Notification.read_at.is_(None))
                .values(read_at=utcnow()))
 
 

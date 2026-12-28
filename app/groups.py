@@ -12,8 +12,9 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, notify, permissions, standalone
-from app.models import GROUP_ROLES, Clip, GroupMember, Match, MatchOfficial, Rating, TrainingGroup, User, Video
+from app import config, notify, permissions, standalone, workspaces
+from app.models import (DEFAULT_WORKSPACE_ID, GROUP_ROLES, Clip, GroupMember, Match, MatchOfficial, Rating,
+                        TrainingGroup, User, Video)
 from app.pagination import Page, paginate
 from app.timeutil import utcnow
 
@@ -30,23 +31,25 @@ class GroupError(Exception):
 
 
 def match_ids(group_id: int):
-    """Subquery of the ids of matches whose crew includes a referee member of the group."""
+    """Subquery of the ids of the group's workspace matches whose crew includes a referee member of the group."""
     return (select(MatchOfficial.match_id)
             .join(GroupMember, GroupMember.user_id == MatchOfficial.user_id)
+            .join(TrainingGroup, TrainingGroup.id == GroupMember.group_id)
+            .join(Match, (Match.id == MatchOfficial.match_id) & (Match.workspace_id == TrainingGroup.workspace_id))
             .where(GroupMember.group_id == group_id, GroupMember.role == "referee"))
 
 
-def all_groups(db: Session) -> list[TrainingGroup]:
-    return list(db.scalars(select(TrainingGroup).order_by(func.lower(TrainingGroup.name), TrainingGroup.id)))
-
-
-def groups_of(db: Session, user: User) -> list[TrainingGroup]:
-    """Everything an admin sees, otherwise the groups the user belongs to in either role."""
-    if permissions.can_manage_users(user):
-        return all_groups(db)
-    mine = select(GroupMember.group_id).where(GroupMember.user_id == user.id)
-    return list(db.scalars(select(TrainingGroup).where(TrainingGroup.id.in_(mine))
+def all_groups(db: Session, workspace_id: int | None) -> list[TrainingGroup]:
+    return list(db.scalars(select(TrainingGroup).where(TrainingGroup.workspace_id == workspace_id)
                            .order_by(func.lower(TrainingGroup.name), TrainingGroup.id)))
+
+
+def groups_of(db: Session, user: User, workspace_id: int | None) -> list[TrainingGroup]:
+    """Everything an admin sees, otherwise the groups the user belongs to in either role."""
+    found = all_groups(db, workspace_id)
+    if permissions.can_manage_users(user):
+        return found
+    return [group for group in found if any(m.user_id == user.id for m in group.members)]
 
 
 def _clean(name: str, description: str) -> tuple[str, str]:
@@ -60,9 +63,10 @@ def _clean(name: str, description: str) -> tuple[str, str]:
     return name, description
 
 
-def create_group(db: Session, creator: User, name: str, description: str) -> TrainingGroup:
+def create_group(db: Session, creator: User, name: str, description: str,
+                 workspace_id: int = DEFAULT_WORKSPACE_ID) -> TrainingGroup:
     name, description = _clean(name, description)
-    group = TrainingGroup(name=name, description=description, created_by=creator.id)
+    group = TrainingGroup(name=name, description=description, created_by=creator.id, workspace_id=workspace_id)
     group.members.append(GroupMember(user_id=creator.id, role="coach"))
     db.add(group)
     db.commit()
@@ -80,9 +84,13 @@ def delete_group(db: Session, group: TrainingGroup) -> None:
 
 
 def candidates(db: Session, group: TrainingGroup, role: str) -> list[User]:
-    """Active accounts with the matching role who are not in the group yet (in either role)."""
+    """Active members of the group's workspace with the matching role who are not in the group yet (in either
+    role).
+    """
     present = {m.user_id for m in group.members}
-    users = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name, User.id)).all()
+    users = db.scalars(select(User).where(User.is_active.is_(True),
+                                          User.id.in_(workspaces.member_ids(group.workspace_id)))
+                       .order_by(User.name, User.id)).all()
     return [u for u in users if role in u.roles and u.id not in present]
 
 
@@ -90,7 +98,8 @@ def add_member(db: Session, group: TrainingGroup, user_id: str | int, role: str,
     if role not in GROUP_ROLES:
         raise GroupError("Nieznana rola w grupie.")
     user = db.get(User, int(user_id)) if str(user_id).isdigit() else None
-    if user is None:
+    # An account outside the workspace is answered like an unknown id, so its name is not revealed.
+    if user is None or not workspaces.is_listed(db, user.id, group.workspace_id):
         raise GroupError("Wybierz konto z listy.")
     if role not in user.roles or not user.is_active:
         raise GroupError(f"Konto {user.name} nie jest aktywnym kontem z rolą „{GROUP_ROLES[role]}”.")
@@ -157,16 +166,17 @@ def activity(db: Session, group: TrainingGroup, days: int, now: datetime | None 
     def in_period(column):
         return func.coalesce(func.sum(case((column >= since, 1), else_=0)), 0)
 
+    here = workspaces.match_ids(group.workspace_id)
     videos = {uid: (n, last) for uid, n, last in db.execute(
         select(Video.created_by, in_period(Video.created_at), func.max(Video.created_at))
-        .where(Video.created_by.in_(ids), Video.match_id.in_(select(Match.id).where(standalone.real_matches())))
+        .where(Video.created_by.in_(ids), Video.match_id.in_(here.where(standalone.real_matches())))
         .group_by(Video.created_by))}
     markers = {uid: (n, last) for uid, n, last in db.execute(
         select(Clip.author_id, in_period(Clip.created_at), func.max(Clip.created_at))
-        .where(Clip.author_id.in_(ids)).group_by(Clip.author_id))}
+        .where(Clip.author_id.in_(ids), Clip.match_id.in_(here)).group_by(Clip.author_id))}
     described = {uid: (n, last) for uid, n, last in db.execute(
         select(Clip.described_by_id, in_period(Clip.described_at), func.max(Clip.described_at))
-        .where(Clip.described_by_id.in_(ids)).group_by(Clip.described_by_id))}
+        .where(Clip.described_by_id.in_(ids), Clip.match_id.in_(here)).group_by(Clip.described_by_id))}
     rows = []
     for member in referees:
         recordings, last_video = videos.get(member.user_id, (0, None))

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app import permissions, referee_profile
 from app.auth import require
 from app.db import get_db
+from app.loaders import current_workspace
 from app.models import RATING_VERDICTS, User
 from app.pagination import parse_page
 from app.textutil import format_clock
@@ -21,12 +22,14 @@ def _tally(value: referee_profile.Tally) -> dict:
 
 @router.get("/{user_id}")
 def referee_profile_page(request: Request, user_id: int, db: Session = Depends(get_db),
-                         viewer: User = require(permissions.can_view_referee_profile)):
-    person = referee_profile.referee_or_none(db, user_id)
+                         viewer: User = require(permissions.can_view_referee_profile),
+                         workspace_id: int | None = Depends(current_workspace)):
+    person = referee_profile.referee_or_none(db, viewer, user_id, workspace_id)
     if person is None:
         raise HTTPException(404, "Nie ma takiego sędziego")
     period = referee_profile.parse_period(request.query_params.get("range"))
-    profile = referee_profile.build(db, viewer, person, period, parse_page(request.query_params.get("page")))
+    profile = referee_profile.build(db, viewer, person, period, parse_page(request.query_params.get("page")),
+                                    workspace_id)
     key = referee_profile.person_key(person)
     return JSONResponse({
         "name": person.name, "active": person.is_active, "person": key,

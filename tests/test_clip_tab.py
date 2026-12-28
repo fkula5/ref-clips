@@ -279,7 +279,7 @@ def clip_list_key(tab, which):
     from app.db import SessionLocal
     official = tab["cc"] if which == "cc" else tab["u1"]
     with SessionLocal() as db:
-        return services.person_key(official.user_id, official.name, services.account_names(db))
+        return services.person_key(official.user_id, official.name, services.account_names(db, 1))
 
 
 def category_named_id(client, name):

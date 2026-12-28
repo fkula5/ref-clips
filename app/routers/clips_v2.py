@@ -14,11 +14,11 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from app import config, permissions, services, workspaces
+from app import config, permissions, services
 from app.auth import require, via_match
 from app.clip_list import query_clips
 from app.db import get_db
-from app.loaders import get_clip
+from app.loaders import current_workspace, get_clip
 from app.models import Clip, User
 from app.notes_parser import parse_time
 from app.storage import storage
@@ -43,14 +43,14 @@ def _csv_text(clips: list[Clip], names: dict[int, str]) -> str:
 
 @router.get("/clips/export.zip")
 def export_zip(db: Session = Depends(get_db), user: User = require(permissions.can_view),
+               workspace_id: int | None = Depends(current_workspace),
                match_id: int | None = None, video_id: int | None = None, person: str = "",
                category_id: int | None = None, period: str = "",
                ids: list[int] = Query(default=[])):
-    clips = query_clips(db, match_id=match_id, video_id=video_id, person=person or None,
+    clips = query_clips(db, workspace_id=workspace_id, match_id=match_id, video_id=video_id, person=person or None,
                         category_id=category_id, period=period or None, ids=ids or None,
                         with_comments=True)
-    clips = [c for c in clips
-             if c.clip_path and storage.exists(c.clip_path) and workspaces.can_access(db, user, c)]
+    clips = [c for c in clips if c.clip_path and storage.exists(c.clip_path)]
     if not clips:
         raise HTTPException(404, "Brak wyciętych klipów do wyeksportowania")
     names = dict(zip((c.id for c in clips), services.unique_filenames(services.clip_filename(c, with_tags=True) for c in clips)))

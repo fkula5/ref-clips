@@ -51,8 +51,9 @@ As a coordinator, I appoint coaches and take the role away, so that trusted peop
 ### WS-06 See only the current workspace
 As a member, I see only the resources of the current workspace, so that content of other workspaces stays out of my view.
 
-- Lists, search, notifications and e-mails show only the current workspace's resources.
-- A direct link to content of another workspace answers 404.
+- Lists and search show only the current workspace's resources.
+- Notifications and e-mails cover every workspace I am a member of.
+- A direct link to content of a workspace I am not a member of answers 404.
 
 ### WS-07 Switch between workspaces
 As a member of several workspaces, I switch between them, so that I can work in each one.

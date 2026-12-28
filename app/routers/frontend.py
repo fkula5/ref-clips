@@ -9,7 +9,7 @@ from app import (
     scoresheets, security, self_assessments, services, share, sheets, standalone, tags, training_sets,
 )
 from app.db import get_db
-from app.loaders import get_clip, get_match
+from app.loaders import current_workspace, get_clip, get_match
 from app.models import CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, Clip, Match, User, Video
 from app.routers.auth import THROTTLE_MESSAGE
 from app.routers.clips import convert_percent
@@ -56,10 +56,11 @@ def options(choices) -> list[dict[str, str]]:
 
 @router.get("/clips")
 def clips_index(request: Request, response: Response, db: Session = Depends(get_db),
-                user: User = auth.require(permissions.can_view)):
+                user: User = auth.require(permissions.can_view),
+                workspace_id: int | None = Depends(current_workspace)):
     response.headers["Cache-Control"] = "no-store"
     filters = clip_list.parse_filters(request.query_params)
-    clips, pager = clip_list.select_clip_page(db, filters)
+    clips, pager = clip_list.select_clip_page(db, filters, workspace_id=workspace_id)
     stats = clip_list.clip_stats(db, clips)
     return {
         "items": [{
@@ -77,15 +78,16 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
         "tags": [{**tag_data(tag), "description": tag.description} for tag in tags.ordered(db)],
         "options": {
             "match_id": options((match.id, match.title) for match in
-                                db.scalars(select(Match).where(standalone.real_matches())
+                                db.scalars(select(Match).where(standalone.real_matches(),
+                                                               Match.workspace_id == workspace_id)
                                            .order_by(Match.date.desc(), Match.id.desc()))),
-            "person": options([*services.people(db), (clip_list.TEAM, "Cały zespół")]),
+            "person": options([*services.people(db, workspace_id), (clip_list.TEAM, "Cały zespół")]),
             "category_id": options((c.id, c.name) for c in services.all_categories(db)),
             "period": options([*((period, period) for period in PERIODS), (clip_list.NO_PERIOD, "Nieustalona")]),
             "described": options([(clip_list.DESCRIBED_YES, "Opisane"), (clip_list.DESCRIBED_NO, "Nieopisane")]),
             "source": options(clip_list.SOURCE_CHOICES[1:]),
             "rating": options(clip_list.RATING_CHOICES),
-            "group": options((group.id, group.name) for group in groups.all_groups(db)),
+            "group": options((group.id, group.name) for group in groups.all_groups(db, workspace_id)),
         },
     }
 
@@ -97,7 +99,8 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
     mark_seen(request, db, clip_id=clip.id)
     comments, older = feedback.comments_of(db, clip_id=clip.id)
     navigation = clip_list.parse_filters(request.query_params)
-    previous, following = services.neighbours(clip_list.select_clips(db, navigation, match_id=clip.match_id), clip)
+    siblings = clip_list.select_clips(db, navigation, workspace_id=clip.match.workspace_id, match_id=clip.match_id)
+    previous, following = services.neighbours(siblings, clip)
     video = clip.video
     playable = clip.status == "cut" and clip.clip_path and storage.exists(clip.clip_path)
     full_recording = (not clip.match.standalone and not video.purged_at and video.status == "ready" and video.proxy_path
@@ -205,19 +208,20 @@ def logout(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/matches")
 def matches(request: Request, response: Response, db: Session = Depends(get_db),
-            user: User = auth.require(permissions.can_view)):
+            user: User = auth.require(permissions.can_view),
+            workspace_id: int | None = Depends(current_workspace)):
     response.headers["Cache-Control"] = "no-store"
     filters = match_list.parse_filters(request.query_params)
-    result = match_list.list_matches(db, filters, user.id)
+    result = match_list.list_matches(db, filters, user.id, workspace_id=workspace_id)
     return {
         "items": [{**match_data(row.match, row.state),
                    "clips": row.clips, "undescribed": row.undescribed,
                    "has_scoresheet": row.has_scoresheet}
                   for row in result.rows],
         "total": result.total, "page": result.page, "pages": result.pages,
-        "levels": leagues.filter_levels(db), "errors": filters.errors,
-        "people": options(services.people(db)),
-        "groups": options((group.id, group.name) for group in groups.all_groups(db)),
+        "levels": leagues.filter_levels(db, workspace_id), "errors": filters.errors,
+        "people": options(services.people(db, workspace_id)),
+        "groups": options((group.id, group.name) for group in groups.all_groups(db, workspace_id)),
     }
 
 
@@ -249,7 +253,7 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
     response.headers["Cache-Control"] = "no-store"
     mark_seen(request, db, match_id=match.id)
     filters = clip_list.parse_filters(request.query_params)
-    clips, pager = clip_list.select_clip_page(db, filters, match_id=match.id)
+    clips, pager = clip_list.select_clip_page(db, filters, workspace_id=match.workspace_id, match_id=match.id)
     all_clips, undescribed = db.execute(
         select(func.count(), func.coalesce(func.sum(case((Clip.described_at.is_(None), 1), else_=0)), 0))
         .where(Clip.match_id == match.id)).one()

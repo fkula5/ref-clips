@@ -52,9 +52,12 @@ def available_groups(db: Session) -> list[str]:
     return [*GROUPS, *sorted(extra)]
 
 
-def usage_counts(db: Session) -> dict[int, int]:
-    return {cid: n for cid, n in db.execute(
-        select(Clip.category_id, func.count()).where(Clip.category_id.is_not(None)).group_by(Clip.category_id))}
+def usage_counts(db: Session, *, within=None) -> dict[int, int]:
+    """`within` (match ids of one workspace) is for showing; the delete guard counts everywhere."""
+    query = select(Clip.category_id, func.count()).where(Clip.category_id.is_not(None)).group_by(Clip.category_id)
+    if within is not None:
+        query = query.where(Clip.match_id.in_(within))
+    return {cid: n for cid, n in db.execute(query)}
 
 
 def renumber(db: Session) -> list[Category]:
@@ -141,12 +144,16 @@ def set_active(db: Session, category: Category, active: bool) -> None:
     db.commit()
 
 
-def delete(db: Session, category: Category) -> None:
+def delete(db: Session, category: Category, *, within=None) -> None:
     """A used category can only be deactivated."""
     if category.is_custom:
         raise CategoryError("Kategorii „własna” nie można usunąć.")
     used = usage_counts(db).get(category.id, 0)
     if used:
+        here = usage_counts(db, within=within).get(category.id, 0)
+        if here != used:
+            raise CategoryInUseError(f"Kategoria „{category.name}” jest użyta także w innej organizacji — nie można "
+                                     "jej usunąć, tylko dezaktywować.")
         raise CategoryInUseError(
             f"Kategoria „{category.name}” jest użyta w klipach ({used}) — nie można jej usunąć, "
             "tylko dezaktywować (znika z wyboru, a istniejące klipy dalej ją pokazują).")

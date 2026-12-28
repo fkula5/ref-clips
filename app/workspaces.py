@@ -1,14 +1,61 @@
 """Object-level access by workspace. An object belongs to one workspace; only its active members and global
 administrators reach it. Everybody else must be answered exactly as if it did not exist, so callers turn a
 refusal into the same response they give for an unknown id.
+
+Collections are narrower than access: they show one workspace (the current one of the request), for administrators
+too. The filters below take that id; None (an account without a membership) matches nothing.
 """
 from __future__ import annotations
 
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app import permissions
-from app.models import (Clip, Comment, Match, MatchScoresheet, Notification, PeriodMark, Rating, SelfAssessment,
-                        ShareLink, Sheet, TrainingGroup, TrainingSet, UploadSession, User, Video, WorkspaceMember)
+from app.models import (DEFAULT_WORKSPACE_ID, AuthSession, Clip, Comment, Match, MatchScoresheet, Notification,
+                        PeriodMark, Rating, SelfAssessment, ShareLink, Sheet, TrainingGroup, TrainingSet,
+                        UploadSession, User, Video, WorkspaceMember)
+
+NO_WORKSPACE_MESSAGE = "Nie należysz do żadnej organizacji, więc nie możesz dodawać treści."
+
+
+def memberships(user_id: int):
+    """Subquery: the workspaces the account is an active member of."""
+    return select(WorkspaceMember.workspace_id).where(
+        WorkspaceMember.user_id == user_id, WorkspaceMember.status == "active")
+
+
+def member_ids(workspace_id: int | None):
+    """Subquery: the accounts that are active members, i.e. who may be offered and chosen there. An administrator
+    is one only with a membership of their own.
+    """
+    return select(WorkspaceMember.user_id).where(
+        WorkspaceMember.workspace_id == workspace_id, WorkspaceMember.status == "active")
+
+
+def is_listed(db: Session, user_id: int, workspace_id: int | None) -> bool:
+    return db.scalar(member_ids(workspace_id).where(WorkspaceMember.user_id == user_id)) is not None
+
+
+def match_ids(workspace_id: int | None):
+    return select(Match.id).where(Match.workspace_id == workspace_id)
+
+
+def belongs(model: type[SelfAssessment] | type[UploadSession], workspace_ids):
+    """SQL twin of `_workspaces_of` for the rows that have their own column only while there is no match.
+    `workspace_ids` is a list or a subquery.
+    """
+    return or_(model.match_id.is_(None) & model.workspace_id.in_(workspace_ids),
+               model.match_id.in_(select(Match.id).where(Match.workspace_id.in_(workspace_ids))))
+
+
+def current(db: Session, user: User, session: AuthSession) -> int | None:
+    """The workspace whose content the lists show and new content without a parent goes to."""
+    if session.workspace_id is not None and is_member(db, user, session.workspace_id):
+        return session.workspace_id
+    first = db.scalar(memberships(user.id).order_by(WorkspaceMember.workspace_id).limit(1))
+    if first is None and permissions.ADMIN in user.roles:
+        return DEFAULT_WORKSPACE_ID
+    return first
 
 
 def is_member(db: Session, user: User, workspace_id: int) -> bool:
@@ -44,6 +91,12 @@ def _workspaces_of(db: Session, obj) -> set[int]:
             target = obj.group or obj.self_assessment or obj.match or obj.clip or obj.sheet
             return _workspaces_of(db, target) if target else set()
     raise TypeError(f"No workspace rule for {type(obj).__name__}")
+
+
+def workspace_of(db: Session, obj) -> int:
+    """The single workspace of anything but a share link or a notification."""
+    (workspace_id,) = _workspaces_of(db, obj)
+    return workspace_id
 
 
 def can_access(db: Session, user: User, obj) -> bool:

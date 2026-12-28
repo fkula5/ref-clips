@@ -44,17 +44,22 @@ def active_names(db: Session) -> list[str]:
     return [league.name for league in ordered(db, active_only=True)]
 
 
-def usage_counts(db: Session, *, standalone: bool = False) -> dict[str, int]:
-    """Matches per exact level text; with `standalone` the clips without a match instead."""
-    return {level: n for level, n in db.execute(
-        select(Match.level, func.count()).where(Match.standalone.is_(standalone)).group_by(Match.level))}
+def usage_counts(db: Session, *, standalone: bool = False, within=None) -> dict[str, int]:
+    """Matches per exact level text; with `standalone` the clips without a match instead. `within` (match ids of
+    one workspace) is for showing; guards count everywhere, because the dictionary is shared.
+    """
+    query = select(Match.level, func.count()).where(Match.standalone.is_(standalone)).group_by(Match.level)
+    if within is not None:
+        query = query.where(Match.id.in_(within))
+    return {level: n for level, n in db.execute(query)}
 
 
-def filter_levels(db: Session) -> list[str]:
-    """Leagues in admin order (inactive too), then legacy match levels that are not in the list."""
+def filter_levels(db: Session, workspace_id: int | None) -> list[str]:
+    """Leagues in admin order (inactive too), then legacy match levels of the workspace not in the list."""
     names = [league.name for league in ordered(db)]
     known = set(names)
-    legacy = {lv.strip() for lv in db.scalars(select(Match.level).where(Match.standalone.is_(False)).distinct())
+    legacy = {lv.strip() for lv in db.scalars(select(Match.level).where(
+        Match.standalone.is_(False), Match.workspace_id == workspace_id).distinct())
               if lv and lv.strip()} - known
     return [*names, *sorted(legacy, key=lambda lv: (normalize(lv), lv))]
 
@@ -114,7 +119,7 @@ def merge_target(db: Session, league: League, name: str) -> League | None:
     return _same_name(db, " ".join((name or "").split()), league.id)
 
 
-def rename(db: Session, league: League, name: str, *, merge: bool = False) -> Renamed:
+def rename(db: Session, league: League, name: str, *, merge: bool = False, within=None) -> Renamed:
     """Matches and standalone self-assessments with the old name get the new one. When the new name belongs
     to another league, that needs `merge`: they move to the other league and this one is deleted.
     """
@@ -126,7 +131,9 @@ def rename(db: Session, league: League, name: str, *, merge: bool = False) -> Re
     target = other.name if other is not None else name
     moved = 0
     if target != old:
-        moved = db.execute(update(Match).where(Match.level == old).values(level=target)).rowcount
+        shown = select(func.count()).select_from(Match).where(Match.level == old)
+        moved = db.scalar(shown.where(Match.id.in_(within)) if within is not None else shown)
+        db.execute(update(Match).where(Match.level == old).values(level=target))
         db.execute(update(SelfAssessment).where(SelfAssessment.league == old).values(league=target))
     if other is not None:
         db.delete(league)
@@ -145,10 +152,16 @@ def set_active(db: Session, league: League, active: bool) -> None:
     db.commit()
 
 
-def delete(db: Session, league: League) -> None:
+def delete(db: Session, league: League, *, within=None) -> None:
     """A league used by matches can only be deactivated."""
-    used, clips = usage_counts(db).get(league.name, 0), usage_counts(db, standalone=True).get(league.name, 0)
-    if used or clips:
+    everywhere = [usage_counts(db, standalone=alone).get(league.name, 0) for alone in (False, True)]
+    if any(everywhere):
+        used, clips = (usage_counts(db, standalone=alone, within=within).get(league.name, 0)
+                       for alone in (False, True))
+        if [used, clips] != everywhere:
+            raise LeagueInUseError(
+                f"Liga „{league.name}” jest użyta także w innej organizacji — nie można jej usunąć, "
+                "tylko dezaktywować.")
         where = f"w meczach ({used})" + (f" i w klipach bez meczu ({clips})" if clips else "") if used else \
             f"w klipach bez meczu ({clips})"
         raise LeagueInUseError(
