@@ -11,6 +11,8 @@
    `npm run build` in `frontend/`: typecheck plus the production build of the Vue interface, the same steps as the
    Docker image). `unit` and `e2e` are required in the `main` protection; add `frontend` too, because a release image
    cannot be built when it fails. `e2e` also builds the Vue interface (`vite build`) first; the browser tests fail when the build is missing. If `e2e` fails, screenshots and logs are in the run artifacts (`e2e-artefakty`, 7 days).
+   A PR that changes only `docs/` and `*.md` files skips all three: the `changes` job detects it, and GitHub counts a
+   job skipped by `if:` as a passed required check.
 2. **PR title = history entry.** When merging with squash, the PR title becomes the commit on `main`, and from the commits
    [release-please](https://github.com/googleapis/release-please-action) calculates the version number and the list of changes
    (Conventional Commits): `fix:` raises the last digit, `feat:` the middle one, `feat!:` or `BREAKING CHANGE:` the first;

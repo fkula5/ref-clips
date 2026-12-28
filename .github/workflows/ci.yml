@@ -1,7 +1,8 @@
 # Tests (Python unit, browser e2e, Vue build): run on every PR to main and manually (workflow_dispatch).
 # Job names (`unit`, `e2e`, and `frontend` once it is added there) are stable because they are set as required
 # checks of the main protection (docs/ci-cd.md). No `paths:` or other filters that would skip the workflow: a skipped required check
-# would hang as "pending" and block the merge.
+# would hang as "pending" and block the merge. A job skipped by its own `if:` is different, it reports success:
+# that is how documentation-only PRs skip the tests (job `changes`).
 #
 # release.yml also uses workflow_dispatch for the release PR: a PR created by GITHUB_TOKEN does not
 # trigger `pull_request`, so the tests are started manually on its branch and the result is also
@@ -21,8 +22,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.diff.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # HEAD is the PR merge commit, so HEAD^1 is the base. --no-renames: code renamed to *.md still counts.
+      - id: diff
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          if [ -n "$files" ] && ! grep -qvE '^docs/|\.md$' <<<"$files"; then
+            echo "docs_only=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  # !cancelled(): when `changes` fails the tests run; a plain skip would count as success.
   unit:
     name: unit
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -64,6 +88,8 @@ jobs:
 
   e2e:
     name: e2e
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -122,6 +148,8 @@ jobs:
 
   frontend:
     name: frontend
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
