@@ -3,7 +3,8 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, event, inspect
+from sqlalchemy.engine import Engine
 
 from app import config
 from app.db import Base
@@ -16,6 +17,7 @@ EXPECTED_TABLES = {
     "training_groups", "group_members", "training_sets", "training_set_clips", "training_set_groups",
     "match_scoresheets", "email_preferences", "self_assessments", "self_assessment_clips", "leagues",
     "password_reset_requests", "audit_events", "tags", "clip_tags",
+    "workspaces", "workspace_members", "workspace_member_roles",
 }
 
 
@@ -615,3 +617,133 @@ def test_standalone_flag_migration_keeps_matches_and_downgrade_drops_carriers(tm
     assert "standalone" not in {c["name"] for c in inspect(create_engine(url)).get_columns("matches")}
     with engine.connect() as conn:
         assert conn.execute(text("SELECT id FROM matches")).scalars().all() == [1]
+
+
+WORKSPACE_SCOPED = ("matches", "self_assessments", "training_sets", "training_groups", "upload_sessions", "sessions")
+
+# One row or more in every table that mvp0020 rebuilds or that hangs off one of them.
+BEFORE_WORKSPACES = [
+    "INSERT INTO users (id, email, name, is_active) VALUES (1, 'all@b.pl', 'All', 1), (2, 'coach@b.pl', 'Coach', 1), "
+    "(3, 'ref@b.pl', 'Ref', 1), (4, 'admin@b.pl', 'Admin', 1), (5, 'gone@b.pl', 'Gone', 0)",
+    "INSERT INTO user_roles (user_id, role) VALUES (1, 'admin'), (1, 'coach'), (1, 'referee'), (2, 'coach'), "
+    "(3, 'referee'), (4, 'admin'), (5, 'coach'), (5, 'referee')",
+    "INSERT INTO sessions (id, user_id, token_hash, csrf_token, expires_at) VALUES (1, 1, 't', 'c', '2030-01-01')",
+    "INSERT INTO matches (id, date, level, team_a_name, team_a_color, team_b_name, team_b_color, created_by, "
+    "standalone) VALUES (1, '2026-10-28', 'II liga', 'A', '', 'B', '', 1, 0), "
+    "(2, '2026-11-01', 'II liga', '', '', '', '', 3, 1)",
+    "INSERT INTO match_officials (id, match_id, function, user_id) VALUES (1, 1, 'CC', 3)",
+    "INSERT INTO match_scoresheets (match_id, path, original_filename, content_type, size_bytes) "
+    "VALUES (1, 'scoresheets/x', 'p.pdf', 'application/pdf', 1)",
+    "INSERT INTO videos (id, match_id, size_bytes, content, status, label, original_filename) "
+    "VALUES (1, 1, 1, 'full', 'ready', '', '')",
+    "INSERT INTO period_marks (video_id, period, time_sec) VALUES (1, 'Q1', 0)",
+    "INSERT INTO clips (id, match_id, video_id, author_id, official_id, whole_team, time_sec, margin_before, "
+    "margin_after, description, status, clip_version) VALUES (1, 1, 1, 3, 1, 0, 10, 15, 15, 'Opis', 'cut', 1)",
+    "INSERT INTO tags (id, code, name, position) VALUES (1, 'DW', 'Double whistle', 10)",
+    "INSERT INTO clip_tags VALUES (1, 1)",
+    "INSERT INTO jobs (type, status, progress, video_id, clip_id) VALUES ('cut', 'done', 1, 1, 1)",
+    "INSERT INTO ratings (clip_id, coach_id, verdict, comment) VALUES (1, 2, 'correct', 'ok')",
+    "INSERT INTO comments (clip_id, author_id, body) VALUES (1, 2, 'Klip')",
+    "INSERT INTO comments (match_id, author_id, body) VALUES (1, 2, 'Mecz')",
+    "INSERT INTO sheets (id, match_id, coach_id) VALUES (1, 1, 2)",
+    "INSERT INTO sheet_columns (id, sheet_id, position, function, official_name) VALUES (1, 1, 0, 'CC', 'Ref')",
+    "INSERT INTO sheet_rows (id, sheet_id, position, name) VALUES (1, 1, 0, 'Mechanika')",
+    "INSERT INTO sheet_cells (row_id, column_id, text) VALUES (1, 1, 'ok')",
+    "INSERT INTO self_assessments (id, match_id, user_id, opinion) VALUES (1, 1, 3, 'Opinia'), (2, NULL, 3, 'Obcy')",
+    "INSERT INTO self_assessment_clips (self_assessment_id, clip_id, position) VALUES (1, 1, 0)",
+    "INSERT INTO training_groups (id, name, created_by) VALUES (1, 'G', 2)",
+    "INSERT INTO group_members (group_id, user_id, role) VALUES (1, 2, 'coach'), (1, 3, 'referee')",
+    "INSERT INTO training_sets (id, name, created_by) VALUES (1, 'Zestaw', 2)",
+    "INSERT INTO training_set_clips (set_id, clip_id, position) VALUES (1, 1, 1)",
+    "INSERT INTO training_set_groups (set_id, group_id) VALUES (1, 1)",
+    "INSERT INTO notifications (recipient_id, kind, match_id, clip_id) VALUES (3, 'clip_comment', 1, 1)",
+    "INSERT INTO notifications (recipient_id, kind, group_id) VALUES (3, 'group_added', 1)",
+    "INSERT INTO notifications (recipient_id, kind, self_assessment_id) VALUES (2, 'self_assessment', 2)",
+    "INSERT INTO share_links (id, token_hash, created_by, expires_at, video_id) VALUES (1, 'h', 1, '2030-01-01', NULL)",
+    "INSERT INTO share_link_clips VALUES (1, 1, 1)",
+    "INSERT INTO upload_sessions (id, user_id, match_id, filename, size_bytes, offset_bytes, reserved_bytes, "
+    "metadata_json, notes) VALUES ('abc', 3, 1, 'm.mp4', 10, 5, 0, '{}', 'n'), ('def', 3, NULL, 'n.mp4', 1, 0, 0, '{}', '')",
+]
+
+
+def _schema_and_rows(engine, columns=None):
+    """With `columns` (from an earlier call) rows are read through the same column list, so they stay comparable."""
+    from sqlalchemy import text
+
+    inspector = inspect(engine)
+    schema, rows = {}, {}
+    with engine.connect() as conn:
+        for table in sorted(set(inspector.get_table_names()) - {"alembic_version"}):
+            info = conn.exec_driver_sql(f"PRAGMA table_info({table})").all()
+            indexes = conn.exec_driver_sql(f"PRAGMA index_list({table})").all()
+            schema[table] = {
+                "columns": {tuple(c[1:]) for c in info},
+                "foreign_keys": {(f[2], f[3], f[4], f[6]) for f in
+                                 conn.exec_driver_sql(f"PRAGMA foreign_key_list({table})")},
+                "indexes": {(i[2], tuple(c[2] for c in conn.exec_driver_sql(f"PRAGMA index_info({i[1]})")))
+                            for i in indexes},
+                "checks": {(c["name"], c["sqltext"]) for c in inspector.get_check_constraints(table)},
+            }
+            names = (columns or {}).get(table) or [c[1] for c in info]
+            rows[table] = sorted((tuple(r) for r in conn.execute(text(f"SELECT {', '.join(names)} FROM {table}"))),
+                                 key=repr)
+    return schema, rows
+
+
+@pytest.fixture()
+def foreign_keys_on():
+    """Every connection Alembic opens starts like the app's own (app/db.py)."""
+    def enable(dbapi_conn, _record):
+        dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
+    event.listen(Engine, "connect", enable)
+    yield
+    event.remove(Engine, "connect", enable)
+
+
+def test_workspaces_migration_keeps_all_data_and_fills_the_default_workspace(tmp_path, foreign_keys_on):
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "mvp0019")
+    engine = create_engine(url)
+    with engine.begin() as conn:
+        for statement in BEFORE_WORKSPACES:
+            conn.exec_driver_sql(statement)
+    old_schema, old_rows = _schema_and_rows(engine)
+    columns = {table: [c[0] for c in sorted(info["columns"])] for table, info in old_schema.items()}
+    old_schema, old_rows = _schema_and_rows(engine, columns)
+    assert all(old_rows[table] for table in WORKSPACE_SCOPED)
+
+    command.upgrade(cfg, "head")
+    engine = create_engine(url)
+    schema, rows = _schema_and_rows(engine, columns)
+    for table, before in old_schema.items():
+        assert rows[table] == old_rows[table], table
+        added = schema[table]["columns"] - before["columns"]
+        assert before["columns"] <= schema[table]["columns"], table
+        assert before["foreign_keys"] <= schema[table]["foreign_keys"], table
+        assert (schema[table]["indexes"], schema[table]["checks"]) == (before["indexes"], before["checks"]), table
+        assert [c[0] for c in added] == (["workspace_id"] if table in WORKSPACE_SCOPED else []), table
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+        assert conn.execute(text("SELECT id, name, coordinator_id, archived_at FROM workspaces")).all() == [
+            (1, "PZK", None, None)]
+        assert conn.execute(text("SELECT workspace_id, user_id, status FROM workspace_members ORDER BY user_id")
+                            ).all() == [(1, user_id, "active") for user_id in (1, 2, 3, 4, 5)]
+        assert conn.execute(text("SELECT user_id, role FROM workspace_member_roles ORDER BY user_id, role")).all() == [
+            (1, "coach"), (1, "referee"), (2, "coach"), (3, "referee"), (5, "coach"), (5, "referee")]
+        for table in WORKSPACE_SCOPED:
+            expected = {None} if table == "sessions" else {1}
+            assert set(conn.execute(text(f"SELECT workspace_id FROM {table}")).scalars()) == expected, table
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+
+    command.downgrade(cfg, "mvp0019")
+    engine = create_engine(url)
+    assert _schema_and_rows(engine, columns) == (old_schema, old_rows)
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    command.upgrade(cfg, "head")
+    with create_engine(url).connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM workspace_members")).scalar() == 5
