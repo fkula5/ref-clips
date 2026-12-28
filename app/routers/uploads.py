@@ -143,13 +143,16 @@ def _create_standalone(request: Request, db: Session, user: User, info: dict[str
     audit.annotate(request, target="clip bez meczu")
     if not permissions.can_add_standalone_clip(user):
         raise UploadError(403, "Brak uprawnień do dodawania klipów")
+    workspace_id = workspaces.current(db, user, request.state.session)
+    if workspace_id is None:
+        raise UploadError(403, workspaces.NO_WORKSPACE_MESSAGE)
     if (problem := standalone.size_problem(size)):
         raise UploadError(413, problem)
     try:
-        details = standalone.parse_details(db, info, (info.get("tags") or "").split(","))
+        details = standalone.parse_details(db, info, workspace_id, (info.get("tags") or "").split(","))
     except standalone.StandaloneError as exc:
         raise UploadError(exc.status_code, str(exc)) from None
-    return uploads.create_session(db, user, None, size, filename, "", "full", details)
+    return uploads.create_session(db, user, None, size, filename, "", "full", details, workspace_id)
 
 
 @router.get("/uploads/{upload_id}/clip")

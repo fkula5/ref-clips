@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, groups, retention, services, standalone
+from app import config, groups, retention, services, standalone, workspaces
 from app.models import Clip, Match, MatchOfficial, MatchScoresheet, Video
 from app.pagination import paginate, parse_page
 
@@ -81,14 +81,14 @@ class MatchPage:
         return self.page < self.pages
 
 
-def _person_match_ids(db: Session, person: str) -> list[int]:
-    return [match_id for _, match_id, _ in services.person_officials(db, person)]
+def _person_match_ids(db: Session, person: str, workspace_id: int | None) -> list[int]:
+    return [match_id for _, match_id, _ in services.person_officials(db, person, workspace_id)]
 
 
-def list_matches(db: Session, filters: MatchFilters, user_id: int,
+def list_matches(db: Session, filters: MatchFilters, user_id: int, *, workspace_id: int | None,
                  page_size: int | None = None) -> MatchPage:
     page_size = page_size or config.MATCH_PAGE_SIZE
-    stmt = select(Match).where(standalone.real_matches())
+    stmt = select(Match).where(standalone.real_matches(), Match.id.in_(workspaces.match_ids(workspace_id)))
     if filters.date_from:
         stmt = stmt.where(Match.date >= filters.date_from)
     if filters.date_to:
@@ -96,7 +96,7 @@ def list_matches(db: Session, filters: MatchFilters, user_id: int,
     if filters.level:
         stmt = stmt.where(Match.level == filters.level)
     if filters.person:
-        stmt = stmt.where(Match.id.in_(_person_match_ids(db, filters.person)))
+        stmt = stmt.where(Match.id.in_(_person_match_ids(db, filters.person, workspace_id)))
     if filters.group:
         stmt = stmt.where(Match.id.in_(groups.match_ids(filters.group)))
     if filters.mine:

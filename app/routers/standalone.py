@@ -10,22 +10,25 @@ from sqlalchemy.orm import Session
 from app import config, leagues, permissions, services, standalone, tags
 from app.auth import require
 from app.db import get_db
+from app.loaders import creation_workspace
 from app.models import User
 
 router = APIRouter()
 
 
-def default_values(user: User) -> dict:
-    return {"league": "", "function": "", "referee_user": str(user.id) if "referee" in user.roles else "",
+def default_values(user: User, referee_ids: set[int]) -> dict:
+    return {"league": "", "function": "", "referee_user": str(user.id) if user.id in referee_ids else "",
             "referee_name": "", "category_id": "", "custom_category": "", "description": "", "tag_ids": []}
 
 
 @router.get("/clips/new")
-def new_standalone_clip(db: Session = Depends(get_db), user: User = require(permissions.can_add_standalone_clip)):
+def new_standalone_clip(db: Session = Depends(get_db), user: User = require(permissions.can_add_standalone_clip),
+                        workspace_id: int = Depends(creation_workspace)):
+    referees = services.referee_candidates(db, workspace_id)
     return JSONResponse({
-        "values": default_values(user),
+        "values": default_values(user, {u.id for u in referees}),
         "levels": [{"value": name, "label": name} for name in leagues.active_names(db)],
-        "referees": [{"value": str(u.id), "label": u.name} for u in services.referee_candidates(db)],
+        "referees": [{"value": str(u.id), "label": u.name} for u in referees],
         "functions": [{"value": key, "label": label} for key, label in standalone.FUNCTIONS.items()],
         "categories": [{"value": str(c.id), "label": c.name, "custom": c.is_custom}
                        for c in services.active_categories(db)],

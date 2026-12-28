@@ -95,6 +95,8 @@ def create_link(db: Session, user: User, clip_ids: list[str], days: str) -> tupl
              if workspaces.can_access(db, user, c)}
     if len(found) != len(ids):
         raise ShareError("Część zaznaczonych klipów już nie istnieje — odśwież listę i zaznacz je jeszcze raz.", 404)
+    if len({c.match.workspace_id for c in found.values()}) > 1:
+        raise ShareError("W jednym linku mogą być tylko klipy z jednej organizacji. Nic nie zostało udostępnione.")
     clips = sorted(found.values(), key=lambda c: (c.match_id, *services.clip_order_key(c)))
     denied = [c for c in clips if not permissions.can_share_clip(user, c)]
     if denied:

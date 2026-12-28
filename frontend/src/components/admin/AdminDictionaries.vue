@@ -5,7 +5,7 @@ import ConfirmAction from '../common/ConfirmAction.vue'
 import { useResource } from '../../composables/useResource'
 import MetaRow from '../common/MetaRow.vue'
 
-interface Entry { id: number; name: string; active: boolean; used: number; clips?: number; group?: string; aliases?: string; protected?: boolean }
+interface Entry { id: number; name: string; active: boolean; used: number; used_elsewhere: boolean; clips?: number; group?: string; aliases?: string; protected?: boolean }
 const props = defineProps<{ kind: string; title: string }>()
 const base = computed(() => `/admin/${props.kind}`)
 const { data, error, loading, saving, refresh, save } = useResource<{ items: Entry[]; groups?: string[] }>(() => base.value)
@@ -76,14 +76,14 @@ async function remove() {
           <q-item v-for="(item, index) in group.items" :key="item.id">
             <q-item-section>
               <q-item-label>{{ item.name }}</q-item-label>
-              <q-item-label caption><MetaRow :items="[item.active ? 'Aktywna' : 'Nieaktywna', ...(kind === 'leagues' ? [`Mecze: ${item.used}`, `Klipy bez meczu: ${item.clips ?? 0}`] : [`Użycia: ${item.used}`])]" /></q-item-label>
+              <q-item-label caption><MetaRow :items="[item.active ? 'Aktywna' : 'Nieaktywna', ...(kind === 'leagues' ? [`Mecze: ${item.used}`, `Klipy bez meczu: ${item.clips ?? 0}`] : [`Użycia: ${item.used}`]), ...(item.used_elsewhere ? ['Używana także w innej organizacji'] : [])]" /></q-item-label>
               <q-item-label v-if="item.aliases" caption>{{ item.aliases }}</q-item-label>
               <div class="row q-gutter-xs">
                 <q-btn flat dense label="Edytuj" :disable="saving" @click="edit(item)" />
                 <q-btn flat dense icon="arrow_upward" aria-label="Przesuń wyżej" :disable="index === 0 || saving || loading" @click="change(`/${item.id}/move`, { direction: 'up' })" />
                 <q-btn flat dense icon="arrow_downward" aria-label="Przesuń niżej" :disable="index + 1 === group.items.length || saving || loading" @click="change(`/${item.id}/move`, { direction: 'down' })" />
                 <q-btn v-if="!item.protected" flat dense :label="item.active ? 'Dezaktywuj' : 'Aktywuj'" :disable="saving" @click="change(`/${item.id}/active`, { active: item.active ? '0' : '1' })" />
-                <q-btn v-if="!item.protected && !item.used && !item.clips" flat dense color="negative" label="Usuń" :disable="saving" @click="deleting = item; confirmDelete = true" />
+                <q-btn v-if="!item.protected && !item.used && !item.clips && !item.used_elsewhere" flat dense color="negative" label="Usuń" :disable="saving" @click="deleting = item; confirmDelete = true" />
               </div>
             </q-item-section>
           </q-item>

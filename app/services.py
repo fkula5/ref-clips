@@ -5,10 +5,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from app import config, tags
+from app import config, tags, workspaces
 from app.models import (OFFICIAL_FUNCTIONS, PERIODS, Category, Clip, Job, Match, MatchOfficial,
                         PeriodMark, Setting, User, Video)
 from app.notes_parser import CategoryDef, ParsedLine, RefereeDef, parse_notes
@@ -53,15 +53,27 @@ def video_expiry(db: Session):
 Identity = tuple[str, object]
 
 
-def account_names(db: Session) -> dict[str, int]:
-    """Two accounts with the same name (even inactive) are left out, so a typed name cannot be assigned
-    to either.
-    """
+def _workspace_accounts(db: Session, workspace_id: int | None) -> list[tuple[int, str]]:
+    """Members, plus former members who still hold a crew slot there, so their history stays one person."""
+    in_crews = select(MatchOfficial.user_id).where(MatchOfficial.match_id.in_(workspaces.match_ids(workspace_id)),
+                                                   MatchOfficial.user_id.is_not(None))
+    return [(user_id, name) for user_id, name in db.execute(select(User.id, User.name).where(
+        or_(User.id.in_(workspaces.member_ids(workspace_id)), User.id.in_(in_crews))))]
+
+
+def _unique_names(accounts: Iterable[tuple[int, str]]) -> dict[str, int]:
     found: dict[str, int | None] = {}
-    for user_id, name in db.execute(select(User.id, User.name)):
+    for user_id, name in accounts:
         key = normalize(name)
         found[key] = None if key in found else user_id
     return {key: user_id for key, user_id in found.items() if user_id is not None}
+
+
+def account_names(db: Session, workspace_id: int | None) -> dict[str, int]:
+    """Two accounts with the same name (even inactive) are left out, so a typed name cannot be assigned
+    to either.
+    """
+    return _unique_names(_workspace_accounts(db, workspace_id))
 
 
 def identity(user_id: int | None, name: str | None, accounts: Mapping[str, int]) -> Identity:
@@ -80,41 +92,48 @@ def person_key(user_id: int | None, name: str | None, accounts: Mapping[str, int
     return f"{kind}{value}"
 
 
-def people(db: Session) -> list[tuple[str, str]]:
-    accounts = account_names(db)
-    user_names = {uid: name for uid, name in db.execute(select(User.id, User.name))}
+def people(db: Session, workspace_id: int | None) -> list[tuple[str, str]]:
+    listed = _workspace_accounts(db, workspace_id)
+    accounts, user_names = _unique_names(listed), dict(listed)
     found: dict[str, str] = {}
-    for user_id, name in db.execute(select(MatchOfficial.user_id, MatchOfficial.name)):
+    for user_id, name in db.execute(select(MatchOfficial.user_id, MatchOfficial.name)
+                                    .where(MatchOfficial.match_id.in_(workspaces.match_ids(workspace_id)))):
         kind, value = identity(user_id, name, accounts)
         found.setdefault(f"{kind}{value}", user_names[value] if kind == "u" else name)
     return sorted(found.items(), key=lambda kv: normalize(kv[1]))
 
 
-def person_officials(db: Session, person: str) -> list[tuple[int, int, str]]:
-    """(slot id, match id, function) of every crew slot that belongs to the person key, so a typed name
-    that equals an account's name counts for that account.
+def person_officials(db: Session, person: str, workspace_id: int | None) -> list[tuple[int, int, str]]:
+    """(slot id, match id, function) of every crew slot in the workspace that belongs to the person key, so a
+    typed name that equals an account's name counts for that account.
     """
-    accounts = account_names(db)
+    accounts = account_names(db, workspace_id)
     return [(oid, match_id, function) for oid, match_id, function, user_id, name in db.execute(
         select(MatchOfficial.id, MatchOfficial.match_id, MatchOfficial.function, MatchOfficial.user_id,
-               MatchOfficial.name))
+               MatchOfficial.name).where(MatchOfficial.match_id.in_(workspaces.match_ids(workspace_id))))
         if person_key(user_id, name, accounts) == person]
 
 
-def referee_candidates(db: Session) -> list[User]:
-    users = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.name)).all()
-    return [u for u in users if "referee" in u.roles]
+def referee_candidates(db: Session, workspace_id: int | None, assigned: Iterable[int | None] = ()) -> list[User]:
+    """Active referee accounts of the workspace. `assigned` are the accounts already on the edited object: one
+    who has left the workspace stays selectable, so saving the form does not drop them.
+    """
+    members = set(db.scalars(workspaces.member_ids(workspace_id)))
+    kept = {user_id for user_id in assigned if user_id is not None} - members
+    users = db.scalars(select(User).where(User.id.in_(members | kept)).order_by(User.name)).all()
+    return [u for u in users if u.id in kept or (u.is_active and "referee" in u.roles)]
 
 
-def officials_from_form(db: Session, form: dict[str, str]) -> list[tuple[str, int | None, str | None]]:
+def officials_from_form(db: Session, form: dict[str, str], workspace_id: int,
+                        assigned: Iterable[int | None] = ()) -> list[tuple[str, int | None, str | None]]:
     """Reads `<fn>_user` / `<fn>_name` (fn = cc, u1, u2) from the match form; returns (function,
     user_id, typed name) for filled slots.
     An account takes precedence over a typed name. CC and U1 are required, U2 optional. The same
     person cannot hold two slots (same account, same normalised typed name, or an account plus a
     typed name of that same person).
     """
-    allowed = {u.id for u in referee_candidates(db)}
-    accounts = account_names(db)
+    allowed = {u.id for u in referee_candidates(db, workspace_id, assigned)}
+    accounts = account_names(db, workspace_id)
     result: list[tuple[str, int | None, str | None]] = []
     seen: dict[Identity, tuple[str, bool]] = {}
     for function in OFFICIAL_FUNCTIONS:
@@ -154,7 +173,7 @@ def set_officials(db: Session, match: Match, officials: list[tuple[str, int | No
     (match, function) uniqueness holds: slots changing function are deleted first (clips remembered),
     then recreated.
     """
-    accounts = account_names(db)
+    accounts = account_names(db, match.workspace_id)
     incoming = {identity(user_id, name, accounts): (function, user_id, name)
                 for function, user_id, name in officials}
     # fetch the clips before deleting slots: the deletion (autoflush) sets official_id to NULL in the DB

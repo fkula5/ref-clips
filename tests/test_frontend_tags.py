@@ -20,7 +20,8 @@ def test_dictionary_tab_lists_and_changes_tags_as_json(w, who):
     listing = client.get("/admin/tags", headers=JSON)
     assert listing.status_code == 200 and listing.headers["Cache-Control"] == "no-store"
     assert listing.json() == {
-        "items": [{"id": first.id, "code": "DW", "name": "Double whistle", "description": "Dwa gwizdki", "used": 0}],
+        "items": [{"id": first.id, "code": "DW", "name": "Double whistle", "description": "Dwa gwizdki", "used": 0,
+                   "used_elsewhere": False}],
         "limits": {"code": tags.CODE_MAX, "name": tags.NAME_MAX, "description": tags.DESCRIPTION_MAX}}
 
     created = client.post("/admin/tags", data={"code": "hd", "name": "Help defender"}, headers=JSON)

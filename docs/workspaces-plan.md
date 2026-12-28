@@ -51,7 +51,7 @@ Each stage is one pull request and leaves the application releasable. No interfa
 |---|---|---|
 | 1 | Schema and migration: new tables and columns, default workspace "PZK", every account and its roles copied into it. New accounts and role changes keep memberships in step. | Migration tested on a copy of real-shaped data; no visible change |
 | 2 | Scope objects, files and watch rooms. Add the leak test (below). | Leak test passes for every route with an id |
-| 3 | Scope lists, pickers, aggregates, cross-references, notifications and digest. | Two-workspace tests show nothing foreign |
+| 3 | Scope lists, pickers, aggregates, cross-references, notifications and digest. New content without a parent gets the current workspace; content made from a parent keeps the parent's. A removed member's unfinished upload does not block them from starting a new one. | Two-workspace tests show nothing foreign |
 | 4 | Permissions read roles from the membership; `coach` and `referee` leave `user_roles`. | Permission tests cover different roles in two workspaces |
 | 5 | Interface: create workspace, assign coordinator, members, coaches, switcher. Move the one account out of "PZK". | End-to-end test of stories WS-01, 02, 05, 06, 07 |
 | 6 | Invite links with approval and account creation. | Stories WS-03, 04, including expiry and revocation |

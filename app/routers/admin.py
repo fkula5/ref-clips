@@ -6,9 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import (accounts, activity, audit, audit_log, categories, config, disk, leagues, permissions, retention, services,
-                 sheet_elements, tags, uploads)
+                 sheet_elements, tags, uploads, workspaces)
 from app.auth import require
 from app.db import get_db
+from app.loaders import current_workspace
 from app.models import USER_ROLES, VIDEO_STATUSES, Category, League, SheetElement, Tag, User, Video
 from app.pagination import parse_page
 from app.textutil import format_clock
@@ -38,8 +39,16 @@ def options(choices) -> list[dict[str, str]]:
     return [{"value": str(value), "label": label} for value, label in choices]
 
 
-def _dictionary_row(item, used: dict) -> dict:
-    return {"id": item.id, "name": item.name, "active": item.is_active, "used": used.get(item.id, 0)}
+def shown_matches(workspace_id: int | None = Depends(current_workspace)):
+    """The matches whose content the usage counts of the shared dictionaries are about."""
+    return workspaces.match_ids(workspace_id)
+
+
+def _dictionary_row(item, used: dict, everywhere: dict) -> dict:
+    """`used_elsewhere` hides the delete button where the shown count alone would offer it."""
+    here = used.get(item.id, 0)
+    return {"id": item.id, "name": item.name, "active": item.is_active, "used": here,
+            "used_elsewhere": everywhere.get(item.id, 0) > here}
 
 
 @router.get("")
@@ -140,19 +149,19 @@ def _get_category(db: Session, category_id: int) -> Category:
     return category
 
 
-def _categories_page(db: Session):
-    used = categories.usage_counts(db)
+def _categories_page(db: Session, within):
+    used, everywhere = categories.usage_counts(db, within=within), categories.usage_counts(db)
     return _json({
         "groups": categories.available_groups(db),
-        "items": [{**_dictionary_row(category, used), "group": group,
+        "items": [{**_dictionary_row(category, used, everywhere), "group": group,
                    "aliases": ", ".join(category.alias_list), "protected": category.is_custom}
                   for group, items in categories.grouped(db) for category in items],
     })
 
 
 @router.get("/categories")
-def categories_page(db: Session = Depends(get_db), _admin: User = categories_admin):
-    return _categories_page(db)
+def categories_page(db: Session = Depends(get_db), _admin: User = categories_admin, within=Depends(shown_matches)):
+    return _categories_page(db, within)
 
 
 @router.post("/categories")
@@ -204,11 +213,12 @@ def move_category(category_id: int, db: Session = Depends(get_db), _admin: User 
 
 
 @router.post("/categories/{category_id}/delete")
-def delete_category(category_id: int, db: Session = Depends(get_db), _admin: User = categories_admin):
+def delete_category(category_id: int, db: Session = Depends(get_db), _admin: User = categories_admin,
+                    within=Depends(shown_matches)):
     category = _get_category(db, category_id)
     name = category.name
     try:
-        categories.delete(db, category)
+        categories.delete(db, category, within=within)
     except categories.CategoryError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from exc
@@ -232,9 +242,10 @@ def _element_action(db: Session, action, notice: str):
 
 
 @router.get("/sheet-elements")
-def sheet_elements_page(db: Session = Depends(get_db), _admin: User = sheet_elements_admin):
-    used = sheet_elements.usage_counts(db)
-    return _json({"items": [_dictionary_row(item, used) for item in sheet_elements.ordered(db)]})
+def sheet_elements_page(db: Session = Depends(get_db), _admin: User = sheet_elements_admin,
+                        within=Depends(shown_matches)):
+    used, everywhere = sheet_elements.usage_counts(db, within=within), sheet_elements.usage_counts(db)
+    return _json({"items": [_dictionary_row(item, used, everywhere) for item in sheet_elements.ordered(db)]})
 
 
 @router.post("/sheet-elements")
@@ -266,10 +277,11 @@ def move_sheet_element(element_id: int, db: Session = Depends(get_db), _admin: U
 
 
 @router.post("/sheet-elements/{element_id}/delete")
-def delete_sheet_element(element_id: int, db: Session = Depends(get_db), _admin: User = sheet_elements_admin):
+def delete_sheet_element(element_id: int, db: Session = Depends(get_db), _admin: User = sheet_elements_admin,
+                         within=Depends(shown_matches)):
     element = _get_element(db, element_id)
     name = element.name
-    return _element_action(db, lambda: sheet_elements.delete(db, element), f"Usunięto element „{name}”.")
+    return _element_action(db, lambda: sheet_elements.delete(db, element, within=within), f"Usunięto element „{name}”.")
 
 
 def _get_league(db: Session, league_id: int) -> League:
@@ -289,10 +301,15 @@ def _league_action(db: Session, action, notice: str | None = None):
 
 
 @router.get("/leagues")
-def leagues_page(db: Session = Depends(get_db), _admin: User = leagues_admin):
-    used, clips = leagues.usage_counts(db), leagues.usage_counts(db, standalone=True)
-    return _json({"items": [{**_dictionary_row(item, {}), "used": used.get(item.name, 0),
-                             "clips": clips.get(item.name, 0)} for item in leagues.ordered(db)]})
+def leagues_page(db: Session = Depends(get_db), _admin: User = leagues_admin, within=Depends(shown_matches)):
+    used, clips = (leagues.usage_counts(db, standalone=alone, within=within) for alone in (False, True))
+    all_used, all_clips = (leagues.usage_counts(db, standalone=alone) for alone in (False, True))
+    return _json({"items": [{
+        "id": item.id, "name": item.name, "active": item.is_active,
+        "used": used.get(item.name, 0), "clips": clips.get(item.name, 0),
+        "used_elsewhere": (all_used.get(item.name, 0) > used.get(item.name, 0)
+                           or all_clips.get(item.name, 0) > clips.get(item.name, 0)),
+    } for item in leagues.ordered(db)]})
 
 
 @router.post("/leagues")
@@ -308,9 +325,10 @@ def _renamed_notice(result: leagues.Renamed) -> str:
 
 @router.post("/leagues/{league_id}/update")
 def update_league(league_id: int, db: Session = Depends(get_db), _admin: User = leagues_admin,
-                  name: str = Form(""), merge: int = Form(0)):
+                  name: str = Form(""), merge: int = Form(0), within=Depends(shown_matches)):
     league = _get_league(db, league_id)
-    return _league_action(db, lambda: leagues.rename(db, league, name, merge=bool(merge)), _renamed_notice)
+    return _league_action(db, lambda: leagues.rename(db, league, name, merge=bool(merge), within=within),
+                          _renamed_notice)
 
 
 @router.post("/leagues/{league_id}/active")
@@ -329,10 +347,11 @@ def move_league(league_id: int, db: Session = Depends(get_db), _admin: User = le
 
 
 @router.post("/leagues/{league_id}/delete")
-def delete_league(league_id: int, db: Session = Depends(get_db), _admin: User = leagues_admin):
+def delete_league(league_id: int, db: Session = Depends(get_db), _admin: User = leagues_admin,
+                  within=Depends(shown_matches)):
     league = _get_league(db, league_id)
     name = league.name
-    return _league_action(db, lambda: leagues.delete(db, league), f"Usunięto ligę „{name}”.")
+    return _league_action(db, lambda: leagues.delete(db, league, within=within), f"Usunięto ligę „{name}”.")
 
 
 def _get_tag(db: Session, tag_id: int) -> Tag:
@@ -352,11 +371,12 @@ def _tag_action(db: Session, action, notice: str | None = None):
 
 
 @router.get("/tags")
-def tags_page(db: Session = Depends(get_db), _admin: User = tags_admin):
-    used = tags.usage_counts(db)
+def tags_page(db: Session = Depends(get_db), _admin: User = tags_admin, within=Depends(shown_matches)):
+    used, everywhere = tags.usage_counts(db, within=within), tags.usage_counts(db)
     return _json({
         "items": [{"id": tag.id, "code": tag.code, "name": tag.name, "description": tag.description,
-                   "used": used.get(tag.id, 0)} for tag in tags.ordered(db)],
+                   "used": used.get(tag.id, 0), "used_elsewhere": everywhere.get(tag.id, 0) > used.get(tag.id, 0)}
+                  for tag in tags.ordered(db)],
         "limits": {"code": tags.CODE_MAX, "name": tags.NAME_MAX, "description": tags.DESCRIPTION_MAX},
     })
 
@@ -383,11 +403,18 @@ def move_tag(tag_id: int, db: Session = Depends(get_db), _admin: User = tags_adm
 
 
 @router.post("/tags/{tag_id}/delete")
-def delete_tag(tag_id: int, db: Session = Depends(get_db), _admin: User = tags_admin):
+def delete_tag(tag_id: int, db: Session = Depends(get_db), _admin: User = tags_admin,
+               within=Depends(shown_matches)):
     tag = _get_tag(db, tag_id)
     code = tag.code
-    return _tag_action(db, lambda: tags.delete(db, tag),
-                       lambda removed: f"Usunięto tag {code}" + (f" (zdjęty z klipów: {removed})." if removed else "."))
+    here = tags.usage_counts(db, within=within).get(tag.id, 0)
+
+    def notice(removed: int) -> str:
+        if removed > here:
+            return f"Usunięto tag {code} (zdjęty z klipów: {here}, a także z klipów w innych organizacjach)."
+        return f"Usunięto tag {code}" + (f" (zdjęty z klipów: {removed})." if removed else ".")
+
+    return _tag_action(db, lambda: tags.delete(db, tag), notice)
 
 
 @router.get("/retention")

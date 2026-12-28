@@ -48,7 +48,8 @@ def editor_data(db: Session, clip: Clip, user: User) -> dict:
             "levels": [{"value": level, "label": level} for level in levels]
                       + ([{"value": extra, "label": f"{extra} (nieaktywna)"}] if extra else []),
             "functions": [{"value": key, "label": label} for key, label in standalone.FUNCTIONS.items()],
-            "referees": [{"value": str(u.id), "label": u.name} for u in services.referee_candidates(db)],
+            "referees": [{"value": str(u.id), "label": u.name} for u in services.referee_candidates(
+                db, clip.match.workspace_id, [o.user_id for o in clip.match.officials])],
         }
     return {
         "values": form_values(clip),

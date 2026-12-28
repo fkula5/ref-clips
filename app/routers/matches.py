@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import leagues, permissions, services, uploads
 from app.auth import require
 from app.db import get_db
-from app.loaders import get_match
+from app.loaders import creation_workspace, get_match
 from app.models import OFFICIAL_FUNCTIONS, Match, UploadSession, User
 from app.storage import storage
 from app.timeutil import local_tz
@@ -46,15 +46,19 @@ def _form_values(match: Match | None, user: User | None = None) -> dict:
             values[f"{key}_name"] = official.name or ""
     else:
         values["date"] = datetime.now(local_tz()).date().isoformat()  # "today" in the local timezone, not UTC
-        if user is not None and "referee" in user.roles:
+        if user is not None:
             values["cc_user"] = str(user.id)
     return values
 
 
-def _form_response(db: Session, user: User, match: Match | None, values: dict,
+def _assigned(match: Match) -> list[int]:
+    return [o.user_id for o in match.officials if o.user_id is not None]
+
+
+def _form_response(db: Session, user: User, match: Match | None, values: dict, workspace_id: int,
                    error: str | None = None, status_code: int = 200):
     levels, extra_level = leagues.match_form_choices(db, match.level if match else "")
-    referees = services.referee_candidates(db)
+    referees = services.referee_candidates(db, workspace_id, _assigned(match) if match else ())
     if error is not None:
         raise HTTPException(status_code, error)
     return JSONResponse({
@@ -79,7 +83,7 @@ def _save(db: Session, user: User, match: Match, form: dict[str, str]) -> None:
             raise services.MatchFormError(f"{label}: najwyżej {limit} znaków.")
     if not leagues.allowed_for_match(db, form["level"], match.level):
         raise services.MatchFormError("Wybierz ligę z listy.")
-    officials = services.officials_from_form(db, form)
+    officials = services.officials_from_form(db, form, match.workspace_id, _assigned(match))
     if not permissions.can_save_match(user, [user_id for _, user_id, _ in officials]):
         raise services.MatchForbiddenError(
             "Jako sędzia możesz zapisać tylko mecz, w którego obsadzie jesteś — wybierz swoje konto "
@@ -91,19 +95,21 @@ def _save(db: Session, user: User, match: Match, form: dict[str, str]) -> None:
 
 
 @router.get("/matches/new")
-def new_match(db: Session = Depends(get_db), user: User = require(permissions.can_create_match)):
-    return _form_response(db, user, None, _form_values(None, user))
+def new_match(db: Session = Depends(get_db), user: User = require(permissions.can_create_match),
+              workspace_id: int = Depends(creation_workspace)):
+    referee = user.id in {u.id for u in services.referee_candidates(db, workspace_id)}
+    return _form_response(db, user, None, _form_values(None, user if referee else None), workspace_id)
 
 
 @router.post("/matches")
 def create_match(db: Session = Depends(get_db), user: User = require(permissions.can_create_match),
-                 form: dict[str, str] = Depends(match_form)):
-    match = Match(created_by=user.id)
+                 workspace_id: int = Depends(creation_workspace), form: dict[str, str] = Depends(match_form)):
+    match = Match(created_by=user.id, workspace_id=workspace_id)
     try:
         _save(db, user, match, form)
     except services.MatchFormError as exc:
         db.rollback()
-        return _form_response(db, user, None, form, str(exc), exc.status_code)
+        return _form_response(db, user, None, form, workspace_id, str(exc), exc.status_code)
     db.add(match)
     db.commit()
     return JSONResponse({"id": match.id}, status_code=201, headers={"Location": f"/matches/{match.id}"})
@@ -112,7 +118,7 @@ def create_match(db: Session = Depends(get_db), user: User = require(permissions
 @router.get("/matches/{match_id}/edit")
 def edit_match(db: Session = Depends(get_db), match: Match = Depends(get_match),
                user: User = require(permissions.can_edit_match, get_match)):
-    return _form_response(db, user, match, _form_values(match))
+    return _form_response(db, user, match, _form_values(match), match.workspace_id)
 
 
 @router.post("/matches/{match_id}")
@@ -123,7 +129,7 @@ def update_match(request: Request, db: Session = Depends(get_db), match: Match =
         _save(db, user, match, form)
     except services.MatchFormError as exc:
         db.rollback()
-        return _form_response(db, user, match, form, str(exc), exc.status_code)
+        return _form_response(db, user, match, form, match.workspace_id, str(exc), exc.status_code)
     db.commit()
     return JSONResponse({"id": match.id})
 

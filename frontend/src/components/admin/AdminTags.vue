@@ -4,7 +4,7 @@ import { ref } from 'vue'
 import ConfirmAction from '../common/ConfirmAction.vue'
 import { useResource } from '../../composables/useResource'
 
-interface Tag { id: number; code: string; name: string; description: string; used: number }
+interface Tag { id: number; code: string; name: string; description: string; used: number; used_elsewhere: boolean }
 interface TagData { items: Tag[]; limits: { code: number; name: number; description: number } }
 
 const { data, error, loading, saving, refresh, save } = useResource<TagData>(() => '/admin/tags')
@@ -98,7 +98,7 @@ function askDelete(tag: Tag) {
       </q-list>
     </template>
     <ConfirmAction v-if="deleting" v-model="confirmDelete" title="Usunąć tag?" label="Usuń tag" :busy="saving"
-      :message="`${deleting.code} (${deleting.name}). ${deleting.used ? `Zostanie zdjęty z klipów: ${deleting.used}.` : 'Żaden klip go nie używa.'}`"
+      :message="`${deleting.code} (${deleting.name}). ${deleting.used ? `Zostanie zdjęty z klipów: ${deleting.used}.` : 'Żaden klip go nie używa.'}${deleting.used_elsewhere ? ' Zostanie też zdjęty z klipów w innych organizacjach.' : ''}`"
       @confirm="remove" />
   </section>
 </template>

@@ -23,9 +23,9 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, mail, notify, security
+from app import config, mail, notify, security, workspaces
 from app.models import (DIGEST_EVENTS, RATING_VERDICTS, Clip, Comment, EmailPreference, GroupMember, Match,
-                        MatchOfficial, Notification, User)
+                        MatchOfficial, Notification, TrainingGroup, User)
 from app.timeutil import local, local_tz, to_local, utcnow
 
 log = logging.getLogger("digest")
@@ -150,11 +150,16 @@ def window_start(last: datetime | None, until: datetime) -> datetime:
 
 
 def _coached_matches(user_id: int):
-    """Matches whose crew includes a referee of a group the user coaches."""
+    """Matches whose crew includes a referee of a group the user coaches, in the group's workspace, for every
+    workspace the user belongs to.
+    """
     coached = select(GroupMember.group_id).where(GroupMember.user_id == user_id, GroupMember.role == "coach")
     return (select(MatchOfficial.match_id)
             .join(GroupMember, GroupMember.user_id == MatchOfficial.user_id)
-            .where(GroupMember.role == "referee", GroupMember.group_id.in_(coached)))
+            .join(TrainingGroup, TrainingGroup.id == GroupMember.group_id)
+            .join(Match, (Match.id == MatchOfficial.match_id) & (Match.workspace_id == TrainingGroup.workspace_id))
+            .where(GroupMember.role == "referee", GroupMember.group_id.in_(coached),
+                   Match.workspace_id.in_(workspaces.memberships(user_id))))
 
 
 def _first_words(text: str) -> str:
@@ -226,7 +231,7 @@ def collect(db: Session, user: User, pref: EmailPreference | None, since: dateti
     if "self_assessment_submitted" in events:
         kinds.append("self_assessment")
     notes = list(db.scalars(
-        select(Notification).where(Notification.recipient_id == user.id, Notification.kind.in_(kinds),
+        select(Notification).where(notify.addressed_to(user.id), Notification.kind.in_(kinds),
                                    Notification.created_at > since, Notification.created_at <= until)
         .options(selectinload(Notification.actor), selectinload(Notification.match),
                  selectinload(Notification.group), selectinload(Notification.sheet),

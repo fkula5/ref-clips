@@ -13,7 +13,7 @@ from urllib.parse import urlencode
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import clip_list, config, permissions, services, standalone
+from app import clip_list, config, permissions, services, standalone, workspaces
 from app.models import (RATING_VERDICTS, Category, Clip, Comment, GroupMember, Match, MatchOfficial, Rating,
                         TrainingGroup, User)
 from app.pagination import Page, paginate
@@ -103,26 +103,30 @@ class Profile:
     comments: list[Comment]
 
 
-def referee_or_none(db: Session, user_id: int) -> User | None:
+def referee_or_none(db: Session, viewer: User, user_id: int, workspace_id: int | None) -> User | None:
+    """A referee of the workspace, or the viewer: one's own profile always opens, empty without a workspace."""
     user = db.get(User, user_id)
-    return user if user is not None and permissions.REFEREE in user.roles else None
+    if user is None or permissions.REFEREE not in user.roles:
+        return None
+    return user if user.id == viewer.id or workspaces.is_listed(db, user.id, workspace_id) else None
 
 
-def visible_groups(db: Session, viewer: User, person: User) -> list[TrainingGroup]:
+def visible_groups(db: Session, viewer: User, person: User, workspace_id: int | None) -> list[TrainingGroup]:
     """Group membership is only shown where the viewer may open the group page (admin or a coach of the
     group); elsewhere that page answers 404 to keep the list of referees private.
     """
     groups = db.scalars(select(TrainingGroup).join(GroupMember).where(
-        GroupMember.user_id == person.id, GroupMember.role == "referee")
+        GroupMember.user_id == person.id, GroupMember.role == "referee", TrainingGroup.workspace_id == workspace_id)
         .order_by(func.lower(TrainingGroup.name), TrainingGroup.id))
     return [g for g in groups if permissions.can_view_group(viewer, g)]
 
 
-def build(db: Session, viewer: User, person: User, period: str, requested_page: int) -> Profile:
+def build(db: Session, viewer: User, person: User, period: str, requested_page: int,
+          workspace_id: int | None) -> Profile:
     key = person_key(person)
     since = period_start(period)
-    filters = dict(person=key, since=since)
-    slots = services.person_officials(db, key)
+    filters = dict(person=key, since=since, workspace_id=workspace_id)
+    slots = services.person_officials(db, key, workspace_id)
     function_of = {match_id: function for _, match_id, function in slots}
 
     base = clip_list._filtered(db, **filters)
@@ -161,5 +165,5 @@ def build(db: Session, viewer: User, person: User, period: str, requested_page: 
         .options(selectinload(Comment.author), selectinload(Comment.clip).selectinload(Clip.match),
                  selectinload(Comment.clip).selectinload(Clip.official))
         .order_by(Comment.id.desc()).limit(RECENT_LIMIT)))
-    return Profile(person, period, since, visible_groups(db, viewer, person), count, total, categorised,
+    return Profile(person, period, since, visible_groups(db, viewer, person, workspace_id), count, total, categorised,
                    total.clips - categorised.clips, categories, rows, pager, recent, clip_list.clip_stats(db, recent), ratings, comments)

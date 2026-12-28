@@ -95,7 +95,7 @@ ALLOWED: dict[tuple[str, str], str] = {
     **{(method, path): TOKEN for method, path in (
         ("GET", "/set-password/{token}"), ("POST", "/set-password/{token}"), ("GET", "/unsubscribe/{token}"),
         ("HEAD", "/unsubscribe/{token}"), ("POST", "/unsubscribe/{token}"))},
-    ("GET", "/referees/{user_id}"): "an account, not a workspace object; the profile's aggregates are stage 3",
+    ("GET", "/referees/{user_id}"): "an account, not a workspace object: see test_workspace_lists",
     ("POST", "/admin/users/{user_id}/roles"): ACCOUNTS,
     ("POST", "/admin/users/{user_id}/active"): ACCOUNTS,
     ("POST", "/admin/users/{user_id}/invite"): ACCOUNTS,
@@ -116,7 +116,7 @@ NO_OBJECT_ID = {
     ("POST", "/forgot-password"),
     ("GET", "/api/frontend/csrf"), ("POST", "/api/frontend/login"), ("GET", "/api/frontend/session"),
     ("POST", "/api/frontend/logout"),
-    ("GET", "/api/frontend/clips"), ("GET", "/api/frontend/matches"),  # lists: stage 3
+    ("GET", "/api/frontend/clips"), ("GET", "/api/frontend/matches"),  # lists: see test_workspace_lists
     ("GET", "/admin"), ("GET", "/admin/users"), ("POST", "/admin/users"), ("GET", "/admin/categories"),
     ("POST", "/admin/categories"), ("GET", "/admin/sheet-elements"), ("POST", "/admin/sheet-elements"),
     ("GET", "/admin/leagues"), ("POST", "/admin/leagues"), ("GET", "/admin/tags"), ("POST", "/admin/tags"),
@@ -142,8 +142,8 @@ DECLARED_IDS = {
     ("GET", "/matches/{match_id}/describe", "video_id"): "only picks among the match's recordings",
     ("POST", "/clips/{clip_id}/update", "category_id"): "shared dictionary",
     ("POST", "/clips/{clip_id}/update", "tag_ids"): "shared dictionary",
-    ("POST", "/groups/{group_id}/referees", "user_id"): "an account: people pickers are stage 3",
-    ("POST", "/groups/{group_id}/coaches", "user_id"): "an account: people pickers are stage 3",
+    ("POST", "/groups/{group_id}/referees", "user_id"): "an account: see test_workspace_lists",
+    ("POST", "/groups/{group_id}/coaches", "user_id"): "an account: see test_workspace_lists",
     ("POST", "/admin/activity/uploads/cancel", "upload_id"): ADMIN_ONLY,
 }
 
@@ -614,7 +614,7 @@ def test_a_foreign_group_cannot_be_pinned(worlds):
 
 
 def test_foreign_objects_already_linked_to_my_own_stay_hidden(worlds):
-    """Nothing prevents such links yet (stage 3), so the lookups behind them must not follow them."""
+    """Such links can no longer be made; the lookups behind them must not follow old ones either."""
     db, mine, theirs = worlds.db, worlds.a.ids, worlds.b.ids
     db.add_all([TrainingSetClip(set_id=mine["set"], clip_id=theirs["clip"], position=2),
                 TrainingSetGroup(set_id=mine["set"], group_id=theirs["spare_group"])])
