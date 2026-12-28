@@ -6,8 +6,9 @@ from __future__ import annotations
 import datetime as dt
 from datetime import datetime
 
-from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey, Index,
-                        Integer, String, Table, Text, UniqueConstraint, func)
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey,
+                        ForeignKeyConstraint, Index, Integer, String, Table, Text, UniqueConstraint, delete, event,
+                        func, insert, literal, select)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -35,6 +36,10 @@ NOTIFICATION_KINDS = {
     "self_assessment": "wysłana samoocena",
 }
 GROUP_ROLES = {"coach": "szkoleniowiec", "referee": "sędzia"}
+DEFAULT_WORKSPACE_ID = 1
+DEFAULT_WORKSPACE_NAME = "PZK"
+WORKSPACE_MEMBER_STATUSES = ("pending", "active")
+WORKSPACE_ROLES = ("coach", "referee")  # admin stays global, in user_roles only
 # Events of the daily e-mail digest, in display order (see app/digest.py).
 DIGEST_EVENTS = {
     "new_clips_in_groups": "Nowe opisane klipy w meczach sędziów z moich grup",
@@ -48,6 +53,11 @@ DIGEST_EVENTS = {
 
 def _in(column: str, values) -> str:
     return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+def _workspace_column() -> Mapped[int]:
+    # The server default lets code that knows nothing about workspaces keep inserting.
+    return mapped_column(ForeignKey("workspaces.id"), server_default=str(DEFAULT_WORKSPACE_ID))
 
 
 class User(Base):
@@ -82,6 +92,70 @@ class UserRole(Base):
     role: Mapped[str] = mapped_column(String(20), primary_key=True)
 
 
+class Workspace(Base):
+    __tablename__ = "workspaces"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), unique=True)
+    coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_members"
+    __table_args__ = (CheckConstraint(_in("status", WORKSPACE_MEMBER_STATUSES), name="status_valid"),)
+
+    workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    status: Mapped[str] = mapped_column(String(10))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class WorkspaceMemberRole(Base):
+    __tablename__ = "workspace_member_roles"
+    __table_args__ = (
+        ForeignKeyConstraint(["workspace_id", "user_id"],
+                             ["workspace_members.workspace_id", "workspace_members.user_id"], ondelete="CASCADE"),
+        CheckConstraint(_in("role", WORKSPACE_ROLES), name="role_valid"),
+    )
+
+    workspace_id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(primary_key=True)
+    role: Mapped[str] = mapped_column(String(20), primary_key=True)
+
+
+# The migration inserts this row itself; this covers databases built with create_all.
+@event.listens_for(Workspace.__table__, "after_create")
+def _create_default_workspace(table, connection, **_kwargs) -> None:
+    connection.execute(table.insert().values(id=DEFAULT_WORKSPACE_ID, name=DEFAULT_WORKSPACE_NAME))
+
+
+# user_roles is still the source of truth. Mapper events mirror it into the default workspace whichever code
+# path made the change; bulk insert()/delete() statements would bypass them.
+@event.listens_for(User, "after_insert")
+def _join_default_workspace(_mapper, connection, user: User) -> None:
+    connection.execute(insert(WorkspaceMember).values(
+        workspace_id=DEFAULT_WORKSPACE_ID, user_id=user.id, status="active"))
+
+
+@event.listens_for(UserRole, "after_insert")
+def _add_workspace_role(_mapper, connection, row: UserRole) -> None:
+    if row.role not in WORKSPACE_ROLES:
+        return
+    # Selected from the membership so that a role change can never add an account to the workspace.
+    membership = select(WorkspaceMember.workspace_id, WorkspaceMember.user_id, literal(row.role)).where(
+        WorkspaceMember.workspace_id == DEFAULT_WORKSPACE_ID, WorkspaceMember.user_id == row.user_id)
+    connection.execute(insert(WorkspaceMemberRole).from_select(["workspace_id", "user_id", "role"], membership))
+
+
+@event.listens_for(UserRole, "after_delete")
+def _remove_workspace_role(_mapper, connection, row: UserRole) -> None:
+    connection.execute(delete(WorkspaceMemberRole).where(
+        WorkspaceMemberRole.workspace_id == DEFAULT_WORKSPACE_ID,
+        WorkspaceMemberRole.user_id == row.user_id, WorkspaceMemberRole.role == row.role))
+
+
 class AuthSession(Base):
     """Only the hash of the cookie token is stored."""
     __tablename__ = "sessions"
@@ -92,6 +166,7 @@ class AuthSession(Base):
     csrf_token: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime)
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"))  # unused yet
 
     user: Mapped[User] = relationship(lazy="joined")
 
@@ -150,6 +225,7 @@ class Match(Base):
     # A hidden "carrier" of one clip added without a match (see app/standalone.py): it holds the league, the
     # referee and the uploaded file so the clip keeps working like any other. Every match list must skip it.
     standalone: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    workspace_id: Mapped[int] = _workspace_column()
 
     creator: Mapped[User | None] = relationship(foreign_keys=[created_by])
     officials: Mapped[list[MatchOfficial]] = relationship(
@@ -301,6 +377,7 @@ class UploadSession(Base):
     notes: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+    workspace_id: Mapped[int] = _workspace_column()
 
 
 class UploadRejection(Base):
@@ -569,6 +646,7 @@ class SelfAssessment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())  # set in code
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime)
+    workspace_id: Mapped[int] = _workspace_column()
 
     match: Mapped[Match | None] = relationship(back_populates="self_assessments")
     author: Mapped[User] = relationship()
@@ -777,6 +855,7 @@ class TrainingGroup(Base):
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    workspace_id: Mapped[int] = _workspace_column()
 
     members: Mapped[list[GroupMember]] = relationship(
         back_populates="group", cascade="all, delete-orphan", lazy="selectin", order_by="GroupMember.id")
@@ -823,6 +902,7 @@ class TrainingSet(Base):
     show_names: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    workspace_id: Mapped[int] = _workspace_column()
 
     items: Mapped[list[TrainingSetClip]] = relationship(
         back_populates="training_set", cascade="all, delete-orphan", order_by="TrainingSetClip.position")
