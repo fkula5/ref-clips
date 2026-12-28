@@ -116,7 +116,8 @@ def get_or_create(db: Session, match: Match, user: User) -> tuple[SelfAssessment
     if existing is not None:
         return existing, False
     now = utcnow()
-    sa = SelfAssessment(match_id=match.id, user_id=user.id, created_at=now, updated_at=now)
+    sa = SelfAssessment(match_id=match.id, user_id=user.id, workspace_id=match.workspace_id,
+                        created_at=now, updated_at=now)
     db.add(sa)
     try:
         db.flush()

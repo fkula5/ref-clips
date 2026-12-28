@@ -16,7 +16,7 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.requests import ClientDisconnect
 
-from app import audit, config, permissions, services, standalone, uploads, web
+from app import audit, config, permissions, services, standalone, uploads, web, workspaces
 from app.auth import require
 from app.db import get_db
 from app.models import Clip, Match, UploadSession, User
@@ -62,7 +62,7 @@ def _own_upload(db: Session, user: User, upload_id: str) -> UploadSession:
     """Someone else's and nonexistent uploads look the same (404); one inactive for more than 24 h is
     deleted and returns 410.
     """
-    up = db.get(UploadSession, upload_id)
+    up = workspaces.get(db, user, UploadSession, upload_id)
     if up is None or up.user_id != user.id:
         raise _fail(UploadError(404, "Nie ma takiego wgrywania"))
     if uploads.is_stale(up):
@@ -115,7 +115,7 @@ def create_upload(request: Request, db: Session = Depends(get_db), user: User = 
             up = _create_standalone(request, db, user, info, size, filename)
             return _created(up)
         match_id = info.get("match_id", "")
-        match = db.get(Match, int(match_id)) if match_id.isdigit() else None
+        match = workspaces.get(db, user, Match, int(match_id)) if match_id.isdigit() else None
         if match is None or match.standalone:
             raise UploadError(400, "Brak meczu w metadanych uploadu (match_id)")
         audit.annotate(request, target=f"match {match.id}")
@@ -214,7 +214,7 @@ def upload_offset(upload_id: str, db: Session = Depends(get_db), user: User = up
 
 @router.delete("/uploads/{upload_id}", dependencies=[Depends(tus_version)])
 def terminate_upload(request: Request, upload_id: str, db: Session = Depends(get_db), user: User = uploader):
-    up = db.get(UploadSession, upload_id)
+    up = workspaces.get(db, user, UploadSession, upload_id)
     if up is None or up.user_id != user.id:
         raise _fail(UploadError(404, "Nie ma takiego wgrywania"))
     if up.match_id:

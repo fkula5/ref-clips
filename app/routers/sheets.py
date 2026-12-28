@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import permissions, sheets
+from app import permissions, sheets, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.loaders import get_match
@@ -27,7 +27,7 @@ def sheet_for(check: Callable[[User, Sheet], bool], *, gate: Callable[[User, She
     `check` fails for someone who passed the gate.
     """
     def dependency(sheet_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)) -> Sheet:
-        sheet = db.get(Sheet, sheet_id)
+        sheet = workspaces.get(db, user, Sheet, sheet_id)
         if sheet is None or not gate(user, sheet):
             raise HTTPException(404, NOT_FOUND)
         if not check(user, sheet):

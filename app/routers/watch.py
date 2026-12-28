@@ -10,7 +10,7 @@ from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
-from app import accounts, config, permissions, watch
+from app import accounts, config, permissions, watch, workspaces
 from app.auth import require
 from app.db import SessionLocal
 from app.loaders import get_video
@@ -39,7 +39,7 @@ async def create_room(video: Video = Depends(get_video), user: User = require(pe
 async def open_room(room_id: str, user: User = require(permissions.can_view)):
     """The shared link. The token goes in the fragment of the redirect, so it never reaches logs."""
     room = watch.registry.get(room_id)
-    if room is None:
+    if room is None or await run_in_threadpool(_hidden, user.id, room.video_id):
         raise HTTPException(404, "Pokój nie istnieje lub został zamknięty")
     return RedirectResponse(f"/videos/{room.video_id}#room={room.id}", status_code=303)
 
@@ -65,6 +65,13 @@ def _identity(token: str | None) -> tuple[int, str] | None:
         return (session.user.id, session.user.name) if session else None
 
 
+def _hidden(user_id: int, video_id: int) -> bool:
+    """The recording is in a workspace the account does not belong to."""
+    with SessionLocal() as db:
+        user, video = db.get(User, user_id), db.get(Video, video_id)
+        return bool(user and video and not workspaces.can_access(db, user, video))
+
+
 def _may_watch(user_id: int, video_id: int) -> bool:
     with SessionLocal() as db:
         user, video = db.get(User, user_id), db.get(Video, video_id)
@@ -85,7 +92,7 @@ async def watch_socket(ws: WebSocket, room_id: str):
     # From here on the caller is a logged-in user, so refusals carry an application close code.
     await ws.accept()
     room = watch.registry.get(room_id)
-    if room is None:
+    if room is None or await run_in_threadpool(_hidden, identity[0], room.video_id):
         await ws.close(code=watch.CLOSE_GONE)
         return
     if not await run_in_threadpool(_may_watch, identity[0], room.video_id):
@@ -100,7 +107,7 @@ async def watch_socket(ws: WebSocket, room_id: str):
     try:
         async with anyio.create_task_group() as group:
             group.start_soon(_writer, ws, person, group.cancel_scope)
-            group.start_soon(_watchdog, person, token)
+            group.start_soon(_watchdog, person, token, room.video_id)
             await _reader(ws, room, person)
             group.cancel_scope.cancel()
     finally:
@@ -151,9 +158,11 @@ async def _writer(ws: WebSocket, person: watch.Participant, scope: anyio.CancelS
     scope.cancel()
 
 
-async def _watchdog(person: watch.Participant, token: str | None) -> None:
-    """A logout or a deactivated account ends the live connection too."""
+async def _watchdog(person: watch.Participant, token: str | None, video_id: int) -> None:
+    """A logout, a deactivated account or a lost membership ends the live connection too."""
     while True:
         await anyio.sleep(watch.SESSION_RECHECK_SECONDS)
         if await run_in_threadpool(_identity, token) is None:
             person.close(watch.CLOSE_SESSION)
+        elif await run_in_threadpool(_hidden, person.user_id, video_id):
+            person.close(watch.CLOSE_FORBIDDEN)

@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from app import leagues, permissions, self_assessment_pdf, self_assessments, share
+from app import leagues, permissions, self_assessment_pdf, self_assessments, share, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.loaders import get_match
@@ -32,7 +32,7 @@ NOT_FOUND = "Nie ma takiej samooceny"
 def sa_for(check: Callable[[User, SelfAssessment], bool]):
     def dependency(self_assessment_id: int, db: Session = Depends(get_db),
                    user: User = Depends(current_user)) -> SelfAssessment:
-        sa = db.get(SelfAssessment, self_assessment_id)
+        sa = workspaces.get(db, user, SelfAssessment, self_assessment_id)
         if sa is None or not permissions.can_view_self_assessment(user, sa):
             raise HTTPException(404, NOT_FOUND)
         if not check(user, sa):

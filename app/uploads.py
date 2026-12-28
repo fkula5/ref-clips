@@ -188,6 +188,8 @@ def create_session(db: Session, user: User, match: Match | None, size: int, file
         id=secrets.token_hex(16), user_id=user.id, match_id=match_id, filename=filename,
         size_bytes=size, offset_bytes=0, reserved_bytes=size + config.DRAFT_RESERVE_BYTES,
         metadata_json=json.dumps(info), updated_at=utcnow())
+    if match is not None:
+        up.workspace_id = match.workspace_id
     db.add(up)
     db.commit()
     storage.open_update(part_key(up.id)).close()
@@ -238,6 +240,7 @@ def finish(db: Session, up: UploadSession) -> Video | None:
     if details is not None:
         author = db.get(User, up.user_id)
         match, video, clip = standalone.create_clip(db, author, details, new_video)
+        match.workspace_id = up.workspace_id
         services.queue_transcode(db, video)
         target = f"video {video.id}, clip {clip.id}"
     else:
