@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import permissions, share, training_sets
+from app import permissions, share, training_sets, workspaces
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_clip, get_training_set
@@ -81,7 +81,7 @@ def set_clip(request: Request, clip_id: int, db: Session = Depends(get_db),
              training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_view)):
     items = training_sets.items_of(db, training_set)
     index = training_sets.locate(items, clip_id)
-    if index is None:
+    if index is None or not workspaces.can_access(db, user, items[index].clip):
         raise HTTPException(404, "Tego klipu nie ma w zestawie")
     item = items[index]
     clip = item.clip
@@ -100,7 +100,7 @@ def set_clip_download(clip_id: int, db: Session = Depends(get_db),
                       user: User = require(permissions.can_view)):
     """The file name follows the set's name setting, so hidden names never reach a downloaded file."""
     item = db.get(training_sets.TrainingSetClip, (training_set.id, clip_id))
-    if item is None:
+    if item is None or not workspaces.can_access(db, user, item.clip):
         raise HTTPException(404, "Tego klipu nie ma w zestawie")
     clip = item.clip
     if not clip.clip_path or not storage.exists(clip.clip_path):
@@ -132,7 +132,7 @@ def save_note(clip_id: int, db: Session = Depends(get_db),
               training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set),
               note: str = Form("")):
     try:
-        training_sets.set_note(db, training_set, clip_id, note)
+        training_sets.set_note(db, user, training_set, clip_id, note)
     except SetError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from None
@@ -144,7 +144,7 @@ def move_clip(*, clip_id: int, db: Session = Depends(get_db),
               training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set),
               direction: str = Form("")):
     try:
-        training_sets.move_clip(db, training_set, clip_id, direction)
+        training_sets.move_clip(db, user, training_set, clip_id, direction)
     except SetError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from None
@@ -155,7 +155,7 @@ def move_clip(*, clip_id: int, db: Session = Depends(get_db),
 def remove_clip(*, clip_id: int, db: Session = Depends(get_db),
                 training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set)):
     try:
-        training_sets.remove_clip(db, training_set, clip_id)
+        training_sets.remove_clip(db, user, training_set, clip_id)
     except SetError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from None
@@ -167,7 +167,7 @@ def pin_to_group(db: Session = Depends(get_db),
                  training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_edit_set),
                  group_id: str = Form("")):
     try:
-        training_sets.pin(db, training_set, group_id)
+        training_sets.pin(db, user, training_set, group_id)
     except SetError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from exc
@@ -179,7 +179,7 @@ def unpin_from_group(*, group_id: int, db: Session = Depends(get_db),
                      training_set: TrainingSet = Depends(get_training_set),
                      user: User = require(permissions.can_edit_set)):
     try:
-        training_sets.unpin(db, training_set, group_id)
+        training_sets.unpin(db, user, training_set, group_id)
     except SetError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from None

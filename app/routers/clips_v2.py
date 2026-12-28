@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from app import config, permissions, services
+from app import config, permissions, services, workspaces
 from app.auth import require, via_match
 from app.clip_list import query_clips
 from app.db import get_db
@@ -49,7 +49,8 @@ def export_zip(db: Session = Depends(get_db), user: User = require(permissions.c
     clips = query_clips(db, match_id=match_id, video_id=video_id, person=person or None,
                         category_id=category_id, period=period or None, ids=ids or None,
                         with_comments=True)
-    clips = [c for c in clips if c.clip_path and storage.exists(c.clip_path)]
+    clips = [c for c in clips
+             if c.clip_path and storage.exists(c.clip_path) and workspaces.can_access(db, user, c)]
     if not clips:
         raise HTTPException(404, "Brak wyciętych klipów do wyeksportowania")
     names = dict(zip((c.id for c in clips), services.unique_filenames(services.clip_filename(c, with_tags=True) for c in clips)))

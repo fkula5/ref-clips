@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import notify, permissions, services
+from app import notify, permissions, services, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.models import NOTIFICATION_KINDS, RATING_VERDICTS, Notification, User
@@ -19,7 +19,7 @@ router = APIRouter()
 
 def own_notification(notification_id: int, db: Session = Depends(get_db),
                      user: User = Depends(current_user)) -> Notification:
-    notification = db.get(Notification, notification_id)
+    notification = workspaces.get(db, user, Notification, notification_id)
     if notification is None or not permissions.can_view_notification(user, notification):
         raise HTTPException(404, "Nie ma takiego powiadomienia")
     return notification

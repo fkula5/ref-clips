@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import groups, permissions, training_sets
+from app import groups, permissions, training_sets, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.groups import GroupError
@@ -42,7 +42,7 @@ def group_for(check: Callable[[User, TrainingGroup], bool]):
     """
     def dependency(group_id: int, db: Session = Depends(get_db),
                    user: User = Depends(current_user)) -> TrainingGroup:
-        group = db.get(TrainingGroup, group_id)
+        group = workspaces.get(db, user, TrainingGroup, group_id)
         if group is None or not permissions.can_view_group(user, group):
             raise HTTPException(404, NOT_FOUND)
         if not check(user, group):

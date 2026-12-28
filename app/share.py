@@ -25,7 +25,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, permissions, services
+from app import config, permissions, services, workspaces
 from app.models import Clip, ShareLink, ShareLinkClip, User, Video
 from app.security import hash_token, new_token
 from app.storage import storage
@@ -91,7 +91,8 @@ def create_link(db: Session, user: User, clip_ids: list[str], days: str) -> tupl
     """
     valid_days = parse_days(days)
     ids = parse_clip_ids(clip_ids)
-    found = {c.id: c for c in db.scalars(select(Clip).where(Clip.id.in_(ids)))}
+    found = {c.id: c for c in db.scalars(select(Clip).where(Clip.id.in_(ids)))
+             if workspaces.can_access(db, user, c)}
     if len(found) != len(ids):
         raise ShareError("Część zaznaczonych klipów już nie istnieje — odśwież listę i zaznacz je jeszcze raz.", 404)
     clips = sorted(found.values(), key=lambda c: (c.match_id, *services.clip_order_key(c)))

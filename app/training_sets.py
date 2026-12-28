@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, feedback, groups, services, share
+from app import config, feedback, groups, services, share, workspaces
 from app.models import Clip, TrainingGroup, TrainingSet, TrainingSetClip, TrainingSetGroup, User
 from app.pagination import Page, paginate
 
@@ -150,8 +150,9 @@ def add_clip_to(db: Session, user: User, clip: Clip, set_id: str, new_name: str)
     _require_ready(clip)
     if new_name:
         training_set = create_set(db, user, new_name)
+        training_set.workspace_id = clip.match.workspace_id
     else:
-        found = db.get(TrainingSet, _int(set_id)) if _int(set_id) is not None else None
+        found = workspaces.get(db, user, TrainingSet, _int(set_id)) if _int(set_id) is not None else None
         if found is None:
             raise SetError("Wybierz zestaw z listy albo wpisz nazwę nowego.")
         training_set = found
@@ -164,17 +165,17 @@ def locate(items: list[TrainingSetClip], clip_id: int) -> int | None:
     return next((i for i, item in enumerate(items) if item.clip_id == clip_id), None)
 
 
-def _item(db: Session, training_set: TrainingSet, clip_id: int) -> TrainingSetClip:
+def _item(db: Session, user: User, training_set: TrainingSet, clip_id: int) -> TrainingSetClip:
     item = db.get(TrainingSetClip, (training_set.id, clip_id))
-    if item is None:
+    if item is None or not workspaces.can_access(db, user, item.clip):
         raise SetError("Tego klipu nie ma w zestawie.", 404)
     return item
 
 
-def move_clip(db: Session, training_set: TrainingSet, clip_id: int, direction: str) -> None:
+def move_clip(db: Session, user: User, training_set: TrainingSet, clip_id: int, direction: str) -> None:
     if direction not in ("up", "down"):
         raise SetError("Nieznany kierunek przesunięcia.")
-    _item(db, training_set, clip_id)
+    _item(db, user, training_set, clip_id)
     items = list(training_set.items)
     index = locate(items, clip_id)
     target = index - 1 if direction == "up" else index + 1
@@ -184,21 +185,21 @@ def move_clip(db: Session, training_set: TrainingSet, clip_id: int, direction: s
         db.commit()
 
 
-def remove_clip(db: Session, training_set: TrainingSet, clip_id: int) -> None:
-    item = _item(db, training_set, clip_id)
+def remove_clip(db: Session, user: User, training_set: TrainingSet, clip_id: int) -> None:
+    item = _item(db, user, training_set, clip_id)
     training_set.items.remove(item)
     _renumber(training_set.items)
     db.commit()
 
 
-def set_note(db: Session, training_set: TrainingSet, clip_id: int, raw: str) -> None:
+def set_note(db: Session, user: User, training_set: TrainingSet, clip_id: int, raw: str) -> None:
     note = clean_note(raw)
-    _item(db, training_set, clip_id).note = note
+    _item(db, user, training_set, clip_id).note = note
     db.commit()
 
 
-def pin(db: Session, training_set: TrainingSet, group_id: str) -> TrainingGroup:
-    group = db.get(TrainingGroup, _int(group_id)) if _int(group_id) is not None else None
+def pin(db: Session, user: User, training_set: TrainingSet, group_id: str) -> TrainingGroup:
+    group = workspaces.get(db, user, TrainingGroup, _int(group_id)) if _int(group_id) is not None else None
     if group is None:
         raise SetError("Wybierz grupę z listy.")
     if any(p.group_id == group.id for p in training_set.pins):
@@ -208,9 +209,9 @@ def pin(db: Session, training_set: TrainingSet, group_id: str) -> TrainingGroup:
     return group
 
 
-def unpin(db: Session, training_set: TrainingSet, group_id: int) -> TrainingGroup:
+def unpin(db: Session, user: User, training_set: TrainingSet, group_id: int) -> TrainingGroup:
     pinned = next((p for p in training_set.pins if p.group_id == group_id), None)
-    if pinned is None:
+    if pinned is None or not workspaces.can_access(db, user, pinned.group):
         raise SetError("Zestaw nie jest przypięty do tej grupy.", 404)
     group = pinned.group
     training_set.pins.remove(pinned)
