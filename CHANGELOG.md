@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.1](https://github.com/fkula5/ref-clips/compare/v1.27.0...v1.27.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **vue:** second interface polish ([#116](https://github.com/fkula5/ref-clips/issues/116)) ([2c408df](https://github.com/fkula5/ref-clips/commit/2c408df7ea9cd6400255671dc205c849ddab3d8d))
+
 ## [1.27.0](https://github.com/fkula5/ref-clips/compare/v1.26.2...v1.27.0) (2026-12-06)
 
 
