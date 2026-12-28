@@ -68,8 +68,8 @@ As an administrator, I archive a workspace, so that it stops being used without 
 
 ## Migration
 
-- One default workspace, "PZK", receives all existing data and all existing accounts except one.
-- Where the one remaining account goes is not decided yet.
+- One default workspace, "PZK", receives all existing data and all existing accounts.
+- One account does not belong there. It is moved once members can be managed (see [workspaces-plan.md](workspaces-plan.md)); where it goes is not decided yet.
 - The e-mail address of that account must not be stored in this repository.
 
 ## Proposed, not yet confirmed

@@ -1,0 +1,85 @@
+# Workspaces: implementation plan
+
+Plan for the stories in [workspaces.md](workspaces.md). Nothing here is implemented yet.
+
+## Design
+
+### Data
+
+| Change | Detail |
+|---|---|
+| `workspaces` | `id`, `name` (unique), `coordinator_id` → users, `archived_at`, `created_at` |
+| `workspace_members` | `workspace_id`, `user_id`, `status` (`pending`, `active`), `created_at`; unique per pair |
+| `workspace_member_roles` | `workspace_id`, `user_id`, `role` (`coach`, `referee`); both may be held, as today |
+| `workspace_invites` | `workspace_id`, `token_hash`, `created_by`, `expires_at`, `revoked_at` |
+| `workspace_id` column | on `matches`, `self_assessments`, `training_sets`, `training_groups`, `upload_sessions` |
+| `sessions.workspace_id` | the workspace currently selected |
+
+Videos, clips, comments, ratings, sheets and scoresheets inherit the workspace from their match. A clip without a match inherits it from its hidden carrier match. `upload_sessions` and `self_assessments` need their own column because `match_id` may be empty.
+
+`admin` stays a global role in `user_roles`. `coach` and `referee` move to the membership. The coordinator has the rights of a managing coach plus appointing coaches.
+
+### Access rules
+
+1. An object belongs to one workspace. Without an active membership there (and without `admin`) the answer is 404.
+2. Roles are read from the object's workspace. Actions without an object (add a match, open a list) use the selected workspace.
+3. Opening a link to an object in another of my workspaces opens it and selects that workspace.
+4. An archived workspace refuses every write.
+
+Scoping is explicit: one module (`app/workspaces.py`) provides the membership check and the query filters, and `app/loaders.py` applies them. No implicit ORM-wide filter, because column queries and aggregates would slip past it unnoticed.
+
+## Places that must be scoped
+
+| Area | Where |
+|---|---|
+| Object lookups | `loaders.py`, plus direct `db.get` calls in routers: sheets, self-assessments, groups, ratings, comments, notifications, uploads, retention |
+| Media and files | video stream and download, clip file and download, scoresheets, set clip download, ZIP export, self-assessment PDF and ZIP |
+| Watch rooms | create, open, and the WebSocket permission check |
+| Lists and filters | `match_list.py`, `clip_list.py`, filter options in `routers/frontend.py`, self-assessment list, sets, groups, review queue |
+| People pickers | crew and referee options in `services.py`, group candidates, `routers/matches.py` |
+| Aggregates | `referee_profile.py`, group activity, league and category usage counts |
+| Cross-references | adding a clip to a set, pinning a set to a group, attaching a clip to a self-assessment: both sides must share a workspace |
+| Background | `notify.py` recipients, `digest.py` queries, notification list and bell (hide items from workspaces the user left) |
+
+Public share links (`/s/…`) keep working without login. Creating and listing them is scoped.
+
+## Stages
+
+Each stage is one pull request and leaves the application releasable. No interface for creating a second workspace exists until stage 5, so partial scoping cannot leak.
+
+| # | Stage | Done when |
+|---|---|---|
+| 1 | Schema and migration: new tables and columns, default workspace "PZK", every account and its roles copied into it. New accounts and role changes keep memberships in step. | Migration tested on a copy of real-shaped data; no visible change |
+| 2 | Scope objects, files and watch rooms. Add the leak test (below). | Leak test passes for every route with an id |
+| 3 | Scope lists, pickers, aggregates, cross-references, notifications and digest. | Two-workspace tests show nothing foreign |
+| 4 | Permissions read roles from the membership; `coach` and `referee` leave `user_roles`. | Permission tests cover different roles in two workspaces |
+| 5 | Interface: create workspace, assign coordinator, members, coaches, switcher. Move the one account out of "PZK". | End-to-end test of stories WS-01, 02, 05, 06, 07 |
+| 6 | Invite links with approval and account creation. | Stories WS-03, 04, including expiry and revocation |
+| 7 | Archiving. | Story WS-08; every write refused |
+
+### Leak test
+
+A test builds two workspaces with the same kinds of content, then calls every route as a member of the other one and expects 404. It takes the route list from the application, so a new route that is not covered fails the test.
+
+### Migration and release
+
+- Back up the database before releasing stage 1 and stage 4.
+- The migration puts **all** accounts into "PZK". The one account that does not belong there is moved in stage 5, not in the migration, so no e-mail address enters the repository. Until then it sees what it sees today.
+
+### Invite links (stage 6)
+
+- Store only the hash of the token; rate-limit the public endpoints.
+- The join page must not reveal whether an e-mail already has an account.
+- A pending member sees the workspace name and nothing else.
+
+## Open questions
+
+| Question | Proposal | Needed by |
+|---|---|---|
+| Who manages the shared dictionaries? Today any coach does, and renaming a league or deleting a tag would affect every workspace. | Only the administrator | stage 4 |
+| Does a removed member keep access to their own sheets and self-assessments? | No; the content stays in the workspace | stage 3 |
+| Do public share links survive archiving? | Yes, until revoked | stage 7 |
+| Where does the one account outside "PZK" go? | — | stage 5 |
+| Name in the interface | „Organizacja” | stage 5 |
+
+This plan also assumes the unconfirmed points in [workspaces.md](workspaces.md).
