@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.29.0](https://github.com/fkula5/ref-clips/compare/v1.28.0...v1.29.0) (2026-12-28)
+
+
+### Features
+
+* restrict object and file access to workspace members ([#122](https://github.com/fkula5/ref-clips/issues/122)) ([e3ba674](https://github.com/fkula5/ref-clips/commit/e3ba674304180fc4186858020b11c83383d2c356))
+* scope lists, pickers and notifications to workspaces ([#124](https://github.com/fkula5/ref-clips/issues/124)) ([8bcae7a](https://github.com/fkula5/ref-clips/commit/8bcae7a8b69c8849feab23056eeca6df56f4ecb8))
+
 ## [1.28.0](https://github.com/fkula5/ref-clips/compare/v1.27.1...v1.28.0) (2026-12-28)
 
 
