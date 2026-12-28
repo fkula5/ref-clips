@@ -22,7 +22,7 @@ const hintId = useId()
 </template>
 
 <style scoped>
-.tag-picker { min-width: 0; margin: 0; padding: 0; border: 0; }
+.tag-picker { min-width: 0; margin-inline: 0; padding: 0; border: 0; }
 .tag-picker legend { padding: 0; margin-bottom: 6px; font-size: 0.9rem; color: var(--text-muted); }
 .tag-hint { margin: 0 0 6px; font-size: 0.85rem; }
 .tag-choices { display: flex; flex-wrap: wrap; gap: 8px; }

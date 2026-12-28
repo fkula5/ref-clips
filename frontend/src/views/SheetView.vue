@@ -88,8 +88,8 @@ async function remove() {
           </q-card-section>
           <q-card-section v-else>
             <dl class="sheet-summary">
-              <div><dt>Wynik</dt><dd>{{ values.result || 'brak' }}</dd></div>
-              <div><dt>Stopień trudności</dt><dd>{{ data.difficulties.find(item => item.value === values.difficulty)?.label ?? 'brak' }}</dd></div>
+              <div><dt>Wynik</dt><dd :class="{ muted: !values.result }">{{ values.result || 'brak' }}</dd></div>
+              <div><dt>Stopień trudności</dt><dd :class="{ muted: !values.difficulty }">{{ data.difficulties.find(item => item.value === values.difficulty)?.label ?? 'brak' }}</dd></div>
             </dl>
           </q-card-section>
         </q-card>
@@ -107,9 +107,9 @@ async function remove() {
                 <q-input v-model="values[column.recommendation]" outlined type="textarea" autogrow label="Rekomendacja obsadowa" />
               </div>
               <dl v-else class="sheet-entries">
-                <div v-for="field in column.fields" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ values[field.key] || 'brak' }}</dd></div>
-                <div><dt>Ocena ogólna</dt><dd>{{ values[column.overall] || 'brak' }}</dd></div>
-                <div><dt>Rekomendacja obsadowa</dt><dd>{{ values[column.recommendation] || 'brak' }}</dd></div>
+                <div v-for="field in column.fields" :key="field.key"><dt>{{ field.label }}</dt><dd :class="{ muted: !values[field.key] }">{{ values[field.key] || 'brak' }}</dd></div>
+                <div><dt>Ocena ogólna</dt><dd :class="{ muted: !values[column.overall] }">{{ values[column.overall] || 'brak' }}</dd></div>
+                <div><dt>Rekomendacja obsadowa</dt><dd :class="{ muted: !values[column.recommendation] }">{{ values[column.recommendation] || 'brak' }}</dd></div>
               </dl>
             </q-card-section>
           </q-card>
@@ -141,7 +141,8 @@ async function remove() {
 .sheet-columns { grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); }
 dl, dd, .sheet-note { margin: 0; }
 dt { font-weight: 650; }
-dd { color: var(--text-muted); }
+dd { color: var(--text-body); }
+dd.muted { color: var(--text-muted); }
 .sheet-entries > div + div { border-top: 1px solid var(--surface-border); margin-top: 8px; padding-top: 8px; }
 dd, .sheet-note { white-space: pre-wrap; }
 </style>

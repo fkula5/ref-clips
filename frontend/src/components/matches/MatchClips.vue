@@ -33,7 +33,7 @@ function chooseTags(ids: string[]) {
 
 <template>
   <section id="klipy" aria-labelledby="clips-title" :aria-busy="loading">
-    <h2 id="clips-title" class="text-h6 q-mb-md">Klipy ({{ clips.all_total }}{{ clips.undescribed ? `, nieopisane: ${clips.undescribed}` : '' }})</h2>
+    <h2 id="clips-title" class="text-h6 q-mt-md q-mb-md">Klipy ({{ clips.all_total }}{{ clips.undescribed ? `, nieopisane: ${clips.undescribed}` : '' }})</h2>
     <template v-if="clips.all_total">
       <ResponsiveFilters class="q-mb-md">
         <div class="filter-grid">

@@ -493,6 +493,7 @@ h1, h2, h3 { text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
 .meta-row > * { min-width: 0; overflow-wrap: anywhere; }
 .text-muted-token { color: var(--text-muted); }
 
+.q-btn, .q-tab__label { text-transform: none; }
 .q-btn:active:not(:disabled) { transform: translateY(1px); }
 .match-row:active { background: var(--surface-accent); }
 @media (prefers-reduced-motion: reduce) {
