@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.0](https://github.com/fkula5/ref-clips/compare/v1.30.0...v1.31.0) (2026-12-29)
+
+
+### Features
+
+* manage and switch organizations ([#127](https://github.com/fkula5/ref-clips/issues/127)) ([2c6b348](https://github.com/fkula5/ref-clips/commit/2c6b348e83e8bda3d41f47e3f6237c785d7a50fa))
+
 ## [1.30.0](https://github.com/fkula5/ref-clips/compare/v1.29.0...v1.30.0) (2026-12-29)
 
 
