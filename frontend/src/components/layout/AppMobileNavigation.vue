@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, useId } from 'vue'
-import { primaryLinks, useNavigation } from './navigation'
+import { useSession } from '../../composables/useSession'
+import { useNavigation } from './navigation'
 
 defineProps<{ loggingOut: boolean }>()
-defineEmits<{ logout: [] }>()
-const { accountLinks, isActive } = useNavigation()
+defineEmits<{ logout: []; choose: [id: number] }>()
+const { user } = useSession()
+const { mainLinks, accountLinks, isActive } = useNavigation()
 const open = ref(false)
 const menuId = useId()
 </script>
@@ -19,12 +21,22 @@ const menuId = useId()
       class="mobile-menu" anchor="bottom left" self="top left" :offset="[0, 6]" max-height="calc(100dvh - 72px)">
       <nav aria-label="Menu główne">
         <q-list class="q-py-xs">
-          <q-item v-for="link in primaryLinks" :key="link.name" v-close-popup clickable exact
+          <template v-if="(user?.workspaces.length ?? 0) > 1">
+            <q-item-label header>Organizacja</q-item-label>
+            <q-item v-for="item in user?.workspaces" :key="item.id" v-close-popup clickable
+              :active="item.id === user?.workspace?.id" active-class="mobile-menu-active"
+              :aria-current="item.id === user?.workspace?.id ? 'true' : undefined" @click="$emit('choose', item.id)">
+              <q-item-section avatar><q-icon :name="item.id === user?.workspace?.id ? 'radio_button_checked' : 'radio_button_unchecked'" /></q-item-section>
+              <q-item-section>{{ item.name }}</q-item-section>
+            </q-item>
+            <q-separator spaced />
+          </template>
+          <q-item v-for="link in mainLinks" :key="link.name" v-close-popup clickable exact
             :to="{ name: link.name }" :active="isActive(link.name, link.children)" active-class="mobile-menu-active">
             <q-item-section avatar><q-icon :name="link.icon" /></q-item-section>
             <q-item-section>{{ link.label }}</q-item-section>
           </q-item>
-          <q-separator spaced />
+          <q-separator v-if="mainLinks.length" spaced />
           <q-item v-for="link in accountLinks" :key="link.name" v-close-popup clickable exact
             :to="{ name: link.name, params: link.params }" :active="isActive(link.name, link.children)" active-class="mobile-menu-active">
             <q-item-section avatar><q-icon :name="link.icon" /></q-item-section>

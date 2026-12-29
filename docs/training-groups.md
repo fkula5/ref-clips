@@ -9,7 +9,7 @@ A coach works with a specific set of referees and needs one place to see them, t
 ## Rules
 
 - Members are accounts only. No names are typed in from a match crew. Referees join as members; coaches join as the group's coaches.
-- A group is managed by its coaches and by admins.
+- A group is managed by its coaches and by admins. A group coach who no longer holds the coach role in the group's workspace loses that access until the role is given back.
 - Groups only organise views. They do not restrict access: every logged-in user still sees all matches and clips.
 - The activity period defaults to the last 14 days and can be changed on the group page.
 - Activity means: an uploaded recording, added markers, described clips.

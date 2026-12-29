@@ -31,7 +31,7 @@ def test_admin_home_lists_the_tabs_each_role_may_open(make_client):
     admin, _ = make_client("admin")
     data = admin.get("/admin", headers=JSON).json()
     assert [s["id"] for s in data["sections"]] == [
-        "users", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"]
+        "users", "workspaces", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"]
     assert "classic" not in data
     labels = {s["id"]: s["label"] for s in data["sections"]}
     assert labels["activity"] == "Trwające" and labels["audit"] == "Dziennik"

@@ -2,21 +2,23 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import (accounts, activity, audit, audit_log, categories, config, disk, leagues, permissions, retention, services,
-                 sheet_elements, tags, uploads, workspaces)
+from app import (accounts, activity, audit, audit_log, categories, config, disk, leagues, members, permissions, retention,
+                 services, sheet_elements, tags, uploads, workspaces)
 from app.auth import require
 from app.db import get_db
 from app.loaders import creation_workspace, current_workspace
-from app.models import USER_ROLES, VIDEO_STATUSES, Category, League, SheetElement, Tag, User, Video
+from app.models import (USER_ROLES, VIDEO_STATUSES, Category, League, SheetElement, Tag, User, Video, Workspace,
+                        WorkspaceMember)
 from app.pagination import parse_page
 from app.textutil import format_clock
 from app.timeutil import ago, local
 
 router = APIRouter(prefix="/admin")
 admin_only = require(permissions.can_manage_users)
+workspaces_admin = require(permissions.can_manage_workspaces)
 categories_admin = require(permissions.can_manage_categories)
 sheet_elements_admin = require(permissions.can_manage_sheet_elements)
 leagues_admin = require(permissions.can_manage_leagues)
@@ -55,6 +57,7 @@ def _dictionary_row(item, used: dict, everywhere: dict) -> dict:
 def admin_home(db: Session = Depends(get_db), user: User = require(permissions.can_access_admin)):
     sections = [
         ("users", "Użytkownicy", permissions.can_manage_users),
+        ("workspaces", "Organizacje", permissions.can_manage_workspaces),
         ("categories", "Kategorie klipów", permissions.can_manage_categories),
         ("sheet-elements", "Elementy arkusza", permissions.can_manage_sheet_elements),
         ("leagues", "Ligi", permissions.can_manage_leagues),
@@ -150,6 +153,28 @@ def new_link(request: Request, user_id: int, db: Session = Depends(get_db), admi
     purpose = "reset" if user.password_hash else "activate"
     token = accounts.create_invite(db, user, purpose, admin)
     return _json({"invite": _invite_url(request, token)})
+
+
+@router.get("/workspaces")
+def workspaces_page(db: Session = Depends(get_db), _admin: User = workspaces_admin):
+    counts = dict(db.execute(select(WorkspaceMember.workspace_id, func.count())
+                             .where(WorkspaceMember.status == "active").group_by(WorkspaceMember.workspace_id)).all())
+    rows = db.execute(select(Workspace, User.name).outerjoin(User, User.id == Workspace.coordinator_id)
+                      .order_by(Workspace.name, Workspace.id))
+    return _json({"items": [{"id": workspace.id, "name": workspace.name, "coordinator": coordinator,
+                             "members": counts.get(workspace.id, 0)} for workspace, coordinator in rows],
+                  "name_max": members.NAME_MAX})
+
+
+@router.post("/workspaces")
+def create_workspace(request: Request, db: Session = Depends(get_db), _admin: User = workspaces_admin,
+                     name: str = Form("")):
+    try:
+        workspace = members.create_workspace(db, name)
+    except members.MemberError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    audit.annotate(request, target=f"workspace {workspace.id}")
+    return _json({"id": workspace.id}, 201)
 
 
 def _get_category(db: Session, category_id: int) -> Category:

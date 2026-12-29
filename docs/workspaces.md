@@ -1,16 +1,27 @@
-# ref-clips: workspaces (planned, not implemented)
+# ref-clips: workspaces (partly implemented)
 
-Today every active account sees almost all content, and training groups only organise views. A workspace (UI name still open, "organizacja" or "workspace") will be the first real access boundary. Example workspace names: "PZK", "RC 2026/27".
+A workspace (UI name „Organizacja”) is the access boundary of the app. Example workspace names: "PZK", "RC 2026/27". Training groups stay a subdivision that only organises views.
 
-This document describes planned behaviour. Nothing here is implemented yet. The current behaviour is described in `user-stories.md`.
+| Story | State |
+|---|---|
+| WS-01 Create a workspace | Implemented |
+| WS-02 Assign the coordinator | Implemented, together with adding and removing existing accounts |
+| WS-03 Create an invite link | Planned |
+| WS-04 Join through an invite link | Planned |
+| WS-05 Appoint and remove coaches | Implemented |
+| WS-06 See only the current workspace | Implemented |
+| WS-07 Switch between workspaces | Implemented |
+| WS-08 Archive a workspace | Planned |
+
+The implemented behaviour is described in detail in section 19 of `user-stories.md`. Where the rest of this document speaks of inviting or archiving, it describes plans.
 
 ## Roles
 
 | Role | Scope | Main rights |
 |---|---|---|
 | Administrator | Whole app | Creates and archives workspaces, appoints and changes the coordinator, sees all workspaces |
-| Coordinator | One workspace | Main person in charge, e.g. the coordinator of the RC 2026/27 training path. Invites and removes people, appoints coaches as managers |
-| Coach | One workspace | Appointed by the coordinator. Manages the workspace and adds people. Cannot delete or archive the workspace, cannot remove the coordinator or change the coordinator's role |
+| Coordinator | One workspace | Main person in charge, e.g. the coordinator of the RC 2026/27 training path. Removes people (invites them later), appoints coaches as managers, sets the referee role |
+| Coach | One workspace | Appointed by the coordinator. Sets the referee role and removes members who are not coaches (adds people once invites exist). Cannot appoint or remove coaches, cannot delete or archive the workspace, cannot remove the coordinator or change the coordinator's role |
 | Referee | One workspace | Works with the workspace's resources as today |
 
 ## 1. Workspaces
@@ -44,7 +55,7 @@ As an invited person, I join a workspace through the link, so that I can work in
 ### WS-05 Appoint and remove coaches
 As a coordinator, I appoint coaches and take the role away, so that trusted people can help manage the workspace.
 
-- A coach can manage the workspace and add people.
+- A coach can manage the workspace and add people (adding comes with invites, WS-03).
 - A coach cannot delete or archive the workspace.
 - A coach cannot remove the coordinator or change the coordinator's role.
 
@@ -70,10 +81,10 @@ As an administrator, I archive a workspace, so that it stops being used without 
 ## Migration
 
 - One default workspace, "PZK", receives all existing data and all existing accounts.
-- One account does not belong there. It is moved once members can be managed (see [workspaces-plan.md](workspaces-plan.md)); where it goes is not decided yet.
+- One account does not belong there. An administrator moves it by hand on the workspace pages (add it where it goes, then remove it from "PZK"); where it goes is not decided yet.
 - The e-mail address of that account must not be stored in this repository.
 
-## Proposed, not yet confirmed
+## Assumptions in the implementation
 
 - A match (with recordings, clips, comments, ratings, sheets and self-assessments) belongs to exactly one workspace.
 - Training sets and training groups belong to a workspace. Groups remain a subdivision inside their workspace.
@@ -85,6 +96,4 @@ As an administrator, I archive a workspace, so that it stops being used without 
 
 1. Tables and migration into the default workspace "PZK", with no change in behaviour.
 2. Filter every query and every media file by workspace, with tests that check for cross-workspace leaks.
-3. Interface: workspace switcher, members, invites.
-
-A second workspace must not be created before step 2 is done.
+3. Interface: workspace switcher and members (done), invites (next).

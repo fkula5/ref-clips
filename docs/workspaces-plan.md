@@ -1,6 +1,6 @@
 # Workspaces: implementation plan
 
-Plan for the stories in [workspaces.md](workspaces.md). Nothing here is implemented yet.
+Plan for the stories in [workspaces.md](workspaces.md). Stages 1–5 are implemented; stages 6 and 7 are not.
 
 ## Design
 
@@ -47,7 +47,7 @@ Public share links (`/s/…`) keep working without login. Creating and listing t
 
 ## Stages
 
-Each stage is one pull request and leaves the application releasable. No interface for creating a second workspace exists until stage 5, so partial scoping cannot leak.
+Each stage is one pull request and leaves the application releasable. No interface for creating a second workspace existed before stage 5, so partial scoping could not leak.
 
 | # | Stage | Done when |
 |---|---|---|
@@ -55,7 +55,7 @@ Each stage is one pull request and leaves the application releasable. No interfa
 | 2 | Scope objects, files and watch rooms. Add the leak test (below). | Leak test passes for every route with an id |
 | 3 | Scope lists, pickers, aggregates, cross-references, notifications and digest. New content without a parent gets the current workspace; content made from a parent keeps the parent's. A removed member's unfinished upload does not block them from starting a new one. | Two-workspace tests show nothing foreign |
 | 4 | Permissions read roles from the membership; `coach` and `referee` leave `user_roles`. | Permission tests cover different roles in two workspaces |
-| 5 | Interface: create workspace, assign coordinator, members, coaches, switcher. Move the one account out of "PZK". | End-to-end test of stories WS-01, 02, 05, 06, 07 |
+| 5 | Interface: create workspace, assign coordinator, members, coaches, switcher. The one account is moved out of "PZK" by an administrator in the app, after the release. | End-to-end test of stories WS-01, 02, 05, 06, 07 (`tests/e2e/test_vue_workspaces.py`) |
 | 6 | Invite links with approval and account creation. | Stories WS-03, 04, including expiry and revocation |
 | 7 | Archiving. | Story WS-08; every write refused |
 
@@ -66,7 +66,7 @@ A test builds two workspaces with the same kinds of content, then calls every ro
 ### Migration and release
 
 - Back up the database before releasing stage 1 and stage 4.
-- The migration puts **all** accounts into "PZK". The one account that does not belong there is moved in stage 5, not in the migration, so no e-mail address enters the repository. Until then it sees what it sees today.
+- The migration puts **all** accounts into "PZK". The one account that does not belong there is moved by hand once stage 5 is released, not by code or a migration, so no e-mail address enters the repository. Until then it sees what it sees today.
 
 ### Invite links (stage 6)
 
@@ -80,7 +80,7 @@ A test builds two workspaces with the same kinds of content, then calls every ro
 |---|---|---|
 | Does a removed member keep access to their own sheets and self-assessments? | No; the content stays in the workspace | stage 3 |
 | Do public share links survive archiving? | Yes, until revoked | stage 7 |
-| Where does the one account outside "PZK" go? | — | stage 5 |
-| Name in the interface | „Organizacja” | stage 5 |
+| Where does the one account outside "PZK" go? | — | the administrator's move after stage 5 |
+| Name in the interface | „Organizacja” (used since stage 5) | decided |
 
 This plan also assumes the unconfirmed points in [workspaces.md](workspaces.md).

@@ -1,18 +1,69 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import AppHeader from '../components/layout/AppHeader.vue'
 import AppMobileNavigation from '../components/layout/AppMobileNavigation.vue'
 import AppSidebar from '../components/layout/AppSidebar.vue'
-import { useSession } from '../composables/useSession'
+import { useSession, WORKSPACE_KEY } from '../composables/useSession'
 import { errorMessage } from '../api/client'
 
+const route = useRoute()
 const router = useRouter()
 const $q = useQuasar()
 const session = useSession()
 const loggingOut = ref(false)
 const error = ref('')
+const { user, viewEpoch } = session
+const noWorkspace = computed(() => user.value !== null && !user.value.workspaces.length)
+const switching = ref(false)
+const changedElsewhere = ref(false)
+// Pages that show one workspace's collections and can stay open while the selection changes.
+const STAY_ON = ['matches', 'clips', 'groups', 'sets', 'self-assessments', 'notifications', 'notification-settings', 'administration']
+
+async function chooseWorkspace(id: number) {
+  if (switching.value || id === user.value?.workspace?.id) return
+  switching.value = true
+  error.value = ''
+  try {
+    const from = String(route.name)
+    const target = STAY_ON.includes(from) ? { name: from, params: route.params } : { name: 'matches' }
+    // Leaving first lets an unsaved form refuse, and drops filters that name the previous workspace's objects.
+    if (router.resolve(target).fullPath !== route.fullPath && await router.push(target)) return
+    await session.switchWorkspace(id)
+    session.rebuildViews()
+    if (from === 'workspace' && user.value?.can_see_members) await router.push({ name: 'workspace', params: { id } })
+  } catch (err) { error.value = errorMessage(err) }
+  finally { switching.value = false }
+}
+
+async function recheck() {
+  error.value = ''
+  try {
+    await session.refresh()
+  } catch (err) { error.value = errorMessage(err) }
+}
+
+async function onStorage(event: StorageEvent) {
+  if (event.key !== WORKSPACE_KEY) return
+  const before = user.value?.workspace?.id
+  try {
+    await session.refresh()
+  } catch {
+    return  // the next request reports it
+  }
+  if (user.value?.workspace?.id === before) return
+  if (route.meta.list) session.rebuildViews()
+  else if (route.meta.creates) changedElsewhere.value = true
+}
+
+function reload() {
+  location.reload()
+}
+
+watch(() => route.path, () => { changedElsewhere.value = false })
+onMounted(() => window.addEventListener('storage', onStorage))
+onUnmounted(() => window.removeEventListener('storage', onStorage))
 
 function skipToContent() {
   const target = document.getElementById('main-content')
@@ -36,16 +87,34 @@ async function logout() {
     <a class="skip-link" href="#main-content" @click.prevent="skipToContent">Przejdź do treści</a>
     <AppHeader>
       <template #mobile-navigation>
-        <AppMobileNavigation v-if="$q.screen.lt.md" :logging-out="loggingOut" @logout="logout" />
+        <AppMobileNavigation v-if="$q.screen.lt.md" :logging-out="loggingOut" @logout="logout" @choose="chooseWorkspace" />
       </template>
     </AppHeader>
-    <AppSidebar v-if="!$q.screen.lt.md" :logging-out="loggingOut" @logout="logout" />
+    <AppSidebar v-if="!$q.screen.lt.md" :logging-out="loggingOut" @logout="logout" @choose="chooseWorkspace" />
     <q-page-container>
       <q-banner v-if="error" class="error-banner q-ma-md" role="alert">{{ error }}</q-banner>
       <!-- Not <main>: each page's q-page already renders the main landmark. -->
       <div id="main-content" tabindex="-1">
-        <RouterView />
+        <q-banner v-if="changedElsewhere" class="notice-warning q-ma-md" role="alert">
+          Wybrana organizacja zmieniła się w innej karcie na „{{ user?.workspace?.name }}”. Ten formularz dotyczy poprzedniej.
+          <template #action><q-btn flat label="Odśwież stronę" @click="reload" /></template>
+        </q-banner>
+        <p v-if="$q.screen.lt.md && (user?.workspaces.length ?? 0) > 1" class="current-workspace muted">
+          Organizacja: <strong>{{ user?.workspace?.name }}</strong>
+        </p>
+        <q-page v-if="noWorkspace" class="matches-page">
+          <header class="page-heading"><h1>Brak organizacji</h1></header>
+          <p>Nie należysz do żadnej organizacji, więc nie ma tu jeszcze nic do pokazania. Poproś administratora o dodanie Cię do organizacji.</p>
+          <q-btn color="primary" unelevated no-caps label="Sprawdź ponownie" @click="recheck" />
+        </q-page>
+        <RouterView v-else v-slot="{ Component }">
+          <component :is="Component" :key="viewEpoch" />
+        </RouterView>
       </div>
     </q-page-container>
   </q-layout>
 </template>
+
+<style scoped>
+.current-workspace { margin: 0; padding: 8px 16px 0; font-size: 0.85rem; overflow-wrap: anywhere; }
+</style>

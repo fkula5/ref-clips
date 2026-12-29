@@ -8,6 +8,7 @@ import AdminDictionaries from '../components/admin/AdminDictionaries.vue'
 import AdminRetention from '../components/admin/AdminRetention.vue'
 import AdminTags from '../components/admin/AdminTags.vue'
 import AdminUsers from '../components/admin/AdminUsers.vue'
+import AdminWorkspaces from '../components/admin/AdminWorkspaces.vue'
 import { useResource } from '../composables/useResource'
 
 const route = useRoute()
@@ -36,6 +37,7 @@ watch([data, () => route.params.section], ([info, current]) => {
         <template #action><q-btn flat label="Zobacz szczegóły i zwolnij miejsce" :to="{ name: 'administration', params: { section: 'retention' } }" /></template>
       </q-banner>
       <AdminUsers v-if="section?.id === 'users'" />
+      <AdminWorkspaces v-else-if="section?.id === 'workspaces'" />
       <AdminRetention v-else-if="section?.id === 'retention'" />
       <AdminTags v-else-if="section?.id === 'tags'" />
       <AdminActivity v-else-if="section?.id === 'activity'" />

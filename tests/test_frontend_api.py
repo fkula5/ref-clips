@@ -252,7 +252,7 @@ def test_session_and_admin_tell_the_vue_app_what_the_user_may_open(make_client):
     assert referee.get(BASE + "/session").json()["user"]["can_add_standalone_clip"] is True
     assert referee.get("/admin", headers=json).status_code == 403
     sections = [item["id"] for item in admin.get("/admin", headers=json).json()["sections"]]
-    assert sections == ["users", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"]
+    assert sections == ["users", "workspaces", "categories", "sheet-elements", "leagues", "tags", "retention", "activity", "audit"]
     assert coach.get("/admin", headers=json).status_code == 403
 
 

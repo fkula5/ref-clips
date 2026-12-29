@@ -69,6 +69,14 @@ def current(db: Session, user: User, session: AuthSession) -> int | None:
     return first
 
 
+def available(db: Session, user: User) -> list[Workspace]:
+    """The workspaces the account can switch to: its memberships, every workspace for an administrator."""
+    query = select(Workspace).order_by(Workspace.name, Workspace.id)
+    if not user.is_admin:
+        query = query.where(Workspace.id.in_(memberships(user.id)))
+    return list(db.scalars(query))
+
+
 def is_member(db: Session, user: User, workspace_id: int) -> bool:
     if user.is_admin:
         return True

@@ -1,0 +1,131 @@
+"""Changes to workspaces and their memberships. Who may make them is decided in `app/permissions.py`; this module
+keeps the data consistent. Content always stays in its workspace, only the account's ties to it are cut.
+"""
+from __future__ import annotations
+
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app import notify, uploads, workspaces
+from app.models import AuthSession, GroupMember, TrainingGroup, UploadSession, User, Workspace
+
+NAME_MAX = 100
+TAKEN_MESSAGE = "Organizacja o tej nazwie już istnieje."
+
+
+class MemberError(ValueError):
+    pass
+
+
+def create_workspace(db: Session, name: str) -> Workspace:
+    name = " ".join(name.split())
+    if not name:
+        raise MemberError("Podaj nazwę organizacji.")
+    if len(name) > NAME_MAX:
+        raise MemberError(f"Nazwa organizacji: najwyżej {NAME_MAX} znaków.")
+    # In Python, because SQLite folds the case of ASCII letters only.
+    if name.casefold() in {other.casefold() for other in db.scalars(select(Workspace.name))}:
+        raise MemberError(TAKEN_MESSAGE)
+    workspace = Workspace(name=name)
+    db.add(workspace)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise MemberError(TAKEN_MESSAGE) from None
+    return workspace
+
+
+def active_member(db: Session, workspace: Workspace, user_id: int) -> User | None:
+    return db.get(User, user_id) if workspaces.is_listed(db, user_id, workspace.id) else None
+
+
+def members(db: Session, workspace: Workspace) -> list[User]:
+    return list(db.scalars(select(User).where(User.id.in_(workspaces.member_ids(workspace.id)))
+                           .order_by(User.is_active.desc(), User.name, User.id)))
+
+
+def _account(db: Session, user_id: str) -> User:
+    user = db.get(User, int(user_id)) if user_id.isdigit() else None
+    if user is None or not user.is_active:
+        raise MemberError("Wybierz aktywne konto z listy.")
+    return user
+
+
+def _activate(user: User, workspace_id: int, roles) -> None:
+    member = user.membership(workspace_id)
+    if member is None:
+        user.set_member_roles(workspace_id, roles)
+    else:
+        member.status = "active"
+
+
+def add(db: Session, workspace: Workspace, user_id: str) -> User:
+    """An added account starts as a referee."""
+    user = _account(db, user_id)
+    if workspaces.is_listed(db, user.id, workspace.id):
+        raise MemberError(f"{user.name} już należy do tej organizacji.")
+    _activate(user, workspace.id, {"referee"})
+    db.commit()
+    return user
+
+
+def set_coordinator(db: Session, workspace: Workspace, user_id: str) -> User:
+    """The previous coordinator stays a member with the roles they were given explicitly."""
+    user = _account(db, user_id)
+    _activate(user, workspace.id, ())
+    workspace.coordinator_id = user.id
+    db.commit()
+    return user
+
+
+def set_role(db: Session, workspace: Workspace, user: User, role: str, held: bool) -> None:
+    roles = user.membership(workspace.id).roles
+    user.set_member_roles(workspace.id, roles | {role} if held else roles - {role})
+    db.commit()
+
+
+def _leave_groups(db: Session, workspace: Workspace, user: User, actor: User) -> list[str]:
+    """Takes the account out of the workspace's training groups. A group left without a coach could be opened by
+    administrators only, so the coordinator takes it over; returns the names of those groups.
+    """
+    rows = db.scalars(select(GroupMember).join(TrainingGroup, TrainingGroup.id == GroupMember.group_id).where(
+        TrainingGroup.workspace_id == workspace.id, GroupMember.user_id == user.id)
+        .order_by(TrainingGroup.name)).all()
+    heir = workspace.coordinator_id if workspace.coordinator_id != user.id else None
+    handed_over = []
+    for row in rows:
+        group, led = row.group, row.role == "coach"
+        group.members.remove(row)
+        if not led or group.coaches or heir is None:
+            continue
+        existing = next((m for m in group.members if m.user_id == heir), None)
+        if existing is None:
+            group.members.append(GroupMember(user_id=heir, role="coach"))
+            db.flush()
+            notify.group_added(db, group, heir, actor.id)
+        else:
+            existing.role = "coach"
+        handed_over.append(group.name)
+    return handed_over
+
+
+def remove(db: Session, workspace: Workspace, user: User, actor: User) -> list[str]:
+    """Returns the names of the training groups the coordinator took over. Crew slots, clips, sheets and the rest
+    of the account's content stay as they are.
+    """
+    handed_over = _leave_groups(db, workspace, user, actor)
+    if workspace.coordinator_id == user.id:
+        workspace.coordinator_id = None
+    user.member_rows.remove(user.membership(workspace.id))
+    db.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.workspace_id == workspace.id)
+               .values(workspace_id=None))
+    db.commit()
+    if not user.is_admin:  # an administrator can still finish the upload
+        # Nobody else can finish it, and it would hold disk space until it expires.
+        for upload in db.scalars(select(UploadSession).where(
+                UploadSession.user_id == user.id, UploadSession.offset_bytes < UploadSession.size_bytes,
+                workspaces.belongs(UploadSession, [workspace.id]))).all():
+            uploads.discard(db, upload)
+    return handed_over

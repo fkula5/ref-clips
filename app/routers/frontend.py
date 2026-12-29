@@ -9,9 +9,9 @@ from app import (
     scoresheets, security, self_assessments, services, share, sheets, standalone, tags, training_sets, workspaces,
 )
 from app.db import get_db
-from app.loaders import current_workspace, get_clip, get_match
-from app.models import (CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, AuthSession, Clip, Match, User,
-                        Video)
+from app.loaders import current_workspace, get_clip, get_match, get_training_set, get_video
+from app.models import (CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, AuthSession, Clip, Match,
+                        SelfAssessment, Sheet, TrainingGroup, TrainingSet, User, Video, Workspace)
 from app.routers.auth import THROTTLE_MESSAGE
 from app.routers.clips import convert_percent
 from app.routers.describe import cut_problem, editor_data, tag_data
@@ -28,8 +28,13 @@ router = APIRouter(prefix="/api/frontend", dependencies=auth.PROTECTED)
 def user_data(db: Session, user: User, session: AuthSession) -> dict:
     """Roles and the menu flags are those of the session's current workspace."""
     workspace_id = workspaces.current(db, user, session)
+    available = [{"id": w.id, "name": w.name} for w in workspaces.available(db, user)]
+    current = db.get(Workspace, workspace_id) if workspace_id is not None else None
     return {"id": user.id, "name": user.name, "email": user.email,
             "roles": sorted(user.roles_in(workspace_id)),
+            "workspaces": available,
+            "workspace": next((w for w in available if w["id"] == workspace_id), None),
+            "can_see_members": current is not None and permissions.can_view_members(user, current),
             "can_create_match": permissions.can_create_match(user, workspace_id),
             "can_access_admin": permissions.can_access_admin(user),
             "can_see_self_assessments": permissions.can_see_self_assessments(user, workspace_id),
@@ -210,6 +215,72 @@ def logout(request: Request, db: Session = Depends(get_db)):
     response = Response(status_code=204, headers={"Cache-Control": "no-store"})
     auth.clear_session_cookie(response)
     return response
+
+
+@router.post("/session/workspace")
+def switch_workspace(request: Request, db: Session = Depends(get_db), user: User = Depends(auth.current_user),
+                     workspace_id: str = Form("")):
+    chosen = db.get(Workspace, int(workspace_id)) if workspace_id.isdigit() else None
+    if chosen is None or not workspaces.is_member(db, user, chosen.id):
+        raise HTTPException(404, "Nie ma takiej organizacji")
+    session = request.state.session
+    session.workspace_id = chosen.id
+    db.commit()
+    audit.annotate(request, target=f"workspace {chosen.id}")
+    return JSONResponse({"user": user_data(db, user, session)}, headers={"Cache-Control": "no-store"})
+
+
+# Where an object lives, so that following a link to it can select that workspace. Each one answers 404 exactly
+# when the object's own page does.
+
+def _workspace_of(db: Session, obj) -> dict:
+    return {"workspace_id": workspaces.workspace_of(db, obj)}
+
+
+def _visible(db: Session, user: User, model: type, ident: int, check, message: str):
+    obj = workspaces.get(db, user, model, ident)
+    if obj is None or not check(user, obj):
+        raise HTTPException(404, message)
+    return obj
+
+
+@router.get("/matches/{match_id}/workspace")
+def match_workspace(db: Session = Depends(get_db), match: Match = Depends(get_match)):
+    return _workspace_of(db, match)
+
+
+@router.get("/videos/{video_id}/workspace")
+def video_workspace(db: Session = Depends(get_db), video: Video = Depends(get_video)):
+    return _workspace_of(db, video)
+
+
+@router.get("/clips/{clip_id}/workspace")
+def clip_workspace(db: Session = Depends(get_db), clip: Clip = Depends(get_clip)):
+    return _workspace_of(db, clip)
+
+
+@router.get("/sets/{set_id}/workspace")
+def set_workspace(db: Session = Depends(get_db), training_set: TrainingSet = Depends(get_training_set)):
+    return _workspace_of(db, training_set)
+
+
+@router.get("/groups/{group_id}/workspace")
+def group_workspace(group_id: int, db: Session = Depends(get_db), user: User = Depends(auth.current_user)):
+    return _workspace_of(db, _visible(db, user, TrainingGroup, group_id, permissions.can_view_group,
+                                      "Nie ma takiej grupy"))
+
+
+@router.get("/sheets/{sheet_id}/workspace")
+def sheet_workspace(sheet_id: int, db: Session = Depends(get_db), user: User = Depends(auth.current_user)):
+    return _workspace_of(db, _visible(db, user, Sheet, sheet_id, permissions.can_view_sheet,
+                                      "Nie ma takiego arkusza"))
+
+
+@router.get("/self-assessments/{self_assessment_id}/workspace")
+def self_assessment_workspace(self_assessment_id: int, db: Session = Depends(get_db),
+                              user: User = Depends(auth.current_user)):
+    return _workspace_of(db, _visible(db, user, SelfAssessment, self_assessment_id,
+                                      permissions.can_view_self_assessment, "Nie ma takiej samooceny"))
 
 
 @router.get("/matches")

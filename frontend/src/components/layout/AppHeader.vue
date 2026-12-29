@@ -11,7 +11,10 @@ const router = useRouter()
 const unread = ref(0)
 const initials = computed(() => user.value?.name.split(/\s+/).map(n => n[0]).slice(0, 2).join(''))
 
+const inWorkspace = computed(() => Boolean(user.value?.workspaces.length))
+
 async function updateUnread() {
+  if (!inWorkspace.value) return
   try {
     unread.value = (await request<{ unread: number }>('/notifications/bell')).unread
   } catch {
@@ -53,7 +56,7 @@ onUnmounted(() => {
       <span class="toolbar-label gt-sm">Przestrzeń sędziego</span>
       <q-space />
       <ThemeToggle />
-      <q-btn flat round icon="notifications" :aria-label="unread ? `Powiadomienia, nieprzeczytane: ${unread}` : 'Powiadomienia'" :to="{ name: 'notifications' }">
+      <q-btn v-if="inWorkspace" flat round icon="notifications" :aria-label="unread ? `Powiadomienia, nieprzeczytane: ${unread}` : 'Powiadomienia'" :to="{ name: 'notifications' }">
         <q-badge v-if="unread" color="negative" floating :label="unread > 99 ? '99+' : unread" />
       </q-btn>
       <span class="header-name gt-xs">{{ user?.name }}</span>
