@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0](https://github.com/fkula5/ref-clips/compare/v1.29.0...v1.30.0) (2026-12-29)
+
+
+### Features
+
+* hold coach and referee roles per workspace membership ([#125](https://github.com/fkula5/ref-clips/issues/125)) ([ffc44b1](https://github.com/fkula5/ref-clips/commit/ffc44b13dec4d5ef880f28e4a4de3e20b3dbf049))
+
 ## [1.29.0](https://github.com/fkula5/ref-clips/compare/v1.28.0...v1.29.0) (2026-12-28)
 
 
