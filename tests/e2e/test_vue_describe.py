@@ -25,6 +25,8 @@ def open_describe(vue_ui, match_id, query=""):
     page = vue_ui.page("admin")
     page.goto(f"/matches/{match_id}/describe{query}")
     expect(page.get_by_role("heading", name="Opisywanie znaczników", level=1)).to_be_visible()
+    # The heading renders before the queue has loaded; until then there is no form and key presses do nothing.
+    expect(page.locator("#describe-position")).to_be_visible()
     return page
 
 
