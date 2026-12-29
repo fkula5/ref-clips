@@ -19,6 +19,8 @@ Videos, clips, comments, ratings, sheets and scoresheets inherit the workspace f
 
 `admin` stays a global role in `user_roles`. `coach` and `referee` move to the membership. The coordinator has the rights of a managing coach plus appointing coaches.
 
+The shared dictionaries (leagues, categories, tags, sheet elements) are managed by the global administrator only, because a change there reaches every workspace.
+
 ### Access rules
 
 1. An object belongs to one workspace. Without an active membership there (and without `admin`) the answer is 404.
@@ -76,7 +78,6 @@ A test builds two workspaces with the same kinds of content, then calls every ro
 
 | Question | Proposal | Needed by |
 |---|---|---|
-| Who manages the shared dictionaries? Today any coach does, and renaming a league or deleting a tag would affect every workspace. | Only the administrator | stage 4 |
 | Does a removed member keep access to their own sheets and self-assessments? | No; the content stays in the workspace | stage 3 |
 | Do public share links survive archiving? | Yes, until revoked | stage 7 |
 | Where does the one account outside "PZK" go? | — | stage 5 |

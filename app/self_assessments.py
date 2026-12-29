@@ -372,7 +372,7 @@ def listing(db: Session, user: User, requested: int,
                            .order_by(SelfAssessment.updated_at.desc(), SelfAssessment.id.desc())))
     submitted: list[SelfAssessment] = []
     pager = paginate(0, 1, config.SELF_ASSESSMENT_PAGE_SIZE)
-    if permissions.can_view_submitted_self_assessments(user):
+    if permissions.can_view_submitted_self_assessments(user, workspace_id):
         total = db.scalar(select(func.count()).select_from(SelfAssessment)
                           .where(SelfAssessment.status == "submitted", here)) or 0
         pager = paginate(total, requested, config.SELF_ASSESSMENT_PAGE_SIZE)

@@ -229,7 +229,7 @@ Roles (several at once, permissions add up):
 | Permission | Administrator | Coach | Referee |
 |---|---|---|---|
 | Managing accounts and roles, retention and disk | yes | no | no |
-| Managing the category dictionary and the assessment sheet elements | yes | yes | no |
+| Managing the shared dictionaries (categories, assessment sheet elements, leagues, tags) | yes | no | no |
 | Viewing all matches and clips, commenting | yes | yes | yes |
 | Opening a referee's profile (matches, clips, ratings and comments; no sheets or self-assessments) | yes | yes | yes |
 | Uploading matches and crew, creating and describing clips | every match | every match | only matches in which they are in the crew (by account) |
@@ -280,10 +280,11 @@ the server). If the mail provider offers link click tracking, turn it off for th
 
 ## Administrator panel (segment 7)
 
-The **Administracja** („Administration”) menu is shown to everyone who may open at least one of its tabs and leads to the first
-one they may open. The server checks the role on every route: **Użytkownicy** and **Retencja i dysk** are for administrators only,
-**Kategorie**, **Arkusz oceny**, **Ligi** and **Tagi** are also open to coaches; other roles get 403, logged-out users get 401/a redirect to login,
-and writes require a CSRF token. A user sees only the tabs they may open (the out-of-space banner is shown to administrators only).
+The **Administracja** („Administration”) menu is shown to administrators only and leads to the first tab. The server checks the
+role on every route: all tabs, the shared dictionaries (**Kategorie**, **Arkusz oceny**, **Ligi**, **Tagi**) included, are for
+administrators only; other accounts get 403, logged-out users get 401/a redirect to login, and writes require a CSRF token.
+
+Coach and referee are roles held in a workspace (today everybody is in one, „PZK”); only the administrator role is global.
 
 **Użytkownicy** („Users”) — accounts, roles, invitation links (described above).
 

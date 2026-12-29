@@ -85,7 +85,7 @@ def active_upload(db: Session, user: User) -> UploadSession | None:
     """
     query = select(UploadSession).where(
         UploadSession.user_id == user.id, UploadSession.offset_bytes < UploadSession.size_bytes)
-    if permissions.ADMIN not in user.roles:
+    if not user.is_admin:
         query = query.where(workspaces.belongs(UploadSession, workspaces.memberships(user.id)))
     return db.scalar(query)
 

@@ -35,7 +35,7 @@ def test_create_user_shows_link_once(admin, db):
     assert r.json()["invite"].startswith("http://testserver/set-password/")
     assert r.headers["cache-control"] == "no-store"
     user = db.scalar(select(User).where(User.email == "jan@example.com"))
-    assert user.name == "Jan Kowalski" and user.roles == {"referee", "coach"} and user.password_hash is None
+    assert user.name == "Jan Kowalski" and user.roles_in(1) == {"referee", "coach"} and user.password_hash is None
     assert db.scalar(select(Invite)).purpose == "activate"
     assert "set-password/" not in admin[0].get("/admin/users", headers=JSON).text
 
@@ -67,7 +67,7 @@ def test_update_roles_sums_multiple_roles(admin, make_client, db):
     r = admin[0].post(f"/admin/users/{user.id}/roles", headers=JSON, data={"roles": ["referee", "coach"]})
     assert r.status_code == 200
     db.expire_all()
-    assert db.get(User, user.id).roles == {"referee", "coach"}
+    assert db.get(User, user.id).roles_in(1) == {"referee", "coach"}
     assert client.get("/matches/new", headers=JSON).status_code == 200
     assert admin[0].post(f"/admin/users/{user.id}/roles", headers=JSON, data={"roles": []}).status_code == 422
 
@@ -79,7 +79,7 @@ def test_cannot_remove_or_deactivate_last_admin(admin, db):
     r = client.post(f"/admin/users/{me.id}/active", headers=JSON, data={"active": "0"})
     assert r.status_code == 422
     db.expire_all()
-    assert db.get(User, me.id).roles == {"admin"} and db.get(User, me.id).is_active
+    assert db.get(User, me.id).roles_in(1) == {"admin"} and db.get(User, me.id).is_active
     other = make_user(db, ["admin"], email="drugi@example.com")
     assert client.post(f"/admin/users/{me.id}/roles", headers=JSON, data={"roles": ["coach"]}).status_code == 200
     assert other.is_active

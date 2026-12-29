@@ -3,7 +3,8 @@ from datetime import date, timedelta
 from functools import lru_cache
 
 from app import config, security, uploads
-from app.models import Category, League, Match, MatchOfficial, PeriodMark, SheetElement, UploadSession, User, Video
+from app.models import (DEFAULT_WORKSPACE_ID, Category, League, Match, MatchOfficial, PeriodMark, SheetElement,
+                        UploadSession, User, Video)
 from app.storage import storage
 from app.timeutil import utcnow
 
@@ -28,11 +29,30 @@ def api_login(client, email, password=PASSWORD):
                        headers=anon_csrf_headers(client))
 
 
+def give_roles(user: User, roles, workspace_id: int = DEFAULT_WORKSPACE_ID) -> None:
+    """The account's whole set of roles as one workspace sees it: global admin plus coach and referee there."""
+    user.set_admin("admin" in roles)
+    user.set_member_roles(workspace_id, roles)
+
+
+def join(db, user, *workspace_ids, roles=None) -> None:
+    """Makes the account an active member of exactly these workspaces, holding `roles` in each; by default the
+    coach and referee roles it holds now.
+    """
+    if roles is None:
+        roles = set().union(*(m.roles for m in user.member_rows))
+    user.member_rows = []
+    db.flush()
+    for workspace_id in workspace_ids:
+        user.set_member_roles(workspace_id, roles)
+    db.commit()
+
+
 def make_user(db, roles=("referee",), email="user@example.com", name="Użytkownik", *,
               password=True, active=True) -> User:
     user = User(email=email, name=name, is_active=active,
                 password_hash=password_hash() if password else None)
-    user.set_roles(roles)
+    give_roles(user, roles)
     db.add(user)
     db.commit()
     return user

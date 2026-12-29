@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import select
 
 from app import leagues
@@ -72,19 +73,9 @@ def test_name_validation_and_uniqueness_ignores_case_and_polish_letters(client, 
     assert names(db) == ["II liga", "Żaki"]
 
 
-def test_coach_may_manage_leagues(make_client, db):
-    client, _ = make_client("coach")
-    assert "Dodano ligę" in notice(add(client, "Liga trenera"))
-    league = lg(db, "Liga trenera")
-    assert "Zapisano ligę „Liga trenera 2”" in notice(post(client, f"/admin/leagues/{league.id}/update", name="Liga trenera 2"))
-    post(client, f"/admin/leagues/{league.id}/active", active="0")
-    assert not lg(db, "Liga trenera 2").is_active
-    assert "Usunięto ligę" in notice(post(client, f"/admin/leagues/{league.id}/delete"))
-    assert lg(db, "Liga trenera 2") is None
-
-
-def test_referee_cannot_change_leagues(make_client, db):
-    client, _ = make_client("referee")
+@pytest.mark.parametrize("role", ["coach", "referee"])
+def test_only_an_administrator_changes_leagues(make_client, db, role):
+    client, _ = make_client(role)
     assert client.get("/admin/leagues", headers=JSON).status_code == 403
     assert add(client, "Nie").status_code == 403
     assert post(client, "/admin/leagues/1/delete").status_code == 403

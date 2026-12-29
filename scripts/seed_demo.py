@@ -20,7 +20,7 @@ from weasyprint import HTML
 
 from app import config, notify, self_assessments, services, sheets, video
 from app.db import SessionLocal
-from app.models import (Category, Clip, Comment, GroupMember, League, Match, MatchOfficial,
+from app.models import (DEFAULT_WORKSPACE_ID, Category, Clip, Comment, GroupMember, League, Match, MatchOfficial,
                         MatchScoresheet, PeriodMark, Rating, TrainingGroup, TrainingSet,
                         TrainingSetClip, TrainingSetGroup, User, Video)
 from app.storage import storage
@@ -96,7 +96,7 @@ def coach_account(db: Session) -> User:
     coach = db.scalar(select(User).where(User.email == COACH_EMAIL))
     if coach is None:
         coach = User(email=COACH_EMAIL, name="Alicja Zielińska (demo)", is_active=True)
-        coach.set_roles(["coach"])
+        coach.set_member_roles(DEFAULT_WORKSPACE_ID, ["coach"])
         db.add(coach)
         db.flush()
     return coach
@@ -226,7 +226,7 @@ def guard_problems(db: Session, email: str) -> list[str]:
 def seed_demo(email: str, *, allow_non_empty: bool = False) -> tuple[bool, list[str]]:
     with SessionLocal() as db:
         referee = db.scalar(select(User).where(User.email == email.strip().lower(), User.is_active))
-        if referee is None or "referee" not in referee.roles:
+        if referee is None or "referee" not in referee.roles_in(DEFAULT_WORKSPACE_ID):
             raise SystemExit("Podaj adres aktywnego konta testowego z rolą sędziego.")
         existing = db.scalar(select(Match).where(
             Match.level == LEAGUE, Match.team_a_name == TEAMS[0], Match.team_b_name == TEAMS[1],

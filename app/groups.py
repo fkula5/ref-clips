@@ -89,9 +89,9 @@ def candidates(db: Session, group: TrainingGroup, role: str) -> list[User]:
     """
     present = {m.user_id for m in group.members}
     users = db.scalars(select(User).where(User.is_active.is_(True),
-                                          User.id.in_(workspaces.member_ids(group.workspace_id)))
+                                          User.id.in_(workspaces.role_holder_ids(group.workspace_id, role)))
                        .order_by(User.name, User.id)).all()
-    return [u for u in users if role in u.roles and u.id not in present]
+    return [u for u in users if u.id not in present]
 
 
 def add_member(db: Session, group: TrainingGroup, user_id: str | int, role: str, actor: User) -> User:
@@ -101,7 +101,7 @@ def add_member(db: Session, group: TrainingGroup, user_id: str | int, role: str,
     # An account outside the workspace is answered like an unknown id, so its name is not revealed.
     if user is None or not workspaces.is_listed(db, user.id, group.workspace_id):
         raise GroupError("Wybierz konto z listy.")
-    if role not in user.roles or not user.is_active:
+    if role not in user.roles_in(group.workspace_id) or not user.is_active:
         raise GroupError(f"Konto {user.name} nie jest aktywnym kontem z rolą „{GROUP_ROLES[role]}”.")
     existing = next((m for m in group.members if m.user_id == user.id), None)
     if existing is not None:

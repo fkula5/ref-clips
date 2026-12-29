@@ -104,11 +104,13 @@ class Profile:
 
 
 def referee_or_none(db: Session, viewer: User, user_id: int, workspace_id: int | None) -> User | None:
-    """A referee of the workspace, or the viewer: one's own profile always opens, empty without a workspace."""
+    """A referee of the workspace. Without a workspace only the viewer's own profile opens, and it is empty."""
     user = db.get(User, user_id)
-    if user is None or permissions.REFEREE not in user.roles:
+    if user is None:
         return None
-    return user if user.id == viewer.id or workspaces.is_listed(db, user.id, workspace_id) else None
+    if workspace_id is None:
+        return user if user.id == viewer.id else None
+    return user if permissions.REFEREE in user.roles_in(workspace_id) else None
 
 
 def visible_groups(db: Session, viewer: User, person: User, workspace_id: int | None) -> list[TrainingGroup]:

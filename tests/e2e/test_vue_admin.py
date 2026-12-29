@@ -90,11 +90,9 @@ def test_live_activity_polls_and_cancels_an_upload(vue_ui, vue_server):
 
 def test_only_admins_see_the_log_tabs(vue_ui):
     coach = vue_ui.page("coach")
-    coach.goto("/admin")
-    expect(coach.get_by_role("tab", name="Tagi")).to_be_visible()
-    expect(coach.get_by_role("tab", name="Dziennik")).to_have_count(0)
-    expect(coach.get_by_role("tab", name="Trwające")).to_have_count(0)
     vue_ui.allow("status of 403")
+    coach.goto("/admin")
+    expect(coach.get_by_role("tab")).to_have_count(0)
     coach.goto("/admin/audit")
     expect(coach.get_by_role("alert")).to_be_visible()
 

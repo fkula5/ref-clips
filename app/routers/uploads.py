@@ -31,7 +31,8 @@ EXTENSIONS = "creation,termination,expiration"
 OFFSET_TYPE = "application/offset+octet-stream"
 FLUSH_BYTES = 4 * 1024 * 1024
 
-uploader = require(permissions.can_create_match)
+# An upload is about one match or one workspace, so the routes check it once they know which.
+signed_in = require(permissions.can_view)
 
 
 def _headers(**extra: str) -> dict[str, str]:
@@ -65,16 +66,22 @@ def _own_upload(db: Session, user: User, upload_id: str) -> UploadSession:
     up = workspaces.get(db, user, UploadSession, upload_id)
     if up is None or up.user_id != user.id:
         raise _fail(UploadError(404, "Nie ma takiego wgrywania"))
+    _require_role(db, user, up)
     if uploads.is_stale(up):
         uploads.discard(db, up)
         raise _fail(UploadError(410, "Wgrywanie wygasło (brak aktywności przez 24 h) — zacznij od nowa"))
     return up
 
 
+def _require_role(db: Session, user: User, up: UploadSession) -> None:
+    if not permissions.can_create_match(user, workspaces.workspace_of(db, up)):
+        raise HTTPException(403, "Brak uprawnień do tej operacji")
+
+
 def _match_of(db: Session, user: User, up: UploadSession) -> Match | None:
     """None for a clip without a match, whose permission does not depend on any match."""
     if uploads.meta(up).get("standalone") is not None:
-        if not permissions.can_add_standalone_clip(user):
+        if not permissions.can_add_standalone_clip(user, workspaces.workspace_of(db, up)):
             raise _fail(UploadError(403, "Brak uprawnień do dodawania klipów"))
         return None
     match = db.get(Match, up.match_id) if up.match_id else None
@@ -91,12 +98,12 @@ def tus_options(user: User = require(permissions.can_view)):
 
 
 @router.get("/api/upload-space")
-def upload_space(user: User = uploader):
+def upload_space(user: User = require(permissions.can_upload_somewhere)):
     return web.upload_space(user)
 
 
 @router.post("/uploads/", dependencies=[Depends(tus_version)])
-def create_upload(request: Request, db: Session = Depends(get_db), user: User = uploader):
+def create_upload(request: Request, db: Session = Depends(get_db), user: User = signed_in):
     h = request.headers
     if "upload-defer-length" in h:
         raise _fail(UploadError(400, "Wgrywanie bez znanego rozmiaru nie jest obsługiwane"))
@@ -141,11 +148,11 @@ def _create_standalone(request: Request, db: Session, user: User, info: dict[str
                        filename: str) -> UploadSession:
     """A clip without a match: everything the form carries is checked here, before a single byte is sent."""
     audit.annotate(request, target="clip bez meczu")
-    if not permissions.can_add_standalone_clip(user):
-        raise UploadError(403, "Brak uprawnień do dodawania klipów")
     workspace_id = workspaces.current(db, user, request.state.session)
     if workspace_id is None:
         raise UploadError(403, workspaces.NO_WORKSPACE_MESSAGE)
+    if not permissions.can_add_standalone_clip(user, workspace_id):
+        raise UploadError(403, "Brak uprawnień do dodawania klipów")
     if (problem := standalone.size_problem(size)):
         raise UploadError(413, problem)
     try:
@@ -157,7 +164,7 @@ def _create_standalone(request: Request, db: Session, user: User, info: dict[str
 
 @router.get("/uploads/{upload_id}/clip")
 def conversion_state(upload_id: str, db: Session = Depends(get_db),
-                     user: User = uploader):
+                     user: User = signed_in):
     """Polled by the add form after the last byte: the clip made from the upload and how far its
     conversion is.
     """
@@ -189,7 +196,7 @@ def notes_size_guard(request: Request) -> None:
 
 
 @router.post("/uploads/{upload_id}/notes", dependencies=[Depends(notes_size_guard)])
-def upload_notes(body: NotesIn, upload_id: str, db: Session = Depends(get_db), user: User = uploader):
+def upload_notes(body: NotesIn, upload_id: str, db: Session = Depends(get_db), user: User = signed_in):
     """Resending before the end replaces the previous text."""
     up = _own_upload(db, user, upload_id)
     match = _match_of(db, user, up)
@@ -205,7 +212,7 @@ def upload_notes(body: NotesIn, upload_id: str, db: Session = Depends(get_db), u
 
 
 @router.head("/uploads/{upload_id}", dependencies=[Depends(tus_version)])
-def upload_offset(upload_id: str, db: Session = Depends(get_db), user: User = uploader):
+def upload_offset(upload_id: str, db: Session = Depends(get_db), user: User = signed_in):
     up = _own_upload(db, user, upload_id)
     if uploads.is_complete(up):
         try:
@@ -216,10 +223,11 @@ def upload_offset(upload_id: str, db: Session = Depends(get_db), user: User = up
 
 
 @router.delete("/uploads/{upload_id}", dependencies=[Depends(tus_version)])
-def terminate_upload(request: Request, upload_id: str, db: Session = Depends(get_db), user: User = uploader):
+def terminate_upload(request: Request, upload_id: str, db: Session = Depends(get_db), user: User = signed_in):
     up = workspaces.get(db, user, UploadSession, upload_id)
     if up is None or up.user_id != user.id:
         raise _fail(UploadError(404, "Nie ma takiego wgrywania"))
+    _require_role(db, user, up)
     if up.match_id:
         audit.annotate(request, target=f"match {up.match_id}")
     if uploads.is_complete(up) and uploads.meta(up).get("video_id"):
@@ -230,7 +238,7 @@ def terminate_upload(request: Request, upload_id: str, db: Session = Depends(get
 
 @router.patch("/uploads/{upload_id}", dependencies=[Depends(tus_version)])
 async def append_upload(upload_id: str, request: Request, db: Session = Depends(get_db),
-                        user: User = uploader):
+                        user: User = signed_in):
     up = _own_upload(db, user, upload_id)
     _match_of(db, user, up)
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != OFFSET_TYPE:

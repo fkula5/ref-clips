@@ -31,7 +31,7 @@ def main():
     with SessionLocal() as db:
         seed(db)
         admin = User(email="admin@example.com", name="Admin", is_active=True, password_hash=hash_password("Haslo-testowe-123"))
-        admin.set_roles(["admin"])
+        admin.set_admin(True)
         db.add(admin)
         db.commit()
         token = accounts.create_session(db, admin)

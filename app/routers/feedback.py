@@ -38,7 +38,7 @@ def _save_rating(db: Session, action: Callable[[], object]):
 
 @router.post("/clips/{clip_id}/rating")
 def save_rating(db: Session = Depends(get_db), clip: Clip = Depends(get_clip),
-                user: User = require(permissions.can_rate),
+                user: User = require(permissions.can_rate, get_clip),
                 verdict: str = Form(""), comment: str = Form("")):
     return _save_rating(db, lambda: feedback.save_own_rating(db, clip, user.id, verdict, comment))
 

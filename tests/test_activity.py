@@ -39,7 +39,7 @@ def test_tab_is_for_administrators_only(make_client, anon_client, db):
         other, _ = make_client(role)
         assert other.get("/admin/activity", headers=JSON).status_code == 403
     coach, _ = make_client("coach")
-    assert "activity" not in [s["id"] for s in coach.get("/admin", headers=JSON).json()["sections"]]
+    assert coach.get("/admin", headers=JSON).status_code == 403
     assert anon_client.get("/admin/activity", headers=JSON, follow_redirects=False).status_code == 401
 
 

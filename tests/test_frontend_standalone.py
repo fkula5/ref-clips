@@ -40,7 +40,7 @@ def test_the_add_form_data_shape(world, db):
     assert data["max_seconds"] == config.STANDALONE_MAX_SECONDS == 300
     assert data["chunk_bytes"] == config.UPLOAD_CHUNK_BYTES and data["can_manage_leagues"] is False
     assert world["coach"][0].get("/clips/new", headers=JSON).json()["values"]["referee_user"] == ""
-    assert world["coach"][0].get("/clips/new", headers=JSON).json()["can_manage_leagues"] is True
+    assert world["coach"][0].get("/clips/new", headers=JSON).json()["can_manage_leagues"] is False
 
 
 def test_the_conversion_poll_names_the_clip_id(world, db):

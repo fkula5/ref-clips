@@ -7,7 +7,7 @@ from sqlalchemy import update
 
 from app import config, digest, feedback, groups, mail, notify, worker
 from app.models import (Clip, Comment, EmailPreference, GroupMember, Match, Notification, Sheet, TrainingGroup)
-from tests.helpers import (category_named, make_match, make_ready_video, make_user, mark_periods)
+from tests.helpers import category_named, give_roles, make_match, make_ready_video, make_user, mark_periods
 
 NOW = datetime(2026, 11, 13, 6, 30)  # 07:30 in Warsaw (CET)
 BASE = "https://klipy.example.pl"
@@ -422,7 +422,7 @@ def test_an_admin_gets_what_the_other_roles_give_and_what_they_switch_on(w):
     text = text_of(mail_to(w.outbox, "admin@example.com"))
     assert "1 nowy klip" in text and "Nowy mecz" not in text
     pref.new_clips_in_groups, pref.last_digest_until = None, None
-    admin.set_roles({"admin", "coach"})
+    give_roles(admin, {"admin", "coach"})
     w.db.commit()
     run(w)
     text = text_of(mail_to(w.outbox, "admin@example.com"))

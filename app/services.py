@@ -120,8 +120,8 @@ def referee_candidates(db: Session, workspace_id: int | None, assigned: Iterable
     """
     members = set(db.scalars(workspaces.member_ids(workspace_id)))
     kept = {user_id for user_id in assigned if user_id is not None} - members
-    users = db.scalars(select(User).where(User.id.in_(members | kept)).order_by(User.name)).all()
-    return [u for u in users if u.id in kept or (u.is_active and "referee" in u.roles)]
+    referees = User.is_active.is_(True) & User.id.in_(workspaces.role_holder_ids(workspace_id, "referee"))
+    return list(db.scalars(select(User).where(or_(referees, User.id.in_(kept))).order_by(User.name)))
 
 
 def officials_from_form(db: Session, form: dict[str, str], workspace_id: int,

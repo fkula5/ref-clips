@@ -55,7 +55,7 @@ def default_for(roles) -> set[str]:
 
 
 def enabled_events(user: User, pref: EmailPreference | None) -> set[str]:
-    defaults = default_for(user.roles)
+    defaults = default_for(user.roles_anywhere())
     enabled = set()
     for event in DIGEST_EVENTS:
         chosen = getattr(pref, event) if pref is not None else None
@@ -66,7 +66,7 @@ def enabled_events(user: User, pref: EmailPreference | None) -> set[str]:
 
 def configurable_events(user: User) -> list[str]:
     """The switches the settings page shows: group events only to those who can coach a group."""
-    can_coach = bool(user.roles & {"coach", "admin"})
+    can_coach = bool(user.roles_anywhere() & {"coach", "admin"})
     return [event for event in DIGEST_EVENTS if can_coach or event not in GROUP_EVENTS]
 
 
