@@ -6,7 +6,7 @@ Scope: every screen reachable from the Vue interface, plus the public pages that
 
 ## Roles
 
-A user may hold several roles. Administrator is a role of the whole application; coach and referee are held in a workspace and apply to that workspace's content only. An action on a match, clip or other object takes the roles from the object's workspace, an action without one (adding a match, opening a list, the menu) from the current workspace. A workspace's coordinator counts as a coach there. A role grants a right only where the story says so; the admin role alone does not give rating or sheet rights.
+A user may hold several roles. Administrator is a role of the whole application; coach and referee are held in a workspace and apply to that workspace's content only. An action on a match, clip or other object takes the roles from the object's workspace, an action without one (adding a match, opening a list, the menu) from the current workspace. A workspace's coordinator counts as a coach there and also appoints its coaches (section 19). The interface calls a workspace „Organizacja”. A role grants a right only where the story says so; the admin role alone does not give rating or sheet rights.
 
 | Role | Polish label | Who | Main rights |
 |---|---|---|---|
@@ -504,6 +504,7 @@ As a coach of a group, I see the described clips from my group's matches that I 
 - The list „Klipy do oceny” is reached from the group page and shows the newest described clips first, 50 per page.
 - Rating a clip removes it from my list only. Another coach's rating does not remove it.
 - An admin can open the list too. Referees, and coaches who do not lead the group, cannot.
+- Leading a group needs the coach role in the group's workspace. A group coach who loses that role cannot open or manage the group until the role is given back.
 
 ### GRV-02 Empty review list
 As a coach, I am told when nothing waits for my rating, so that I know the list is up to date.
@@ -660,6 +661,7 @@ As a signed-in user, I open a notification to go to what it is about, so that I 
 
 - Opening marks the notification as read and opens its target (the match, clip, sheet, self-assessment or group). Other notifications for the same target are marked read too.
 - A plain link or a preview does not mark anything as read.
+- A target in another of the user's workspaces also selects that workspace (WS-07).
 - Other users' notifications answer „Nie ma takiego powiadomienia”.
 
 ### NTF-03 Who is notified
@@ -707,7 +709,7 @@ Admin pages are under „Administracja”. The menu item is shown when the user 
 ### ADM-01 Open administration
 As an admin, I open the administration page, so that I reach the areas I may use.
 
-- Sections, all for admins only: „Użytkownicy”, „Kategorie klipów”, „Elementy arkusza”, „Ligi”, „Tagi”, „Retencja i dysk”, „Trwające” (activity) and „Dziennik” (audit log).
+- Sections, all for admins only: „Użytkownicy”, „Organizacje” (section 19), „Kategorie klipów”, „Elementy arkusza”, „Ligi”, „Tagi”, „Retencja i dysk”, „Trwające” (activity) and „Dziennik” (audit log).
 - The dictionaries are shared by all workspaces, so coaches use them but do not change them.
 
 ### ADM-02 Create an account with an invite link
@@ -715,7 +717,7 @@ As an admin, I create an account for a new user, so that the user can set their 
 
 - The form asks for e-mail (valid and unique), name (required, up to 100 characters) and at least one role: „administrator”, „szkoleniowiec” or „sędzia”.
 - „Utwórz konto i link” creates the account and shows a link, with „Skopiuj link do ustawienia hasła”, valid for 7 days.
-- The new account joins the administrator's current workspace, and its coach and referee roles apply there.
+- The new account joins the administrator's current workspace, and its coach and referee roles apply there. With two or more workspaces the form names that workspace.
 - Creating a new link for the same account makes the older unused link useless.
 
 ### ADM-03 Change roles, activate and deactivate
@@ -784,6 +786,50 @@ As an admin, I look up who did what and when, so that I can investigate a proble
 - „Dziennik” lists actions with time, user, action, target, result code and IP address.
 - Filters: user, action, „Tylko błędy (kod 400 i wyższy)”, period and dates. „Wyczyść” resets them.
 - Entries are kept for 90 days.
+
+## 19. Workspaces („Organizacje”)
+
+A workspace is an access boundary: its matches, clips, sheets, self-assessments, training sets and groups are visible to its members and to administrators only. The design and the stories that are still to come (invites, archiving) are in [workspaces.md](workspaces.md).
+
+### WS-01 Create a workspace
+As an admin, I create a workspace, so that a group of people can work in its own space.
+
+- „Administracja” → „Organizacje” lists every workspace with its coordinator and number of members.
+- „Utwórz organizację” asks for a name: required, up to 100 characters, unique regardless of letter case. The new workspace has no coordinator and no members.
+- There is no renaming or deleting.
+
+### WS-02 Assign the coordinator and add people
+As an admin, I name the coordinator and add existing accounts, so that the workspace has people and one of them is in charge.
+
+- On the workspace page the admin picks „Konto koordynatora” from the active accounts and saves it. The account becomes a member. A workspace has one coordinator.
+- The previous coordinator stays a member and keeps only the roles given to them explicitly.
+- „Dodaj istniejące konto” adds an active account as a referee. New people are still created under „Użytkownicy” (ADM-02); invite links do not exist yet.
+
+### WS-05 Appoint coaches and manage members
+As a coordinator or coach, I manage the members of my workspace, so that trusted people have the right roles.
+
+- „Organizacja” in the menu (coordinator, coaches, admins) lists the members of the current workspace with their roles. Only admins see e-mail addresses there.
+- The coordinator and admins appoint coaches („Mianuj szkoleniowcem”) and take the role away.
+- The coordinator, coaches and admins give and take the referee role. A coach cannot change the coordinator.
+- „Usuń z organizacji” asks for confirmation. A coach can remove members who are neither coaches nor the coordinator; the coordinator can remove everyone but themself; only an admin can remove the coordinator.
+- Coordinators and coaches see no account outside their workspace.
+- A removed member loses access at once, their selected workspace is forgotten and they leave its training groups. A group left without a coach passes to the coordinator, if there is one. Their unfinished uploads there are discarded. Matches, crew slots, clips, ratings, sheets, self-assessments and public share links stay.
+
+### WS-06 See only the current workspace
+As a member, I see only the content of the current workspace, so that other work stays out of my view.
+
+- Lists, filters and pickers show the current workspace. Notifications and the e-mail summary cover every workspace of the member.
+- Content of a workspace the user is not a member of answers as if it did not exist.
+- An account without any workspace can sign in and sees only the notice „Brak organizacji”.
+
+### WS-07 Switch between workspaces
+As a member of several workspaces, I switch between them, so that I can work in each one.
+
+- The switcher „Organizacja” appears in the sidebar, or in the menu on a phone, only when there are two or more workspaces to choose from. Admins can choose any workspace.
+- The choice is kept with the sign-in session. Without a choice the first workspace of the account is used.
+- Switching reloads the list on screen; from the page of one object it goes to „Mecze”. A form with unsaved text can refuse the switch.
+- Opening a link to something in another of my workspaces opens it and selects that workspace.
+- Other open tabs of the same browser follow: lists reload, and a form for new content warns that the workspace changed.
 
 ## Not covered / unclear
 

@@ -59,6 +59,40 @@ def can_manage_retention(user) -> bool:
     return _is_admin(user)
 
 
+def can_manage_workspaces(user) -> bool:
+    """Creating a workspace, naming its coordinator and adding existing accounts to it."""
+    return _is_admin(user)
+
+
+def can_view_members(user, workspace) -> bool:
+    return can_view(user) and _has(user, workspace.id, ADMIN, COACH)
+
+
+def _is_coordinator(user, workspace) -> bool:
+    return workspace.coordinator_id == user.id and _has(user, workspace.id, COACH)
+
+
+def can_change_coach_role(user, workspace, member) -> bool:
+    """The coordinator has a coach's rights anyway, so there is nothing to give or take there."""
+    return ((_is_admin(user) or _is_coordinator(user, workspace))
+            and member.id != workspace.coordinator_id)
+
+
+def can_change_referee_role(user, workspace, member) -> bool:
+    if _is_admin(user) or _is_coordinator(user, workspace):
+        return True
+    return can_view_members(user, workspace) and member.id != workspace.coordinator_id
+
+
+def can_remove_member(user, workspace, member) -> bool:
+    """A coach removes neither coaches nor the coordinator; only an administrator removes the coordinator."""
+    if _is_admin(user):
+        return True
+    if member.id == workspace.coordinator_id or not can_view_members(user, workspace):
+        return False
+    return _is_coordinator(user, workspace) or COACH not in member.membership(workspace.id).roles
+
+
 def can_view_audit(user) -> bool:
     return _is_admin(user)
 
@@ -69,7 +103,8 @@ def can_view_activity(user) -> bool:
 
 def admin_home_url(user) -> str | None:
     """The first admin area the user may open, or None when there is none."""
-    areas = (("/admin/users", can_manage_users), ("/admin/categories", can_manage_categories),
+    areas = (("/admin/users", can_manage_users), ("/admin/workspaces", can_manage_workspaces),
+             ("/admin/categories", can_manage_categories),
              ("/admin/sheet-elements", can_manage_sheet_elements), ("/admin/leagues", can_manage_leagues),
              ("/admin/tags", can_manage_tags), ("/admin/retention", can_manage_retention), ("/admin/activity", can_view_activity),
              ("/admin/audit", can_view_audit))
@@ -312,8 +347,11 @@ def can_see_my_groups(user) -> bool:
 
 
 def can_view_group(user, group) -> bool:
-    """Everybody else gets 404, so a group's referee list is not revealed to a coach who does not lead it."""
-    return can_view(user) and (_is_admin(user) or is_group_coach(user, group))
+    """Everybody else gets 404, so a group's referee list is not revealed to a coach who does not lead it.
+    Leading a group ends with the coach role in its workspace and comes back with it.
+    """
+    return can_view(user) and (_is_admin(user) or (
+        is_group_coach(user, group) and _has(user, group.workspace_id, COACH)))
 
 
 def can_manage_group(user, group) -> bool:

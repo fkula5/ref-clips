@@ -21,7 +21,7 @@ from app.initdb import init_db
 from app.models import Job, User
 from app.routers import (admin, auth, clips, clips_v2, describe, feedback, groups, matches, notifications, standalone,
                          referees, scoresheets, self_assessments, settings, share, share_links, sheets, training_sets, unsubscribe, uploads, videos,
-                         watch as watch_routes)
+                         watch as watch_routes, workspaces as workspace_routes)
 from app.web import templates
 from app.routers import frontend
 from app.frontend_shell import VaryAccept, VueShell
@@ -77,6 +77,7 @@ app.include_router(scoresheets.router, dependencies=PROTECTED)
 app.include_router(notifications.router, dependencies=PROTECTED)
 app.include_router(settings.router, dependencies=PROTECTED)
 app.include_router(groups.router, dependencies=PROTECTED)
+app.include_router(workspace_routes.router, dependencies=PROTECTED)
 app.include_router(referees.router, dependencies=PROTECTED)
 app.include_router(training_sets.router, dependencies=PROTECTED)
 app.include_router(watch_routes.router, dependencies=PROTECTED)

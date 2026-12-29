@@ -117,6 +117,7 @@ NO_OBJECT_ID = {
     ("GET", "/api/frontend/csrf"), ("POST", "/api/frontend/login"), ("GET", "/api/frontend/session"),
     ("POST", "/api/frontend/logout"),
     ("GET", "/api/frontend/clips"), ("GET", "/api/frontend/matches"),  # lists: see test_workspace_lists
+    ("GET", "/admin/workspaces"), ("POST", "/admin/workspaces"),
     ("GET", "/admin"), ("GET", "/admin/users"), ("POST", "/admin/users"), ("GET", "/admin/categories"),
     ("POST", "/admin/categories"), ("GET", "/admin/sheet-elements"), ("POST", "/admin/sheet-elements"),
     ("GET", "/admin/leagues"), ("POST", "/admin/leagues"), ("GET", "/admin/tags"), ("POST", "/admin/tags"),
@@ -145,6 +146,9 @@ DECLARED_IDS = {
     ("POST", "/groups/{group_id}/referees", "user_id"): "an account: see test_workspace_lists",
     ("POST", "/groups/{group_id}/coaches", "user_id"): "an account: see test_workspace_lists",
     ("POST", "/admin/activity/uploads/cancel", "upload_id"): ADMIN_ONLY,
+    ("POST", "/api/frontend/session/workspace", "workspace_id"): "case",
+    ("POST", "/workspaces/{workspace_id}/coordinator", "user_id"): "an account: see test_workspace_members",
+    ("POST", "/workspaces/{workspace_id}/members", "user_id"): "an account: see test_workspace_members",
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -261,7 +265,7 @@ def build_world(db, workspace_id: int, tag: str) -> SimpleNamespace:
         "rating_note": notes[0].id, "group_note": notes[1].id, "assessment_note": notes[2].id,
         "link": clip_link.id, "video_link": video_link.id, "upload": upload.id, "loose_upload": loose.id,
         "room": room.id, "mate": mate.id, "colleague": colleague.id, "newcomer": newcomer.id,
-        "official": cc, "category": category_named(db, "kroki"), "owner": owner.id,
+        "official": cc, "category": category_named(db, "kroki"), "owner": owner.id, "workspace": workspace_id,
     }
     return SimpleNamespace(owner=owner, ids=ids, match=match, video=video, clip=clip,
                            workspace_id=workspace_id)
@@ -304,7 +308,7 @@ PARAM_IDS = {
     "match_id": "match", "video_id": "video", "clip_id": "clip", "mark_id": "mark", "set_id": "set",
     "group_id": "group", "sheet_id": "sheet", "self_assessment_id": "assessment", "scoresheet_id": "scoresheet",
     "link_id": "link", "notification_id": "rating_note", "upload_id": "upload", "room_id": "room",
-    "rating_id": "rating", "user_id": "mate",
+    "rating_id": "rating", "user_id": "mate", "workspace_id": "workspace",
 }
 
 
@@ -461,6 +465,23 @@ CASES: dict[tuple[str, str], list[Case]] = {
     ("POST", "/sets/{set_id}/groups"): [Case(body=lambda ids: {"data": {"group_id": str(ids["spare_group"])}})],
     ("POST", "/sets/{set_id}/groups/{group_id}/unpin"): [Case()],
     ("POST", "/clips/{clip_id}/sets"): [Case(body=lambda ids: {"data": {"set_id": str(ids["spare_set"])}})],
+
+    **{("GET", f"/api/frontend/{plural}/{{{kind}_id}}/workspace"): [Case()] for plural, kind in (
+        ("matches", "match"), ("videos", "video"), ("clips", "clip"), ("sets", "set"), ("groups", "group"),
+        ("sheets", "sheet"))},
+    ("GET", "/api/frontend/self-assessments/{self_assessment_id}/workspace"): [
+        Case(), Case(name="without-match", use={"self_assessment_id": "loose_assessment"})],
+    ("POST", "/api/frontend/session/workspace"): [
+        Case(body=lambda ids: {"data": {"workspace_id": str(ids["workspace"])}})],
+    # The owner is a coach there, neither its coordinator nor an administrator: 403 where only those may act.
+    ("GET", "/workspaces/{workspace_id}"): [Case()],
+    ("POST", "/workspaces/{workspace_id}/coordinator"): [
+        Case(403, body=lambda ids: {"data": {"user_id": str(ids["mate"])}})],
+    ("POST", "/workspaces/{workspace_id}/members"): [
+        Case(403, body=lambda ids: {"data": {"user_id": str(ids["mate"])}})],
+    ("POST", "/workspaces/{workspace_id}/members/{user_id}/coach"): [Case(403, body=data(active="1"))],
+    ("POST", "/workspaces/{workspace_id}/members/{user_id}/referee"): [Case(body=data(active="0"))],
+    ("POST", "/workspaces/{workspace_id}/members/{user_id}/remove"): [Case()],
 
     ("GET", "/clips/export.zip"): [
         Case(name=name, body=lambda ids, name=name, key=key: {"params": {name: ids[key]}})

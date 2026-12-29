@@ -77,6 +77,9 @@ async function createInvite(user: Account) {
       <q-card flat bordered class="q-mb-lg">
         <q-card-section>
           <h3 class="text-h6">Dodaj konto</h3>
+          <p v-if="(session.user.value?.workspaces.length ?? 0) > 1" class="muted">
+            Konto trafi do organizacji „{{ session.user.value?.workspace?.name }}”. Role szkoleniowca i sędziego na tej stronie dotyczą tej organizacji.
+          </p>
           <q-form class="q-gutter-sm" @submit="create">
             <q-input v-model="name" outlined label="Imię i nazwisko" maxlength="100" :rules="[v => Boolean(v?.trim()) || 'Podaj imię i nazwisko.']" />
             <q-input v-model="email" outlined type="email" label="E-mail" maxlength="255" :rules="[v => Boolean(v?.trim()) || 'Podaj e-mail.']" />

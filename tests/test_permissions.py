@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import permissions as p
 from app.models import (Clip, Comment, GroupMember, Match, MatchOfficial, Notification, Rating, SelfAssessment,
-                        ShareLink, Sheet, TrainingGroup, TrainingSet, User, Video)
+                        ShareLink, Sheet, TrainingGroup, TrainingSet, User, Video, Workspace)
 from tests.helpers import (JSON, TUS, category_named, give_roles, make_match, make_ready_video, make_user, mark_periods, tus_create,
                            tus_metadata)
 
@@ -58,13 +58,23 @@ def rating(*, coach=OTHER) -> Rating:
     return Rating(clip=clip(), coach_id=coach)
 
 
+def workspace(*, coordinator=OTHER) -> Workspace:
+    return Workspace(id=WS, name="W", coordinator_id=coordinator)
+
+
+def member(*roles, ident=OTHER) -> User:
+    other = User(id=ident, email="m@example.com", name="M", is_active=True)
+    give_roles(other, roles, WS)
+    return other
+
+
 def self_assessment(*, author=OTHER, submitted=False) -> SelfAssessment:
     return SelfAssessment(match=match(), user_id=author, status="submitted" if submitted else "draft")
 
 
 def group(role=None) -> TrainingGroup:
     """`role`: my role in the group, or None when I am not in it."""
-    g = TrainingGroup(name="G")
+    g = TrainingGroup(name="G", workspace_id=WS)
     g.members = [GroupMember(user_id=OTHER, role="coach")]
     if role:
         g.members.append(GroupMember(user_id=ME, role=role))
@@ -295,12 +305,12 @@ ROWS = [
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
     _row("moje grupy", lambda u, _: p.can_see_my_groups(u), [None], **{k: (True,) for k in ROLE_SETS}),
     _row("podgląd grupy", lambda u, g: p.can_view_group(u, g), [group("coach"), group("referee"), group()],
-         **{"brak ról": (True, False, False), "admin": (True, True, True), "coach": (True, False, False),
-            "referee": (True, False, False), "admin+coach": (True, True, True), "admin+referee": (True, True, True),
+         **{"brak ról": (False, False, False), "admin": (True, True, True), "coach": (True, False, False),
+            "referee": (False, False, False), "admin+coach": (True, True, True), "admin+referee": (True, True, True),
             "coach+referee": (True, False, False)}),
     _row("zarządzanie grupą", lambda u, g: p.can_manage_group(u, g), [group("coach"), group("referee"), group()],
-         **{"brak ról": (True, False, False), "admin": (True, True, True), "coach": (True, False, False),
-            "referee": (True, False, False), "admin+coach": (True, True, True), "admin+referee": (True, True, True),
+         **{"brak ról": (False, False, False), "admin": (True, True, True), "coach": (True, False, False),
+            "referee": (False, False, False), "admin+coach": (True, True, True), "admin+referee": (True, True, True),
             "coach+referee": (True, False, False)}),
     _row("profil sędziego", lambda u, _: p.can_view_referee_profile(u), [None],
          **{"brak ról": (True,), "admin": (True,), "coach": (True,), "referee": (True,),
@@ -317,6 +327,27 @@ ROWS = [
     _row("sprawdzenie miejsca na pliki", lambda u, _: p.can_upload_somewhere(u), [None],
          **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (True,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+    # workspace management; OTHER is the coordinator (what ME may do as one is in test_workspace_members)
+    _row("organizacje: tworzenie i koordynator", lambda u, _: p.can_manage_workspaces(u), [None],
+         **{"brak ról": (False,), "admin": (True,), "coach": (False,), "referee": (False,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (False,)}),
+    _row("lista osób w organizacji", lambda u, ws: p.can_view_members(u, ws), [workspace()],
+         **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
+            "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
+    # scenarios: a referee / the coordinator as the target
+    _row("rola szkoleniowca", lambda u, m: p.can_change_coach_role(u, workspace(), m),
+         [member("referee", ident=OTHER + 1), member()],
+         **{"brak ról": (False, False), "admin": (True, False), "coach": (False, False), "referee": (False, False),
+            "admin+coach": (True, False), "admin+referee": (True, False), "coach+referee": (False, False)}),
+    _row("rola sędziego", lambda u, m: p.can_change_referee_role(u, workspace(), m),
+         [member("referee", ident=OTHER + 1), member()],
+         **{"brak ról": (False, False), "admin": (True, True), "coach": (True, False), "referee": (False, False),
+            "admin+coach": (True, True), "admin+referee": (True, True), "coach+referee": (True, False)}),
+    # scenarios: a referee / another coach / the coordinator
+    _row("usuwanie z organizacji", lambda u, m: p.can_remove_member(u, workspace(), m),
+         [member("referee", ident=OTHER + 1), member("coach", ident=OTHER + 2), member()],
+         **{"brak ról": (False,) * 3, "admin": (True,) * 3, "coach": (True, False, False), "referee": (False,) * 3,
+            "admin+coach": (True,) * 3, "admin+referee": (True,) * 3, "coach+referee": (True, False, False)}),
     # notifications: only the recipient (own / foreign)
     _row("podgląd powiadomienia", lambda u, n: p.can_view_notification(u, n),
          [Notification(recipient_id=ME), Notification(recipient_id=OTHER)], **{k: (True, False) for k in ROLE_SETS}),

@@ -3,8 +3,12 @@ import { fetchCsrf, fetchSession, loginRequest, logoutRequest } from '../api/aut
 import { ApiError, request } from '../api/client'
 import type { LoginCredentials, User } from '../types/api'
 
+// Written on every switch so that the other tabs of this browser learn about it.
+export const WORKSPACE_KEY = 'refclips.workspace'
+
 // A single session is shared by route guards, views and the layout.
 const user = ref<User | null>(null)
+const viewEpoch = ref(0)
 let csrf = ''
 let initialized = false
 let pending: Promise<void> | null = null
@@ -37,6 +41,28 @@ async function login(credentials: LoginCredentials): Promise<void> {
   initialized = true
 }
 
+async function refresh(): Promise<void> {
+  const session = await fetchSession()
+  user.value = session.user
+  csrf = session.csrf_token
+}
+
+async function switchWorkspace(id: number): Promise<void> {
+  await initialize()
+  const result = await request<{ user: User }>('/api/frontend/session/workspace', {
+    method: 'POST', headers: { 'X-CSRF-Token': csrf }, body: new URLSearchParams({ workspace_id: String(id) }),
+  })
+  user.value = result.user
+  try {
+    localStorage.setItem(WORKSPACE_KEY, `${id} ${Date.now()}`)
+  } catch { /* storage may be blocked: other tabs then notice on their next reload */ }
+}
+
+/** Throws the current view away, so that nothing loaded for another workspace stays on screen. */
+function rebuildViews(): void {
+  viewEpoch.value++
+}
+
 function clear(): void {
   user.value = null
   csrf = ''
@@ -63,5 +89,8 @@ export function useSession() {
       method: 'POST', headers: await csrfHeaders(), body: new URLSearchParams(fields),
     })
   }
-  return { user: readonly(user), initialize, login, logout, clear, submit, csrfHeaders }
+  return {
+    user: readonly(user), viewEpoch: readonly(viewEpoch), initialize, refresh, login, logout, clear, submit,
+    csrfHeaders, switchWorkspace, rebuildViews,
+  }
 }

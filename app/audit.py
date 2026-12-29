@@ -38,6 +38,13 @@ LABELS: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/admin/users/{user_id}/roles"): ("user.roles", "Zmiana ról użytkownika"),
     ("POST", "/admin/users/{user_id}/active"): ("user.active", "Aktywacja lub dezaktywacja konta"),
     ("POST", "/admin/users/{user_id}/invite"): ("user.link", "Nowy link do ustawienia hasła"),
+    ("POST", "/admin/workspaces"): ("workspace.create", "Dodanie organizacji"),
+    ("POST", "/workspaces/{workspace_id}/coordinator"): ("workspace.coordinator", "Wyznaczenie koordynatora"),
+    ("POST", "/workspaces/{workspace_id}/members"): ("workspace.member_add", "Dodanie osoby do organizacji"),
+    ("POST", "/workspaces/{workspace_id}/members/{user_id}/coach"): ("workspace.coach", "Nadanie lub odebranie roli szkoleniowca"),
+    ("POST", "/workspaces/{workspace_id}/members/{user_id}/referee"): ("workspace.referee", "Nadanie lub odebranie roli sędziego"),
+    ("POST", "/workspaces/{workspace_id}/members/{user_id}/remove"): ("workspace.member_remove", "Usunięcie osoby z organizacji"),
+    ("POST", "/api/frontend/session/workspace"): ("workspace.switch", "Przełączenie organizacji"),
     ("POST", "/admin/categories"): ("category.create", "Dodanie kategorii"),
     ("POST", "/admin/categories/{category_id}/update"): ("category.update", "Zmiana kategorii"),
     ("POST", "/admin/categories/{category_id}/active"): ("category.active", "Aktywacja lub dezaktywacja kategorii"),
@@ -164,7 +171,7 @@ UPLOAD_FINISHED = ("upload.finished", "Zakończenie wgrywania nagrania")
 
 # Only these path parameters become the target, and only when numeric (a share code or a token never is).
 TARGET_PARAMS = {
-    "match_id": "match", "clip_id": "clip", "video_id": "video", "set_id": "set", "group_id": "group",
+    "workspace_id": "workspace", "match_id": "match", "clip_id": "clip", "video_id": "video", "set_id": "set", "group_id": "group",
     "user_id": "user", "sheet_id": "sheet", "self_assessment_id": "self_assessment",
     "scoresheet_id": "scoresheet", "link_id": "share_link", "category_id": "category",
     "element_id": "sheet_element", "league_id": "league", "tag_id": "tag", "comment_id": "comment", "rating_id": "rating",
@@ -175,7 +182,7 @@ TARGET_NAMES = {
     "user": "użytkownik", "sheet": "arkusz", "self_assessment": "samoocena", "scoresheet": "protokół",
     "share_link": "link", "category": "kategoria", "sheet_element": "element arkusza", "league": "liga", "tag": "tag",
     "comment": "komentarz", "rating": "ocena", "mark": "znacznik", "rejection": "wpis",
-    "email": "e-mail",
+    "workspace": "organizacja", "email": "e-mail",
 }
 _CREATED = re.compile(r"^/(matches|clips|videos|sets|groups|sheets|self-assessments)/(\d+)(?:[/?#]|$)")
 _CREATED_KIND = {"matches": "match", "clips": "clip", "videos": "video", "sets": "set", "groups": "group",

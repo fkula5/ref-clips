@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import AppBrand from '../common/AppBrand.vue'
+import WorkspaceSwitcher from './WorkspaceSwitcher.vue'
 import { useSession } from '../../composables/useSession'
 import type { UserRole } from '../../types/api'
-import { primaryLinks, useNavigation } from './navigation'
+import { useNavigation } from './navigation'
 
 defineProps<{ loggingOut: boolean }>()
-defineEmits<{ logout: [] }>()
+defineEmits<{ logout: []; choose: [id: number] }>()
 const { user } = useSession()
-const { accountLinks, isActive } = useNavigation()
+const { mainLinks, accountLinks, isActive } = useNavigation()
 const roles: Record<UserRole, string> = { admin: 'Administrator', coach: 'Szkoleniowiec', referee: 'Sędzia' }
 </script>
 
@@ -15,10 +16,11 @@ const roles: Record<UserRole, string> = { admin: 'Administrator', coach: 'Szkole
   <q-drawer :model-value="true" behavior="desktop" :width="248" class="sidebar">
     <nav class="sidebar-navigation" aria-label="Menu główne">
       <AppBrand />
+      <WorkspaceSwitcher v-if="(user?.workspaces.length ?? 0) > 1" @choose="id => $emit('choose', id)" />
       <p class="nav-label">Twoja przestrzeń</p>
       <q-list padding>
         <q-item
-          v-for="link in primaryLinks" :key="link.name"
+          v-for="link in mainLinks" :key="link.name"
           clickable exact :to="{ name: link.name }"
           :active="isActive(link.name, link.children)" active-class="nav-active"
         >

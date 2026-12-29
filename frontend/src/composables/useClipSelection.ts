@@ -1,4 +1,5 @@
 import { computed, ref, watch } from 'vue'
+import { useSession } from './useSession'
 
 interface Entry { shareable: boolean; exportable: boolean }
 interface Selectable { id: number; shareable: boolean; exportable?: boolean }
@@ -19,7 +20,8 @@ function read(key: string): Record<string, Entry> {
  * time), so the flags of every picked clip are stored: a clip on another page cannot be looked up.
  */
 export function useClipSelection(scope: string) {
-  const key = KEY_PREFIX + scope
+  // Clips picked in one workspace must not show up, or be shared, in another.
+  const key = `${KEY_PREFIX}${useSession().user.value?.workspace?.id ?? 0}.${scope}`
   const entries = ref<Record<string, Entry>>(read(key))
   watch(entries, value => {
     try {

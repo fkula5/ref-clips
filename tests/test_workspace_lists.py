@@ -150,6 +150,14 @@ def group_items(client, world):
     return ids_of(get(client, "/groups")["items"])
 
 
+def current_members(client, world):
+    """The members page of the workspace the session has selected."""
+    selected = get(client, "/api/frontend/session")["user"]["workspace"]
+    if selected is None:
+        return set()
+    return {f"u{item['id']}" for item in get(client, f"/workspaces/{selected['id']}")["items"]}
+
+
 def crew(world, dual_id):
     return {f"u{world.ids['owner']}", f"u{world.ids['mate']}", f"u{dual_id}"}
 
@@ -175,6 +183,8 @@ LISTS = {
     "own self-assessments": (own_assessments, lambda w, x: {x.ids["dual_assessment"]}),
     "training sets": (set_items, lambda w, x: {x.ids["set"], x.ids["spare_set"]}),
     "groups": (group_items, group_ids),
+    "members": (current_members, lambda w, x: {f"u{x.ids[key]}" for key in ("owner", "mate", "colleague", "newcomer")}
+                | {f"u{w.dual.id}"}),
 }
 
 
@@ -789,7 +799,14 @@ GET_ROUTES: dict[str, str] = {
         "/sets/{set_id}/clips/{clip_id}/download", "/sheets/{sheet_id}", "/sheets/{sheet_id}/edit",
         "/uploads/{upload_id}/clip", "/videos/{video_id}/download", "/videos/{video_id}/edit",
         "/videos/{video_id}/stream", "/watch/{room_id}"), OBJECT),
-    **dict.fromkeys(("/admin", "/admin/activity", "/admin/audit", "/admin/retention", "/admin/users"),
+    "/workspaces/{workspace_id}": OBJECT,
+    **dict.fromkeys((
+        "/api/frontend/clips/{clip_id}/workspace", "/api/frontend/groups/{group_id}/workspace",
+        "/api/frontend/matches/{match_id}/workspace", "/api/frontend/self-assessments/{self_assessment_id}/workspace",
+        "/api/frontend/sets/{set_id}/workspace", "/api/frontend/sheets/{sheet_id}/workspace",
+        "/api/frontend/videos/{video_id}/workspace"), "only the workspace id of one object the user may open"),
+    **dict.fromkeys(("/admin", "/admin/activity", "/admin/audit", "/admin/retention", "/admin/users",
+                     "/admin/workspaces"),
                     f"{GLOBAL}: global administrators' operation of the whole installation"),
     **dict.fromkeys(("/admin/categories", "/admin/leagues", "/admin/sheet-elements", "/admin/tags"),
                     "shared dictionary; its usage counts follow the current workspace"),

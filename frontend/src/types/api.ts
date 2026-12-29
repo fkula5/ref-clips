@@ -1,5 +1,7 @@
 export type UserRole = 'admin' | 'coach' | 'referee'
 
+export interface Workspace { id: number; name: string }
+
 export interface User {
   id: number
   name: string
@@ -9,6 +11,9 @@ export interface User {
   can_access_admin: boolean
   can_see_self_assessments: boolean
   can_add_standalone_clip: boolean
+  workspace: Workspace | null
+  workspaces: Workspace[]
+  can_see_members: boolean
 }
 
 export interface CsrfResponse { csrf_token: string }
