@@ -49,6 +49,7 @@ LABELS: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/workspaces/{workspace_id}/archive"): ("workspace.archive", "Archiwizacja organizacji"),
     ("POST", "/workspaces/{workspace_id}/restore"): ("workspace.restore", "Przywrócenie organizacji z archiwum"),
     ("POST", "/workspaces/{workspace_id}/coordinator"): ("workspace.coordinator", "Wyznaczenie koordynatora"),
+    ("POST", "/workspaces/{workspace_id}/self-assessment-form"): ("workspace.self_assessment_form", "Włączenie lub wyłączenie arkusza samooceny"),
     ("POST", "/workspaces/{workspace_id}/members"): ("workspace.member_add", "Dodanie osoby do organizacji"),
     ("POST", "/workspaces/{workspace_id}/members/{user_id}/coach"): ("workspace.coach", "Nadanie lub odebranie roli szkoleniowca"),
     ("POST", "/workspaces/{workspace_id}/members/{user_id}/referee"): ("workspace.referee", "Nadanie lub odebranie roli sędziego"),

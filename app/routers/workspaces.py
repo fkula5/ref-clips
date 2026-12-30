@@ -136,6 +136,15 @@ def restore_workspace(db: Session = Depends(get_db), workspace: Workspace = Depe
     return _result(f"Przywrócono organizację „{workspace.name}”.")
 
 
+@router.post("/{workspace_id}/self-assessment-form")
+def set_self_assessment_form(db: Session = Depends(get_db), workspace: Workspace = Depends(administered),
+                             active: int = Form(0)):
+    workspace.self_assessment_form = bool(active)
+    db.commit()
+    state = "włączony" if active else "wyłączony"
+    return _result(f"Arkusz samooceny w organizacji „{workspace.name}” jest {state}.")
+
+
 @router.post("/{workspace_id}/coordinator")
 def set_coordinator(request: Request, db: Session = Depends(get_db),
                     workspace: Workspace = Depends(administered), user_id: str = Form("")):

@@ -82,7 +82,7 @@ function print() { window.print() }
           <template v-if="data.published">Wysłana {{ data.submitted_at }}.</template>
           <template v-else>
             <q-badge class="state-badge" data-status="queued" label="szkic" />
-            {{ editing ? 'Widoczny tylko dla Ciebie, dopóki go nie wyślesz. Szkic może być niepełny.' : 'Podgląd; widzisz go tylko Ty, dopóki go nie wyślesz.' }}
+            {{ !data.form ? 'Widzisz go tylko Ty.' : editing ? 'Widoczny tylko dla Ciebie, dopóki go nie wyślesz. Szkic może być niepełny.' : 'Podgląd; widzisz go tylko Ty, dopóki go nie wyślesz.' }}
             <template v-if="data.submitted_at">Wcześniej wysłana {{ data.submitted_at }}, przywrócona do edycji przez administratora.</template>
           </template>
         </p>
@@ -92,6 +92,7 @@ function print() { window.print() }
     <q-banner v-if="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
     <q-banner v-if="notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>
     <template v-if="data">
+      <p v-if="!data.form" class="muted print-hide">W tej organizacji arkusz samooceny jest wyłączony: tę samoocenę można tylko przeglądać i pobierać.</p>
       <div class="row q-gutter-sm q-mb-md print-hide">
         <q-btn v-if="editing" flat label="Podgląd" :to="{ name: 'self-assessment', params: { id: data.id, mode: '' } }" />
         <q-btn v-else-if="data.can_edit" color="primary" label="Edytuj szkic" :to="{ name: 'self-assessment', params: { id: data.id, mode: 'edit' } }" />

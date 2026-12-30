@@ -34,10 +34,12 @@ export interface AssessmentList {
   pages: number
   can_create: boolean
   staff: boolean
+  form: boolean
 }
 
 export interface Assessment extends AssessmentSummary {
   header: { level: string; date: string; team_a: string; team_b: string; main_referee: string; assistants: string }
+  form: boolean
   mine: boolean
   submitted_at: string
   can_edit: boolean

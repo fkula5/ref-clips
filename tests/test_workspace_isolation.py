@@ -289,7 +289,7 @@ def build_world(db, workspace_id: int, tag: str) -> SimpleNamespace:
 def worlds(db, monkeypatch):
     monkeypatch.setattr(self_assessment_pdf, "render_pdf", lambda sa: b"%PDF-1.4")
     watch.registry.rooms.clear()
-    db.add(Workspace(id=OTHER_WORKSPACE_ID, name="RC 2026/27"))
+    db.add(Workspace(id=OTHER_WORKSPACE_ID, name="RC 2026/27", self_assessment_form=True))
     db.commit()
     a = build_world(db, DEFAULT_WORKSPACE_ID, "a")
     b = build_world(db, OTHER_WORKSPACE_ID, "b")
@@ -493,6 +493,7 @@ CASES: dict[tuple[str, str], list[Case]] = {
     ("GET", "/workspaces/{workspace_id}"): [Case()],
     ("POST", "/workspaces/{workspace_id}/archive"): [Case(403)],  # administrators only
     ("POST", "/workspaces/{workspace_id}/restore"): [Case(403)],
+    ("POST", "/workspaces/{workspace_id}/self-assessment-form"): [Case(403, body=data(active="0"))],
     ("POST", "/workspaces/{workspace_id}/coordinator"): [
         Case(403, body=lambda ids: {"data": {"user_id": str(ids["mate"])}})],
     ("POST", "/workspaces/{workspace_id}/members"): [

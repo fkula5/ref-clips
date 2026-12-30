@@ -12,16 +12,18 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, notify, permissions, services, share, tags, workspaces
-from app.models import DEFAULT_WORKSPACE_ID, Clip, Match, SelfAssessment, SelfAssessmentClip, User
+from app import archive, config, notify, permissions, services, share, tags, workspaces
+from app.models import DEFAULT_WORKSPACE_ID, Clip, Match, SelfAssessment, SelfAssessmentClip, User, Workspace
 from app.pagination import Page, paginate
 from app.textutil import format_clock, slugify
 from app.timeutil import utcnow
 
+NO_FORM_MESSAGE = ("W tej organizacji arkusz samooceny jest wyłączony: samooceny można tylko przeglądać i pobierać, "
+                   "nie można ich tworzyć ani zmieniać.")
 MIN_CLIPS = 3
 LABEL_MAX = 200
 # The wording is the Excel sheet's, including "opinię" in the first question.
@@ -73,6 +75,28 @@ def header(sa: SelfAssessment) -> Header:
         level=match.level, date=match.date.strftime("%d.%m.%Y"),
         team_a=match.team_a_name or match.team_a_color, team_b=match.team_b_name or match.team_b_color,
         main_referee=name("CC"), assistants=", ".join(n for n in map(name, ASSISTANTS) if n))
+
+
+def has_form(db: Session, workspace_id: int | None) -> bool:
+    return bool(db.scalar(select(Workspace.self_assessment_form).where(Workspace.id == workspace_id)))
+
+
+def writable(db: Session, sa: SelfAssessment) -> bool:
+    """Without the form in its workspace a sheet can still be read and downloaded, but not changed."""
+    return archive.writable(db, sa) and has_form(db, workspaces.workspace_of(db, sa))
+
+
+def offered(db: Session, user: User, workspace_id: int | None) -> bool:
+    """Whether the menu leads to the list: there is a form to fill in, or sheets there that the user may see."""
+    if not permissions.can_see_self_assessments(user, workspace_id):
+        return False
+    if has_form(db, workspace_id):
+        return True
+    seen = SelfAssessment.user_id == user.id
+    if permissions.can_view_submitted_self_assessments(user, workspace_id):
+        seen = or_(seen, SelfAssessment.status == "submitted")
+    return db.scalar(select(SelfAssessment.id).where(seen, workspaces.belongs(SelfAssessment, [workspace_id]))
+                     .limit(1)) is not None
 
 
 def clip_labels(clip: Clip) -> tuple[str, str]:

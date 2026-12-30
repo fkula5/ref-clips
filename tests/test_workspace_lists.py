@@ -50,7 +50,7 @@ def add_to_world(db, world, user, function="U2") -> None:
 def w(db, monkeypatch):
     monkeypatch.setattr(self_assessment_pdf, "render_pdf", lambda sa: b"%PDF-1.4")
     watch.registry.rooms.clear()
-    db.add(Workspace(id=B, name="RC 2026/27"))
+    db.add(Workspace(id=B, name="RC 2026/27", self_assessment_form=True))
     db.commit()
     a = build_world(db, A, "a")
     b = build_world(db, B, "b")

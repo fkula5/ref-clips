@@ -354,3 +354,44 @@ def test_archiving_and_restoring_a_workspace(vue_ui, vue_server):
     referee.goto(f"/matches/{match_id}")
     expect(referee.get_by_label("Dodaj komentarz")).to_be_visible()
     expect(referee.get_by_role("status").filter(has_text="jest zarchiwizowana")).to_have_count(0)
+
+
+def test_the_self_assessment_sheet_is_a_switch_per_workspace(vue_ui, vue_server):
+    name = f"Bez arkusza {next(counter)}"
+    workspace_id = make_workspace(vue_server, name, "referee")
+    match_id = match_in(vue_server, workspace_id, "Arkusz")
+    referee = signed_in(vue_ui, "referee")
+    switch_to(referee, name)
+    menu = referee.get_by_role("navigation", name="Menu główne")
+    referee.goto(f"/matches/{match_id}")
+    expect(referee.get_by_role("heading", name="Protokół meczu")).to_be_visible()
+    expect(referee.get_by_role("button", name="Wypełnij samoocenę")).to_have_count(0)
+    expect(menu.get_by_role("link", name="Samooceny")).to_have_count(0)
+
+    admin = signed_in(vue_ui, "admin")
+    admin.goto("/admin/workspaces")
+    toggle = admin.get_by_role("switch", name=f"Arkusz samooceny: {name}")
+    expect(toggle).not_to_be_checked()
+    toggle.click()
+    expect(admin.get_by_role("status").filter(has_text=f"w organizacji „{name}” jest włączony")).to_be_visible()
+    expect(toggle).to_be_checked()
+
+    referee.reload()
+    expect(menu.get_by_role("link", name="Samooceny")).to_be_visible()
+    referee.get_by_role("button", name="Wypełnij samoocenę").click()
+    expect(referee).to_have_url(re.compile(r"/self-assessments/\d+/edit$"))
+    draft = referee.url
+
+    toggle.click()
+    expect(admin.get_by_role("status").filter(has_text=f"w organizacji „{name}” jest wyłączony")).to_be_visible()
+
+    referee.goto(draft)  # the editor gives way to the read-only view
+    expect(referee).to_have_url(re.compile(r"/self-assessments/\d+$"))
+    expect(referee.get_by_text("tę samoocenę można tylko przeglądać i pobierać")).to_be_visible()
+    expect(referee.get_by_role("link", name="Pobierz PDF")).to_be_visible()
+    for label in ("Usuń szkic", "Zapisz szkic", "Wyślij samoocenę"):
+        expect(referee.get_by_role("button", name=label)).to_have_count(0)
+    expect(referee.get_by_role("link", name="Edytuj szkic")).to_have_count(0)
+    menu.get_by_role("link", name="Samooceny").click()  # still there: the draft can be read
+    expect(referee.get_by_role("list", name="Moje samooceny").locator(".q-item")).to_have_count(1)
+    expect(referee.get_by_role("link", name="Nowa samoocena: mecz spoza systemu")).to_have_count(0)

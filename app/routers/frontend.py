@@ -39,7 +39,7 @@ def user_data(db: Session, user: User, session: AuthSession) -> dict:
             "can_see_members": current is not None and permissions.can_view_members(user, current),
             "can_create_match": live and permissions.can_create_match(user, workspace_id),
             "can_access_admin": permissions.can_access_admin(user),
-            "can_see_self_assessments": permissions.can_see_self_assessments(user, workspace_id),
+            "can_see_self_assessments": self_assessments.offered(db, user, workspace_id),
             "can_add_standalone_clip": live and permissions.can_add_standalone_clip(user, workspace_id)}
 
 
@@ -351,6 +351,7 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
     state = services.match_state(match.videos, services.transcode_queue(db))
     shares = share.video_shares(db, user, match.videos)
     writable = archive.writable(db, match)
+    assessing = writable and self_assessments.has_form(db, match.workspace_id)
     can_upload = writable and permissions.can_upload_to_match(user, match)
     return {
         **match_data(match, state),
@@ -370,13 +371,13 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
         "documents": {
             "can_start_sheet": writable and permissions.can_create_sheet(user, match)
                                and not any(s.coach_id == user.id for s in match.sheets),
-            "can_start_assessment": writable and permissions.can_fill_self_assessment(user, match)
+            "can_start_assessment": assessing and permissions.can_fill_self_assessment(user, match)
                                     and not self_assessments.own_in(match, user),
             "sheets": [{"id": s.id, "author": s.coach.name, "published": s.is_published,
                         "can_edit": writable and permissions.can_edit_sheet(user, s)}
                        for s in sheets.visible_to(user, match)],
             "assessments": [{"id": s.id, "author": s.author.name, "published": s.is_submitted,
-                             "can_edit": writable and permissions.can_edit_self_assessment(user, s)}
+                             "can_edit": assessing and permissions.can_edit_self_assessment(user, s)}
                             for s in self_assessments.visible_to(user, match)],
             "protocol": {
                 "can_manage": writable and permissions.can_manage_scoresheet(user, match),
