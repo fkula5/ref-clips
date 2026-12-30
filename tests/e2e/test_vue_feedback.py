@@ -291,9 +291,11 @@ def test_the_feedback_screens_fit_a_phone_with_long_words(vue_ui, vue_server):
         db.commit()
 
     page = vue_ui.page("coach", mobile=True, viewport={"width": 375, "height": 740})
-    for path in (f"/clips/{clip_id}", f"/matches/{match_id}", f"/clips?match_id={match_id}"):
+    screens = [(f"/clips/{clip_id}", comment_items(page), 3), (f"/matches/{match_id}", comment_items(page), 3),
+               (f"/clips?match_id={match_id}", page.locator(".clip-result"), 3)]
+    for path, items, count in screens:
         page.goto(path)
-        page.wait_for_load_state("networkidle")
+        expect(items).to_have_count(count)
         result = overflow(page)
         assert result["scroll"] <= result["client"] and not result["bad"], (path, result)
     page.goto(f"/clips/{clip_id}")
