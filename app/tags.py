@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from sqlalchemy import delete as sql_delete, func, select
 from sqlalchemy.orm import Session
 
+from app import archive
 from app.models import Clip, Tag, clip_tags
 
 CODE_MAX, NAME_MAX, DESCRIPTION_MAX = 12, 100, 500
@@ -17,6 +18,10 @@ _CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 
 class TagError(ValueError):
     status_code = 422
+
+
+class TagInUseError(TagError):
+    status_code = 409
 
 
 class TagExistsError(TagError):
@@ -93,6 +98,8 @@ def update(db: Session, tag: Tag, code: str, name: str, description: str = "") -
 
 def delete(db: Session, tag: Tag) -> int:
     """Returns how many clips lost the tag."""
+    if usage_counts(db, within=archive.match_ids()).get(tag.id, 0):
+        raise TagInUseError(f"Tag {tag.code} jest na klipach zarchiwizowanej organizacji, więc nie można go usunąć.")
     used = usage_counts(db).get(tag.id, 0)
     db.execute(sql_delete(clip_tags).where(clip_tags.c.tag_id == tag.id))
     db.delete(tag)

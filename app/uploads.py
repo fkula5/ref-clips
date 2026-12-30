@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app import audit, config, permissions, services, standalone, workspaces
+from app import archive, audit, config, permissions, services, standalone, workspaces
 from app import video as vid
 from app.models import DEFAULT_WORKSPACE_ID, Match, UploadRejection, UploadSession, User, Video
 from app.storage import storage
@@ -80,11 +80,12 @@ def parse_metadata(header: str | None) -> dict[str, str]:
 
 
 def active_upload(db: Session, user: User) -> UploadSession | None:
-    """The unfinished upload the user can still reach: one left in a workspace they were removed from must not
-    block a new one.
+    """The unfinished upload the user can still continue: one left in a workspace they were removed from, or in
+    an archived one, must not block a new one.
     """
     query = select(UploadSession).where(
-        UploadSession.user_id == user.id, UploadSession.offset_bytes < UploadSession.size_bytes)
+        UploadSession.user_id == user.id, UploadSession.offset_bytes < UploadSession.size_bytes,
+        workspaces.outside(UploadSession, archive.ids()))
     if not user.is_admin:
         query = query.where(workspaces.belongs(UploadSession, workspaces.memberships(user.id)))
     return db.scalar(query)
@@ -98,9 +99,11 @@ def reserved_bytes(db: Session) -> int:
     pending = db.scalar(select(func.coalesce(func.sum(
         UploadSession.reserved_bytes - UploadSession.offset_bytes), 0)).where(
         UploadSession.offset_bytes < UploadSession.size_bytes,
-        UploadSession.updated_at >= idle_cutoff())) or 0
+        UploadSession.updated_at >= idle_cutoff(),
+        workspaces.outside(UploadSession, archive.ids()))) or 0
     converting = db.scalar(select(func.count()).select_from(Video).where(
-        Video.original_path.is_not(None), Video.status.in_(("queued", "processing")))) or 0
+        Video.original_path.is_not(None), Video.status.in_(("queued", "processing")),
+        Video.match_id.not_in(archive.match_ids()))) or 0  # held until restored (app/worker.py)
     return int(pending) + converting * config.DRAFT_RESERVE_BYTES
 
 
@@ -166,9 +169,10 @@ def clear_rejections(db: Session) -> int:
 
 
 def discard(db: Session, up: UploadSession) -> None:
-    storage.delete(part_key(up.id))
+    key = part_key(up.id)
     db.delete(up)
     db.commit()
+    storage.delete(key)
 
 
 def create_session(db: Session, user: User, match: Match | None, size: int, filename: str,
@@ -179,6 +183,8 @@ def create_session(db: Session, user: User, match: Match | None, size: int, file
     session until the file arrives (the carrier match is only created then).
     """
     match_id = match.id if match else None
+    workspace_id = match.workspace_id if match is not None else workspace_id
+    archive.require_live(db, workspace_id)
     previous = active_upload(db, user)
     if previous is not None:
         if (previous.match_id, previous.filename, previous.size_bytes) == (match_id, filename, size):
@@ -195,7 +201,7 @@ def create_session(db: Session, user: User, match: Match | None, size: int, file
         id=secrets.token_hex(16), user_id=user.id, match_id=match_id, filename=filename,
         size_bytes=size, offset_bytes=0, reserved_bytes=size + config.DRAFT_RESERVE_BYTES,
         metadata_json=json.dumps(info), updated_at=utcnow())
-    up.workspace_id = match.workspace_id if match is not None else workspace_id
+    up.workspace_id = workspace_id
     db.add(up)
     db.commit()
     storage.open_update(part_key(up.id)).close()
@@ -223,6 +229,7 @@ def finish(db: Session, up: UploadSession) -> Video | None:
     info = meta(up)
     if info.get("video_id"):  # already finished (the recording may have been deleted)
         return db.get(Video, info["video_id"])
+    archive.require_live(db, workspaces.workspace_of(db, up))
     details = standalone.Details.from_json(info["standalone"]) if info.get("standalone") else None
     if details is None and (not up.match_id or db.get(Match, up.match_id) is None):
         discard(db, up)
@@ -245,8 +252,7 @@ def finish(db: Session, up: UploadSession) -> Video | None:
 
     if details is not None:
         author = db.get(User, up.user_id)
-        match, video, clip = standalone.create_clip(db, author, details, new_video)
-        match.workspace_id = up.workspace_id
+        match, video, clip = standalone.create_clip(db, author, details, new_video, up.workspace_id)
         services.queue_transcode(db, video)
         target = f"video {video.id}, clip {clip.id}"
     else:
@@ -311,12 +317,15 @@ def apply_notes(db: Session, up: UploadSession, video: Video, info: dict) -> int
 
 def cleanup_stale(db: Session) -> int:
     cutoff = utcnow() - timedelta(hours=config.UPLOAD_STALE_HOURS)
-    removed = 0
-    for up in db.scalars(select(UploadSession).where(UploadSession.updated_at < cutoff)):
-        storage.delete(part_key(up.id))
+    stale = db.scalars(select(UploadSession).where(
+        UploadSession.updated_at < cutoff, workspaces.outside(UploadSession, archive.ids()))).all()
+    keys = [part_key(up.id) for up in stale]
+    for up in stale:
         db.delete(up)
-        removed += 1
     db.commit()
+    for key in keys:
+        storage.delete(key)
+    removed = len(keys)
     known = set(db.scalars(select(UploadSession.id)))
     orphan_cutoff = time.time() - config.UPLOAD_STALE_HOURS * 3600
     for path in (config.DATA_DIR / "uploads").glob("tus-*.part"):

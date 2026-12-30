@@ -4,7 +4,7 @@ import { useSession } from '../../composables/useSession'
 
 defineEmits<{ choose: [id: number] }>()
 const { user } = useSession()
-const options = computed(() => user.value?.workspaces.map(item => ({ value: item.id, label: item.name })) ?? [])
+const options = computed(() => user.value?.workspaces.map(item => ({ value: item.id, label: item.archived ? `${item.name} (zarchiwizowana)` : item.name })) ?? [])
 </script>
 
 <template>

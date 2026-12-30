@@ -7,9 +7,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Re
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import accounts, audit, auth, config, digest, invites, mail, password_reset
+from app import accounts, archive, audit, auth, config, digest, invites, mail, password_reset
 from app.db import get_db
-from app.models import User
+from app.models import User, WorkspaceInvite
 from app.routers.auth import TOKEN_THROTTLE_MESSAGE
 
 public_router = APIRouter()
@@ -18,6 +18,7 @@ router = APIRouter()
 LINK_GONE = "Link z zaproszeniem jest nieprawidłowy, wygasł albo został unieważniony."
 CONFIRM_GONE = "Link potwierdzający jest nieprawidłowy, wygasł albo został już użyty."
 ACCOUNT_EXISTS = "Konto z tym adresem już istnieje. Zaloguj się i otwórz link z zaproszeniem."
+ARCHIVED = "Ta organizacja jest zarchiwizowana i nie przyjmuje nowych osób."
 
 
 def _answer(payload: dict, status_code: int = 200, headers: dict | None = None) -> JSONResponse:
@@ -42,6 +43,9 @@ def _usable(request: Request, db: Session, find, token: str, gone: str):
     if found is None:
         password_reset.note_token_miss(db, ip)
         return _refuse(gone, 410)
+    workspace_id = found.workspace_id if isinstance(found, WorkspaceInvite) else found.invite.workspace_id
+    if archive.is_archived(db, workspace_id):
+        return _refuse(ARCHIVED, 410)
     return found
 
 

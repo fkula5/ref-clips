@@ -7,7 +7,7 @@ too. The filters below take that id; None (an account without a membership) matc
 """
 from __future__ import annotations
 
-from sqlalchemy import exists, or_, select
+from sqlalchemy import exists, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import permissions
@@ -35,10 +35,12 @@ def managed_by(user_id: int):
 
 
 def pending_names(db: Session, user_id: int) -> list[str]:
-    """All a pending member learns about a workspace."""
-    return list(db.scalars(select(Workspace.name).join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
-                           .where(WorkspaceMember.user_id == user_id, WorkspaceMember.status == "pending")
-                           .order_by(Workspace.name)))
+    """All a pending member learns about a workspace, including that its request cannot be approved for now."""
+    rows = db.execute(select(Workspace.name, Workspace.archived_at)
+                      .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+                      .where(WorkspaceMember.user_id == user_id, WorkspaceMember.status == "pending")
+                      .order_by(Workspace.name))
+    return [f"{name} (zarchiwizowana)" if archived_at else name for name, archived_at in rows]
 
 
 def member_ids(workspace_id: int | None):
@@ -69,21 +71,36 @@ def match_ids(workspace_id: int | None):
 
 
 def belongs(model: type[SelfAssessment] | type[UploadSession], workspace_ids):
-    """SQL twin of `_workspaces_of` for the rows that have their own column only while there is no match.
+    """SQL twin of `workspaces_of` for the rows that have their own column only while there is no match.
     `workspace_ids` is a list or a subquery.
     """
     return or_(model.match_id.is_(None) & model.workspace_id.in_(workspace_ids),
                model.match_id.in_(select(Match.id).where(Match.workspace_id.in_(workspace_ids))))
 
 
+def outside(model: type[SelfAssessment] | type[UploadSession], workspace_ids):
+    """The negation of `belongs`; `match_id` is NULL for some rows, hence the coalesce."""
+    return ~func.coalesce(belongs(model, workspace_ids), false())
+
+
+def default_live(db: Session) -> int | None:
+    """The first workspace that is not archived."""
+    return db.scalar(select(Workspace.id).where(Workspace.archived_at.is_(None)).order_by(Workspace.id).limit(1))
+
+
 def current(db: Session, user: User, session: AuthSession) -> int | None:
-    """The workspace whose content the lists show and new content without a parent goes to."""
+    """The workspace whose content the lists show and new content without a parent goes to. An archived one is
+    selected by default only when the account has no other.
+    """
     if session.workspace_id is not None and is_member(db, user, session.workspace_id):
         return session.workspace_id
-    first = db.scalar(memberships(user.id).order_by(WorkspaceMember.workspace_id).limit(1))
-    if first is None and user.is_admin:
-        return DEFAULT_WORKSPACE_ID
-    return first
+    first = db.execute(select(Workspace.id, Workspace.archived_at).where(Workspace.id.in_(memberships(user.id)))
+                       .order_by(Workspace.archived_at.is_not(None), Workspace.id).limit(1)).first()
+    if first is not None and first.archived_at is None:
+        return first.id
+    if user.is_admin:
+        return default_live(db) or (first.id if first else DEFAULT_WORKSPACE_ID)
+    return first.id if first else None
 
 
 def available(db: Session, user: User) -> list[Workspace]:
@@ -101,18 +118,18 @@ def is_member(db: Session, user: User, workspace_id: int) -> bool:
     return membership is not None and membership.status == "active"
 
 
-def _workspaces_of(db: Session, obj) -> set[int]:
+def workspaces_of(db: Session, obj) -> set[int]:
     match obj:
         case Match() | TrainingSet() | TrainingGroup():
             return {obj.workspace_id}
         case Video() | Clip() | Sheet() | MatchScoresheet():
             return {obj.match.workspace_id}
         case PeriodMark():
-            return _workspaces_of(db, obj.video)
+            return workspaces_of(db, obj.video)
         case Rating():
-            return _workspaces_of(db, obj.clip)
+            return workspaces_of(db, obj.clip)
         case Comment():
-            return _workspaces_of(db, obj.clip or obj.match)
+            return workspaces_of(db, obj.clip or obj.match)
         # Their own column only counts while there is no match.
         case SelfAssessment():
             return {obj.match.workspace_id if obj.match else obj.workspace_id}
@@ -121,26 +138,26 @@ def _workspaces_of(db: Session, obj) -> set[int]:
             return {parent.workspace_id if parent else obj.workspace_id}
         case ShareLink():
             if obj.video is not None:
-                return _workspaces_of(db, obj.video)
+                return workspaces_of(db, obj.video)
             return {item.clip.match.workspace_id for item in obj.items}
         case Notification():
             if obj.workspace_id is not None:
                 return {obj.workspace_id}
             target = obj.group or obj.self_assessment or obj.match or obj.clip or obj.sheet
-            return _workspaces_of(db, target) if target else set()
+            return workspaces_of(db, target) if target else set()
     raise TypeError(f"No workspace rule for {type(obj).__name__}")
 
 
 def workspace_of(db: Session, obj) -> int:
     """The single workspace of anything but a share link or a notification."""
-    (workspace_id,) = _workspaces_of(db, obj)
+    (workspace_id,) = workspaces_of(db, obj)
     return workspace_id
 
 
 def can_access(db: Session, user: User, obj) -> bool:
     if user.is_admin:
         return True
-    found = _workspaces_of(db, obj)
+    found = workspaces_of(db, obj)
     if not found:  # a share link whose clips are all gone: only its creator still has business with it
         return isinstance(obj, ShareLink) and obj.created_by == user.id
     return all(is_member(db, user, workspace_id) for workspace_id in found)

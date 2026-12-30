@@ -68,11 +68,11 @@ async function copy() {
 
 <template>
   <section class="recording-share" :aria-label="`Udostępnianie nagrania ${id}`">
-    <q-form class="row items-center q-gutter-sm" @submit="create">
+    <q-form v-if="sharing.can_create" class="row items-center q-gutter-sm" @submit="create">
       <q-select v-model="days" :options="sharing.days.map(dayLabel)" emit-value map-options dense outlined label="Ważny przez" :disable="busy" class="share-days" />
       <q-btn type="submit" outline color="primary" label="Udostępnij nagranie" :loading="busy" />
     </q-form>
-    <p class="muted share-note">Link do całego nagrania (wersja robocza 720p): odbiorca obejrzy je i pobierze bez logowania; zobaczy tylko wideo, nazwę meczu (datę i drużyny),
+    <p v-if="sharing.can_create" class="muted share-note">Link do całego nagrania (wersja robocza 720p): odbiorca obejrzy je i pobierze bez logowania; zobaczy tylko wideo, nazwę meczu (datę i drużyny),
       ligę i termin ważności linku (bez nazwisk sędziów, opisów, komentarzy, ocen i klipów). Unieważnienie linku nie cofnie już pobranych plików.
       Na nagraniach mogą być niepełnoletni. Udostępniaj świadomie.
       <template v-if="sharing.expires">Link wygaśnie najpóźniej razem z nagraniem ({{ sharing.expires.slice(0, 10) }}).</template></p>

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import permissions, share, training_sets, workspaces
+from app import archive, permissions, share, training_sets, workspaces
 from app.auth import require
 from app.db import get_db
 from app.loaders import creation_workspace, current_workspace, get_clip, get_training_set
@@ -48,7 +48,8 @@ def set_list(request: Request, db: Session = Depends(get_db), user: User = requi
     rows, pager = training_sets.list_sets(db, workspace_id, parse_page(request.query_params.get("page")))
     return JSONResponse({
         "items": [{**_summary(row.training_set), "clips": row.clips} for row in rows],
-        "page": pager.page, "pages": pager.pages, "can_edit": permissions.can_create_set(user, workspace_id),
+        "page": pager.page, "pages": pager.pages,
+        "can_edit": not archive.is_archived(db, workspace_id) and permissions.can_create_set(user, workspace_id),
     }, headers={"Cache-Control": "no-store"})
 
 
@@ -69,7 +70,7 @@ def create_set(db: Session = Depends(get_db), user: User = require(permissions.c
 @router.get("/sets/{set_id}")
 def set_detail(db: Session = Depends(get_db),
                training_set: TrainingSet = Depends(get_training_set), user: User = require(permissions.can_view)):
-    editing = permissions.can_edit_set(user, training_set)
+    editing = archive.writable(db, training_set) and permissions.can_edit_set(user, training_set)
     return JSONResponse({
         **_summary(training_set), "can_edit": editing,
         "items": [_item_data(item, training_set) for item in training_sets.items_of(db, training_set)],
@@ -91,7 +92,8 @@ def set_clip(request: Request, clip_id: int, db: Session = Depends(get_db),
         **_item_data(item, training_set), "set_id": training_set.id, "set_name": training_set.name,
         "index": index + 1, "total": len(items), "previous": items[index - 1].clip_id if index else None,
         "next": items[index + 1].clip_id if index + 1 < len(items) else None,
-        "can_edit": permissions.can_edit_set(user, training_set), "description": clip.description,
+        "can_edit": archive.writable(db, training_set) and permissions.can_edit_set(user, training_set),
+        "description": clip.description,
         "stream": f"/clips/{clip.id}/file?v={clip.clip_version}" if share.has_file(clip) else None,
     }, headers={"Cache-Control": "no-store"})
 

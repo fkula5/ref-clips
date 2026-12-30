@@ -5,11 +5,11 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import (accounts, activity, audit, audit_log, categories, config, disk, leagues, members, permissions, retention,
-                 services, sheet_elements, tags, uploads, workspaces)
+from app import (accounts, activity, archive, audit, audit_log, categories, config, disk, leagues, members,
+                 permissions, retention, services, sheet_elements, tags, uploads, workspaces)
 from app.auth import require
 from app.db import get_db
-from app.loaders import creation_workspace, current_workspace
+from app.loaders import current_workspace
 from app.models import (USER_ROLES, VIDEO_STATUSES, Category, League, SheetElement, Tag, User, Video, Workspace,
                         WorkspaceMember)
 from app.pagination import parse_page
@@ -76,14 +76,24 @@ def _invite_url(request: Request, token: str) -> str:
     return f"{base}/set-password/{token}"
 
 
-def _editable_roles(user: User, workspace_id: int) -> list[str]:
+def users_workspace(db: Session = Depends(get_db),
+                    workspace_id: int | None = Depends(current_workspace)) -> int | None:
+    """Where the Users page reads and writes coach and referee roles: the current workspace, or the first live one
+    while the current one is archived, so that accounts can still be set up. None when there is no live one.
+    """
+    if workspace_id is None:
+        raise HTTPException(403, workspaces.NO_WORKSPACE_MESSAGE)
+    return workspaces.default_live(db) if archive.is_archived(db, workspace_id) else workspace_id
+
+
+def _editable_roles(user: User, workspace_id: int | None) -> list[str]:
     """What "Zapisz role" writes: the global admin role and the roles stored in the administrator's workspace."""
     member = user.membership(workspace_id)
     stored = member.roles if member and member.status == "active" else set()
     return sorted(({"admin"} if user.is_admin else set()) | stored)
 
 
-def _users_page(db: Session, workspace_id: int):
+def _users_page(db: Session, workspace_id: int | None, current_id: int | None):
     users = db.scalars(select(User).options(selectinload(User.member_rows))
                        .order_by(User.is_active.desc(), User.name)).all()
     return _json({
@@ -92,6 +102,8 @@ def _users_page(db: Session, workspace_id: int):
                    "active": user.is_active, "has_password": user.password_hash is not None} for user in users],
         "roles": [{"value": key, "label": label} for key, label in USER_ROLES.items()],
         "invite": None,
+        "workspace": db.get(Workspace, workspace_id).name if workspace_id is not None else None,
+        "current_archived": archive.is_archived(db, current_id),
     })
 
 
@@ -104,13 +116,14 @@ def _get_user(db: Session, user_id: int) -> User:
 
 @router.get("/users")
 def users_page(db: Session = Depends(get_db), _admin: User = admin_only,
-               workspace_id: int = Depends(creation_workspace)):
-    return _users_page(db, workspace_id)
+               workspace_id: int | None = Depends(users_workspace),
+               current_id: int | None = Depends(current_workspace)):
+    return _users_page(db, workspace_id, current_id)
 
 
 @router.post("/users")
 def create_user(request: Request, db: Session = Depends(get_db), admin: User = admin_only,
-                workspace_id: int = Depends(creation_workspace),
+                workspace_id: int | None = Depends(users_workspace),
                 email: str = Form(""), name: str = Form(""), roles: list[str] = Form(default=[])):
     try:
         user = accounts.create_user(db, email=email, name=name, roles=roles, workspace_id=workspace_id)
@@ -123,7 +136,7 @@ def create_user(request: Request, db: Session = Depends(get_db), admin: User = a
 
 @router.post("/users/{user_id}/roles")
 def update_roles(user_id: int, db: Session = Depends(get_db), admin: User = admin_only,
-                 workspace_id: int = Depends(creation_workspace), roles: list[str] = Form(default=[])):
+                 workspace_id: int | None = Depends(users_workspace), roles: list[str] = Form(default=[])):
     user = _get_user(db, user_id)
     try:
         accounts.update_roles(db, user, roles, workspace_id=workspace_id)
@@ -163,7 +176,8 @@ def workspaces_page(db: Session = Depends(get_db), _admin: User = workspaces_adm
     rows = db.execute(select(Workspace, User.name).outerjoin(User, User.id == Workspace.coordinator_id)
                       .order_by(Workspace.name, Workspace.id))
     return _json({"items": [{"id": workspace.id, "name": workspace.name, "coordinator": coordinator,
-                             "members": counts.get(workspace.id, 0)} for workspace, coordinator in rows],
+                             "members": counts.get(workspace.id, 0), "archived": workspace.archived_at is not None}
+                            for workspace, coordinator in rows],
                   "name_max": members.NAME_MAX})
 
 
@@ -528,7 +542,7 @@ def _job_json(row: activity.JobRow, now) -> dict:
     return {
         "id": row.job.id, "kind": row.kind, "name": row.name, "match_id": row.match_id, "match": row.match_title,
         "owner": row.owner, "state": row.job.status, "percent": row.percent, "since": local(row.since, "%H:%M"),
-        "seconds": format_clock(row.seconds),
+        "seconds": format_clock(row.seconds), "held": row.held,
         "finished": local(row.job.finished_at, "%d.%m. %H:%M") if row.job.finished_at else "",
         "error": (row.job.error or "—")[:200] + ("…" if len(row.job.error or "") > 200 else ""),
     }
@@ -546,7 +560,7 @@ def _activity_json(db: Session) -> dict:
             "handle": u.handle, "user": u.user_name, "match_id": u.match_id, "match": u.match_title,
             "filename": u.filename, "size": u.size, "offset": u.offset, "percent": u.percent, "speed": u.speed,
             "updated": ago(u.updated_at, now), "idle": u.idle, "reserved": u.reserved,
-            "expires": local(u.expires_at, "%d.%m. %H:%M"),
+            "expires": local(u.expires_at, "%d.%m. %H:%M"), "archived": u.archived,
         } for u in snap["upload_rows"]],
         "jobs": [_job_json(row, now) for row in (*snap["running_jobs"], *snap["waiting_jobs"])],
         "failures": [_job_json(row, now) for row in snap["failed_jobs"]],

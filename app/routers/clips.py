@@ -71,9 +71,9 @@ def clip_delete(db: Session = Depends(get_db), clip: Clip = Depends(get_clip),
     if clip.match.standalone:
         standalone.delete_clip(db, clip)
     else:
-        services.remove_clip_files(clip)
         db.delete(clip)
         db.commit()
+        services.remove_clip_files(clip)
     return Response(status_code=204)
 
 

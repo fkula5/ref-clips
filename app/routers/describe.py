@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import leagues, permissions, services, standalone, tags
+from app import archive, leagues, permissions, services, standalone, tags
 from app.auth import require
 from app.db import get_db
 from app.loaders import get_match
@@ -102,6 +102,11 @@ def cut_problem(clip: Clip) -> dict | None:
     return {"message": f"Nie udało się wyciąć klipu: {clip.error or 'nieznany błąd'}", "can_recut": True}
 
 
+def _problem(clip: Clip, writable: bool) -> dict | None:
+    problem = cut_problem(clip)
+    return problem and {**problem, "can_recut": writable and problem["can_recut"]}
+
+
 def describe_data(request: Request, db: Session, match: Match, *, clip_id: int | None = None,
                   video_id: int | None = None):
     video = scope_video(match, video_id)
@@ -116,7 +121,9 @@ def describe_data(request: Request, db: Session, match: Match, *, clip_id: int |
     position = [c.id for c in queue].index(current.id) + 1 if in_queue else None
     next_clip = services.next_in_queue(queue, current) if current is not None else None
     many_videos = len(match.videos) > 1
+    writable = archive.writable(db, match)
     return JSONResponse({
+        "can_edit": writable,
         "match": {"id": match.id, "title": match.title}, "length": len(queue), "position": position,
         "next_id": next_clip.id if next_clip else None,
         "recordings": [{"value": str(v.id), "label": v.display_name} for v in match.videos],
@@ -128,8 +135,8 @@ def describe_data(request: Request, db: Session, match: Match, *, clip_id: int |
             "id": current.id, "time": format_clock(current.time_sec), "editor": editor_data(db, current, request.state.user),
             "video_id": current.video_id, "video": current.video.display_name if many_videos else None,
             "period": None if current.match.standalone else services.period_label(current.video.marks, current.time_sec),
-            "can_delete": permissions.can_delete_clip(request.state.user, current),
-            "preview": preview_of(current), "problem": cut_problem(current),
+            "can_delete": writable and permissions.can_delete_clip(request.state.user, current),
+            "preview": preview_of(current), "problem": _problem(current, writable),
             "proposal": PROPOSAL_NOTE if services.is_proposal(current) else "",
         } if current else None,
     }, headers={"Cache-Control": "no-store"})

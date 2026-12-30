@@ -1013,3 +1013,7 @@ class EmailPreference(Base):
     self_assessment_submitted: Mapped[bool | None] = mapped_column(Boolean)
     unsubscribe_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     last_digest_until: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+# Last, so that every process that maps these tables also has the read-only rule for archived workspaces.
+from app import archive  # noqa: E402,F401

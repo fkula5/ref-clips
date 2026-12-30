@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal
-from app.models import Clip, Job, UploadSession, Video
+from app.models import Clip, Job, Match, UploadSession, Video, Workspace
 from app.timeutil import utcnow
 
 ACTIVE_UPLOAD_MINUTES = 10
@@ -58,8 +58,14 @@ def busy_items(db: Session, now: datetime | None = None,
         percent = round((job.progress or 0) * 100)
         items.append(f"{JOB_NAMES.get(job.type, job.type)} {_job_target(db, job)} — {percent}%")
 
+    # Not through app.archive, which the running image may not have yet.
+    held = set(db.scalars(select(Video.id).join(Match, Match.id == Video.match_id)
+                          .join(Workspace, Workspace.id == Match.workspace_id)
+                          .where(Workspace.archived_at.is_not(None))))
     waiting: dict[str, int] = {}
     for job in db.scalars(select(Job).where(Job.status == "pending")):
+        if job.video_id in held:
+            continue  # waits until the workspace is restored
         if job.type == "cut":
             clip = db.get(Clip, job.clip_id)
             video = clip.video if clip else None

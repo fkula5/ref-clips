@@ -64,7 +64,8 @@ def test_an_administrator_creates_a_workspace_without_a_coordinator(w):
     created = w.db.get(Workspace, r.json()["id"])
     assert (created.name, created.coordinator_id) == ("Kurs Łódź", None)
     listed = {row["name"]: row for row in w.c["boss"].get("/admin/workspaces").json()["items"]}
-    assert listed["Kurs Łódź"] == {"id": created.id, "name": "Kurs Łódź", "coordinator": None, "members": 0}
+    assert listed["Kurs Łódź"] == {"id": created.id, "name": "Kurs Łódź", "coordinator": None, "members": 0,
+                                   "archived": False}
     assert listed["RC 2026/27"]["coordinator"] == "Konto chief" and listed["RC 2026/27"]["members"] == 5
 
 

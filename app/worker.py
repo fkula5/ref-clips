@@ -10,8 +10,8 @@ import time
 from sqlalchemy import and_, case, exists, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import (audit, config, digest, health, invites, notify, retention, scoresheets, services, standalone, uploads,
-                 video as vid)
+from app import (archive, audit, config, digest, health, invites, notify, retention, scoresheets, services, standalone,
+                 uploads, video as vid)
 from app.db import SessionLocal
 from app.models import Clip, Job, Video
 from app.storage import storage
@@ -27,12 +27,14 @@ _held_locks: list = []  # open files keep their flock until the process exits
 
 def claim_next(db: Session, types: tuple[str, ...] = JOB_TYPES) -> Job | None:
     """Cuts first (short), then conversions, oldest first within a type; only the given types. A cut
-    waits until the recording is ready. The conditional UPDATE makes the claim atomic between workers.
+    waits until the recording is ready, and a job of an archived workspace until it is restored. The
+    conditional UPDATE makes the claim atomic between workers.
     """
     ready_video = exists().where(and_(Video.id == Job.video_id, Video.status == "ready"))
+    held = exists().where(and_(Video.id == Job.video_id, Video.match_id.in_(archive.match_ids())))
     candidate = db.scalar(
         select(Job.id)
-        .where(Job.status == "pending", Job.type.in_(types), or_(Job.type == "transcode", ready_video))
+        .where(Job.status == "pending", Job.type.in_(types), or_(Job.type == "transcode", ready_video), ~held)
         .order_by(case((Job.type == "cut", 0), else_=1), Job.id).limit(1)
     )
     if candidate is None:
@@ -62,6 +64,7 @@ def run_transcode(db: Session, job: Job) -> None:
     def on_progress(value: float) -> None:
         if time.monotonic() - last[0] > 1.5:
             last[0] = time.monotonic()
+            archive.require_live(db, video.match.workspace_id)  # the result would be refused anyway
             job.progress = value
             db.commit()
 
@@ -134,20 +137,41 @@ HANDLERS = {"transcode": run_transcode, "cut": run_cut}
 
 
 def process_job(db: Session, job: Job) -> None:
+    job_id = job.id
     try:
-        HANDLERS[job.type](db, job)
-        job.status, job.progress, job.error = "done", 1.0, None
-    except Exception as exc:  # noqa: BLE001 - a task error must not kill the worker
-        log.exception("Zadanie %s nie powiodło się", job.id)
+        try:
+            video = job.video
+            if video is not None:
+                archive.require_live(db, video.match.workspace_id)
+            HANDLERS[job.type](db, job)
+            job.status, job.progress, job.error = "done", 1.0, None
+        except archive.ArchivedError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a task error must not kill the worker
+            log.exception("Zadanie %s nie powiodło się", job_id)
+            db.rollback()
+            job = db.get(Job, job_id)
+            job.status, job.error = "error", str(exc)[:2000]
+            if job.type == "transcode" and (video := db.get(Video, job.video_id)):
+                video.status, video.error = "error", job.error
+            if job.type == "cut" and (clip := db.get(Clip, job.clip_id)):
+                clip.status, clip.error = "error", job.error
+        job.finished_at = utcnow()
+        db.commit()
+    except archive.ArchivedError:
+        # Archived while the job ran: its result is dropped and it waits in the queue for a restore.
         db.rollback()
-        job = db.get(Job, job.id)
-        job.status, job.error = "error", str(exc)[:2000]
-        if job.type == "transcode" and (video := db.get(Video, job.video_id)):
-            video.status, video.error = "error", job.error
-        if job.type == "cut" and (clip := db.get(Clip, job.clip_id)):
-            clip.status, clip.error = "error", job.error
-    job.finished_at = utcnow()
-    db.commit()
+        log.info("Zadanie %s wstrzymane: organizacja jest zarchiwizowana", job_id)
+        _requeue(db, db.get(Job, job_id))
+        db.commit()
+
+
+def _requeue(db: Session, job: Job) -> None:
+    job.status, job.progress, job.started_at = "pending", 0.0, None
+    if job.type == "transcode" and (video := db.get(Video, job.video_id)):
+        with archive.writes_allowed(db):  # back to how it was queued
+            video.status = "queued"
+            db.flush()
 
 
 def run_once(types: tuple[str, ...] = JOB_TYPES) -> bool:
@@ -195,10 +219,8 @@ def recover_interrupted(types: tuple[str, ...] = JOB_TYPES) -> None:
     restarting cut worker must not touch a conversion the other worker is running.
     """
     with SessionLocal() as db:
-        for job in db.scalars(select(Job).where(Job.status == "running", Job.type.in_(types))):
-            job.status, job.progress = "pending", 0.0
-            if job.type == "transcode" and (video := db.get(Video, job.video_id)):
-                video.status = "queued"
+        for job in db.scalars(select(Job).where(Job.status == "running", Job.type.in_(types))).all():
+            _requeue(db, job)
         db.commit()
 
 

@@ -1,6 +1,6 @@
 export type UserRole = 'admin' | 'coach' | 'referee'
 
-export interface Workspace { id: number; name: string }
+export interface Workspace { id: number; name: string; archived: boolean }
 
 export interface User {
   id: number
@@ -61,6 +61,7 @@ export interface MatchRecording {
 }
 
 export interface RecordingSharing {
+  can_create: boolean
   days: number[]
   default_days: number
   expires: string | null
@@ -128,6 +129,7 @@ export interface ClipDetail extends MatchClip {
   can_delete: boolean
   sharing: {
     can_create: boolean
+    archived: boolean
     days: number[]
     links: { id: number; expiry: string; views: number; can_revoke: boolean }[]
   } | null
@@ -138,6 +140,7 @@ export interface ClipDetail extends MatchClip {
   convert_percent: number | null
   editor: ClipEditor | null
   can_rate: boolean
+  can_comment: boolean
   verdicts: SelectOption[]
   ratings: (ClipFeedback & { verdict: string; verdict_key: string; mine: boolean })[]
   comments: ClipFeedback[]
@@ -191,6 +194,7 @@ export interface MatchDetail extends MatchSummary {
   can_delete: boolean
   can_upload: boolean
   can_describe: boolean
+  can_comment: boolean
   pending: boolean
   documents: {
     can_start_sheet: boolean

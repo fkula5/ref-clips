@@ -12,7 +12,7 @@ A user may hold several roles. Administrator is a role of the whole application;
 |---|---|---|---|
 | Referee | „sędzia” | An account with the referee role | Adds matches they referee, uploads and describes their recordings and clips, fills in self-assessments, sees own profile |
 | Coach | „szkoleniowiec” | An account with the coach role | Rates clips, fills in assessment sheets, runs training groups and sets, adds clips without a match |
-| Admin | „administrator” | An account with the admin role | Manages accounts and roles, retention and disk, activity and audit log, the shared dictionaries; may delete any match, recording, clip, rating, comment or sheet (see the stories for the exact rules) |
+| Admin | „administrator” | An account with the admin role | Manages accounts and roles, retention and disk, activity and audit log, the shared dictionaries, archives workspaces; may delete any match, recording, clip, rating, comment or sheet (see the stories for the exact rules) |
 | Visitor | — | Anyone with a public link, no account | Opens a shared clip or recording at `/s/…`; with an invite link can create an account (WS-04); cannot see anything else |
 
 Terms used in the stories:
@@ -770,7 +770,7 @@ As an admin, I maintain the tags of clips, so that clips are described the same 
 ### ADM-09 Retention and disk
 As an admin, I decide how long full recordings are kept, and I watch the disk, so that the server does not run out of space.
 
-- The retention period is 1 to 365 days from upload; the default is 30 days. Clips are kept after their recording is removed.
+- The retention period is 1 to 365 days from upload; the default is 30 days. Clips are kept after their recording is removed. Recordings of an archived workspace are not removed (WS-08).
 - „Przelicz” applies a new period to recordings already uploaded; the page says how many are already past the new date.
 - „Usuń pełne nagranie” removes one full recording now; its clips stay.
 - The page shows disk usage (free, reserved, drafts, originals, clips) and the list of refused uploads, which is kept for 30 days and flagged after 7 days. Admins can clear the list or delete single entries.
@@ -790,7 +790,7 @@ As an admin, I look up who did what and when, so that I can investigate a proble
 
 ## 19. Workspaces („Organizacje”)
 
-A workspace is an access boundary: its matches, clips, sheets, self-assessments, training sets and groups are visible to its members and to administrators only. The design and the story that is still to come (archiving) are in [workspaces.md](workspaces.md).
+A workspace is an access boundary: its matches, clips, sheets, self-assessments, training sets and groups are visible to its members and to administrators only. The design is in [workspaces.md](workspaces.md).
 
 ### WS-01 Create a workspace
 As an admin, I create a workspace, so that a group of people can work in its own space.
@@ -853,10 +853,25 @@ As a member, I see only the content of the current workspace, so that other work
 As a member of several workspaces, I switch between them, so that I can work in each one.
 
 - The switcher „Organizacja” appears in the sidebar, or in the menu on a phone, only when there are two or more workspaces to choose from. Admins can choose any workspace.
-- The choice is kept with the sign-in session. Without a choice the first workspace of the account is used.
+- The choice is kept with the sign-in session. Without a choice the first workspace of the account that is not archived is used; an archived one only when the account has no other (WS-08).
 - Switching reloads the list on screen; from the page of one object it goes to „Mecze”. A form with unsaved text can refuse the switch.
 - Opening a link to something in another of my workspaces opens it and selects that workspace.
 - Other open tabs of the same browser follow: lists reload, and a form for new content warns that the workspace changed.
+
+### WS-08 Archive a workspace
+As an admin, I archive a workspace, so that it stops being used without losing data.
+
+- On the workspace page „Zarchiwizuj organizację” asks for confirmation and says how much queued or unfinished work will wait. Only global administrators archive; „Przywróć organizację”, also confirmed, undoes it. Both are written to the activity log.
+- An archived workspace is read-only for everybody, admins included: the server refuses every change to its content and settings with „Organizacja jest zarchiwizowana…”. Members keep reading, playing (also in a watching room) and downloading.
+- What stays possible only takes access away or concerns one person: revoking public share links and invite links, removing a member, rejecting a request to join, deactivating an account, marking notifications read, switching the workspace, personal settings.
+- Public share links keep working until they are revoked or reach their own expiry date. New ones cannot be created.
+- Invite links admit nobody: the pages „Zaproszenie” and „Załóż konto” say the workspace is archived, and waiting requests cannot be approved.
+- Removing a member of an archived workspace hands nothing over to the coordinator and keeps their unfinished uploads.
+- Nothing is deleted. The retention rule and the clean-up of abandoned uploads skip the workspace; a tag used on its clips cannot be deleted, and renaming a league leaves its matches with the old name.
+- Queued conversions and cuts wait in the queue; one that is running when the workspace is archived is dropped and queued again. Unfinished uploads cannot be continued or cancelled.
+- After a restore the queued work runs, and the deadlines of recordings and unfinished uploads are moved by the time spent in the archive.
+- Screens say „Organizacja … jest zarchiwizowana” and hide actions that would be refused. The switcher, the phone menu and „Administracja” → „Organizacje” mark the workspace „zarchiwizowana”.
+- While the selected workspace is archived, „Użytkownicy” (ADM-02) creates accounts in the first workspace that is not, and names it. When all are archived, only administrator accounts can be created.
 
 ## Not covered / unclear
 

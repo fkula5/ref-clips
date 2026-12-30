@@ -491,6 +491,8 @@ CASES: dict[tuple[str, str], list[Case]] = {
         Case(body=lambda ids: {"data": {"workspace_id": str(ids["workspace"])}})],
     # The owner is a coach there, neither its coordinator nor an administrator: 403 where only those may act.
     ("GET", "/workspaces/{workspace_id}"): [Case()],
+    ("POST", "/workspaces/{workspace_id}/archive"): [Case(403)],  # administrators only
+    ("POST", "/workspaces/{workspace_id}/restore"): [Case(403)],
     ("POST", "/workspaces/{workspace_id}/coordinator"): [
         Case(403, body=lambda ids: {"data": {"user_id": str(ids["mate"])}})],
     ("POST", "/workspaces/{workspace_id}/members"): [

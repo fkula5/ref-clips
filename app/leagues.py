@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app import archive, workspaces
 from app.models import League, Match, SelfAssessment
 from app.textutil import normalize
 
@@ -131,10 +132,13 @@ def rename(db: Session, league: League, name: str, *, merge: bool = False, withi
     target = other.name if other is not None else name
     moved = 0
     if target != old:
-        shown = select(func.count()).select_from(Match).where(Match.level == old)
+        # Archived workspaces keep the old name.
+        renamed = (Match.level == old) & Match.id.not_in(archive.match_ids())
+        shown = select(func.count()).select_from(Match).where(renamed)
         moved = db.scalar(shown.where(Match.id.in_(within)) if within is not None else shown)
-        db.execute(update(Match).where(Match.level == old).values(level=target))
-        db.execute(update(SelfAssessment).where(SelfAssessment.league == old).values(league=target))
+        db.execute(update(Match).where(renamed).values(level=target))
+        db.execute(update(SelfAssessment).where(
+            SelfAssessment.league == old, workspaces.outside(SelfAssessment, archive.ids())).values(league=target))
     if other is not None:
         db.delete(league)
         db.flush()

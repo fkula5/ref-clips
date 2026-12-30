@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import groups, permissions, training_sets, workspaces
+from app import archive, groups, permissions, training_sets, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.loaders import creation_workspace, current_workspace
@@ -54,7 +54,7 @@ def group_for(check: Callable[[User, TrainingGroup], bool]):
 
 def group_data(request: Request, db: Session, group: TrainingGroup, days: int):
     user = request.state.user
-    managing = permissions.can_manage_group(user, group)
+    managing = archive.writable(db, group) and permissions.can_manage_group(user, group)
     return JSONResponse({
         **_summary(group), "can_manage": managing, "days": days, "periods": groups.PERIOD_CHOICES,
         "review_count": groups.review_count(db, group, user.id),
@@ -79,7 +79,7 @@ def group_list(request: Request, db: Session = Depends(get_db),
     mark_seen(request, db, group_ids=[g.id for g in items])
     pinned = training_sets.pinned_sets(db, [g.id for g in items])
     return JSONResponse({
-        "can_create": permissions.can_create_group(user, workspace_id),
+        "can_create": not archive.is_archived(db, workspace_id) and permissions.can_create_group(user, workspace_id),
         "items": [{**_summary(g), "viewable": permissions.can_view_group(user, g),
                    "pinned": _pins(pinned.get(g.id, []))} for g in items],
     }, headers={"Cache-Control": "no-store"})

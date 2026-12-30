@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, FiniteFloat
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
-from app import config, permissions, services, watch
+from app import archive, config, permissions, services, watch
 from app.auth import require, via_match
 from app.db import get_db
 from app.loaders import get_clip, get_mark, get_match, get_video
@@ -103,9 +103,9 @@ def _content_kind(content: str | None) -> str:
 @router.post("/videos/{video_id}/delete")
 def delete_video(db: Session = Depends(get_db), video: Video = Depends(get_video),
                  user: User = require(permissions.can_delete_video, get_video)):
-    services.remove_video_files(video)
     db.delete(video)
     db.commit()
+    services.remove_video_files(video)
     return Response(status_code=204)
 
 
@@ -128,15 +128,16 @@ def _periods(video: Video) -> list[dict]:
 
 
 def _state(video: Video, user: User) -> dict:
+    writable = archive.writable(object_session(video), video)
     return {
         "video_id": video.id,
         "name": video.display_name,
         "match_id": video.match_id,
         "match_title": video.match.title,
         "playable": _playable(video),
-        "can_mark": can_upload_video(user, video),
-        "can_clip": can_manage_video_clips(user, video),
-        "can_range": config.ENABLE_V2_FEATURES and can_manage_video_clips(user, video),
+        "can_mark": writable and can_upload_video(user, video),
+        "can_clip": writable and can_manage_video_clips(user, video),
+        "can_range": writable and config.ENABLE_V2_FEATURES and can_manage_video_clips(user, video),
         "quick_cut": {"before": config.DEFAULT_MARGIN_BEFORE, "after": config.DEFAULT_MARGIN_AFTER},
         "can_download": can_download_recording(user, video),
         "duration": video.duration,
@@ -145,10 +146,13 @@ def _state(video: Video, user: User) -> dict:
         "single_period": len(services.allowed_periods(video.content)) == 1,
         "marks": [mark_json(mk) for mk in sorted(video.marks, key=lambda x: x.time_sec)],
         "periods": _periods(video),
-        "missing_periods": services.missing_periods(video.content, (mk.period for mk in video.marks)),
-        "clips": [{**clip_json(c), "mine": c.author_id == user.id, "can_delete": _can_delete_marker(user, c)}
+        # nothing to ask for where marks cannot be set
+        "missing_periods": services.missing_periods(video.content, (mk.period for mk in video.marks))
+        if writable else [],
+        "clips": [{**clip_json(c), "mine": c.author_id == user.id,
+                   "can_delete": writable and _can_delete_marker(user, c)}
                   for c in sorted(video.clips, key=lambda x: x.time_sec)],
-        "next_period": services.next_period(video.marks, video.content),
+        "next_period": services.next_period(video.marks, video.content) if writable else None,
     }
 
 
@@ -285,9 +289,9 @@ def delete_marker(confirm: bool = False, db: Session = Depends(get_db), clip: Cl
     if clip.is_described and not confirm:
         raise HTTPException(409, "Klip jest już opisany — potwierdź usunięcie")
     video = clip.video
-    services.remove_clip_files(clip)
     db.delete(clip)
     db.commit()
+    services.remove_clip_files(clip)
     db.refresh(video)
     watch.notify_markers_changed(video.id)
     return _state(video, user)

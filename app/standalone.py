@@ -18,7 +18,7 @@ from sqlalchemy import delete as sql_delete, select
 from sqlalchemy.orm import Session
 
 from app import config, leagues, services, tags
-from app.models import Clip, Job, Match, MatchOfficial, User, Video
+from app.models import DEFAULT_WORKSPACE_ID, Clip, Job, Match, MatchOfficial, User, Video
 from app.storage import storage
 from app.textutil import format_clock
 from app.timeutil import local_tz, utcnow
@@ -109,12 +109,13 @@ def parse_details(db: Session, fields: Mapping[str, str], workspace_id: int, tag
     return Details(league, function, user_id, name, category.id, custom, description, tags.parse_ids(tag_ids))
 
 
-def create_clip(db: Session, author: User, details: Details, video_factory) -> tuple[Match, Video, Clip]:
+def create_clip(db: Session, author: User, details: Details, video_factory,
+                workspace_id: int = DEFAULT_WORKSPACE_ID) -> tuple[Match, Video, Clip]:
     """The carrier match, the video (made by `video_factory(match)`) and the clip with the details. The clip is
     queued for cutting; the cut waits until the conversion is ready.
     """
     match = Match(date=datetime.now(local_tz()).date(), level=details.league, standalone=True,
-                  created_by=author.id)
+                  created_by=author.id, workspace_id=workspace_id)
     whole_crew = details.function == CREW
     if not whole_crew:
         match.officials.append(MatchOfficial(function=details.function, user_id=details.user_id, name=details.name))
@@ -186,13 +187,15 @@ def form_values(clip: Clip) -> dict:
 
 
 def delete_clip(db: Session, clip: Clip) -> None:
-    """Removes the carrier with everything in it; files first, like deleting a match."""
+    """Removes the carrier with everything in it."""
     match = clip.match
-    for video in match.videos:
-        services.remove_video_files(video)
+    videos = list(match.videos)
+    for video in videos:
         db.execute(sql_delete(Job).where(Job.video_id == video.id))  # the DB would drop them behind the ORM's back
     db.delete(match)
     db.commit()
+    for video in videos:
+        services.remove_video_files(video)
 
 
 def filter_clause(source: str):

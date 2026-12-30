@@ -11,7 +11,9 @@ import MetaRow from '../common/MetaRow.vue'
 interface Account { id: number; name: string; email: string; roles: string[]; active: boolean; has_password: boolean }
 const router = useRouter()
 const session = useSession()
-const { data, error, loading, saving, refresh, save } = useResource<{ items: Account[]; roles: SelectOption[]; invite: string | null }>(() => '/admin/users')
+const { data, error, loading, saving, refresh, save } = useResource<{
+  items: Account[]; roles: SelectOption[]; invite: string | null; workspace: string | null; current_archived: boolean
+}>(() => '/admin/users')
 const name = ref('')
 const email = ref('')
 const roles = ref(['referee'])
@@ -22,7 +24,10 @@ const notice = ref('')
 const confirmation = ref(false)
 const pending = ref<Account>()
 
-watch(data, page => { if (page?.invite) invite.value = page.invite })
+watch(data, page => {
+  if (page?.invite) invite.value = page.invite
+  if (page && !page.workspace) roles.value = ['admin']
+})
 
 function fields(values: Record<string, string>, selectedRoles: string[]) {
   const payload = new URLSearchParams(values)
@@ -77,8 +82,9 @@ async function createInvite(user: Account) {
       <q-card flat bordered class="q-mb-lg">
         <q-card-section>
           <h3 class="text-h6">Dodaj konto</h3>
-          <p v-if="(session.user.value?.workspaces.length ?? 0) > 1" class="muted">
-            Konto trafi do organizacji „{{ session.user.value?.workspace?.name }}”. Role szkoleniowca i sędziego na tej stronie dotyczą tej organizacji.
+          <p v-if="!data.workspace" class="muted">Wszystkie organizacje są zarchiwizowane, więc można nadać tylko rolę administratora.</p>
+          <p v-else-if="(session.user.value?.workspaces.length ?? 0) > 1" class="muted">
+            <template v-if="data.current_archived">Wybrana organizacja jest zarchiwizowana. </template>Konto trafi do organizacji „{{ data.workspace }}”. Role szkoleniowca i sędziego na tej stronie dotyczą tej organizacji.
           </p>
           <q-form class="q-gutter-sm" @submit="create">
             <q-input v-model="name" outlined label="Imię i nazwisko" maxlength="100" :rules="[v => Boolean(v?.trim()) || 'Podaj imię i nazwisko.']" />

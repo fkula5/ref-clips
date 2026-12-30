@@ -16,6 +16,7 @@ interface QueueItem {
 }
 
 interface QueueData {
+  can_edit: boolean
   match: { id: number; title: string }
   length: number
   position: number | null
@@ -183,7 +184,7 @@ onUnmounted(() => window.removeEventListener('keydown', keyboard, true))
             <p v-if="data.current.proposal" class="muted q-mt-sm">{{ data.current.proposal }}</p>
           </q-card-section>
           <q-card-section>
-            <ClipDescriptionForm ref="form" :key="data.current.id" :id="data.current.id" :editor="data.current.editor" shortcuts @saved="next" />
+            <ClipDescriptionForm v-if="data.can_edit" ref="form" :key="data.current.id" :id="data.current.id" :editor="data.current.editor" shortcuts @saved="next" />
             <div class="describe-actions q-mt-sm">
               <q-btn v-if="data.next_id && data.next_id !== data.current.id" flat label="Pomiń i przejdź dalej" @click="next" />
               <q-btn v-if="data.current.can_delete" flat color="negative" label="Usuń znacznik" :disable="working" @click="confirmDelete = true" />

@@ -1,6 +1,6 @@
 # Workspaces: implementation plan
 
-Plan for the stories in [workspaces.md](workspaces.md). Stages 1–6 are implemented; stage 7 is not.
+Plan for the stories in [workspaces.md](workspaces.md). All seven stages are implemented.
 
 ## Design
 
@@ -27,7 +27,7 @@ The shared dictionaries (leagues, categories, tags, sheet elements) are managed 
 1. An object belongs to one workspace. Without an active membership there (and without `admin`) the answer is 404.
 2. Roles are read from the object's workspace. Actions without an object (add a match, open a list) use the selected workspace.
 3. Opening a link to an object in another of my workspaces opens it and selects that workspace.
-4. An archived workspace refuses every write.
+4. An archived workspace refuses every write (see „Archiving” below).
 
 Scoping is explicit: one module (`app/workspaces.py`) provides the membership check and the query filters, and `app/loaders.py` applies them. No implicit ORM-wide filter, because column queries and aggregates would slip past it unnoticed.
 
@@ -58,11 +58,22 @@ Each stage is one pull request and leaves the application releasable. No interfa
 | 4 | Permissions read roles from the membership; `coach` and `referee` leave `user_roles`. | Permission tests cover different roles in two workspaces |
 | 5 | Interface: create workspace, assign coordinator, members, coaches, switcher. The one account is moved out of "PZK" by an administrator in the app, after the release. | End-to-end test of stories WS-01, 02, 05, 06, 07 (`tests/e2e/test_vue_workspaces.py`) |
 | 6 | Invite links with approval and account creation (migration mvp0022). | Stories WS-03, 04, including expiry and revocation (`tests/test_invites.py`, `tests/e2e/test_vue_invites.py`) |
-| 7 | Archiving. | Story WS-08; every write refused |
+| 7 | Archiving and restoring (no migration: `archived_at` exists since stage 1). | Story WS-08; every write refused (`tests/test_workspace_archive.py`, `tests/e2e/test_vue_workspaces.py`) |
 
 ### Leak test
 
 A test builds two workspaces with the same kinds of content, then calls every route as a member of the other one and expects 404. It takes the route list from the application, so a new route that is not covered fails the test.
+
+### Archiving (stage 7)
+
+`app/archive.py` holds the rule, in two layers:
+
+- Every insert, update and delete the ORM makes is checked against the workspace of the row, including bulk statements. Each table is listed as workspace content or as not, and a test fails for a new table. SQL written by hand would not be seen.
+- A state-changing request that names an object of an archived workspace is refused before the route runs.
+
+Exempt requests are listed there with their reasons. A test takes every state-changing route from the application and fails for one that is neither refused nor listed. Files are removed only after the database has accepted the change.
+
+Public share links survive archiving until revoked (or until their own expiry). Shared dictionaries stay editable: renaming a category or a tag also changes how archived content reads.
 
 ### Migration and release
 
@@ -82,7 +93,7 @@ A test builds two workspaces with the same kinds of content, then calls every ro
 | Question | Proposal | Needed by |
 |---|---|---|
 | Does a removed member keep access to their own sheets and self-assessments? | No; the content stays in the workspace | stage 3 |
-| Do public share links survive archiving? | Yes, until revoked | stage 7 |
+| Do public share links survive archiving? | Yes, until revoked | decided, stage 7 |
 | Where does the one account outside "PZK" go? | — | the administrator's move after stage 5 |
 | Name in the interface | „Organizacja” (used since stage 5) | decided |
 

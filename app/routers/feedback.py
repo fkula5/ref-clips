@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import feedback, permissions
+from app import archive, feedback, permissions
 from app.auth import require
 from app.db import get_db
 from app.feedback import FeedbackError
@@ -89,10 +89,13 @@ def register_comment_routes(scope: CommentScope) -> None:
     def older_comments(db: Session = Depends(get_db), parent=Depends(scope.loader),
                        user: User = require(permissions.can_view), before: int | None = None):
         comments, older_before = feedback.comments_of(db, before=before, **{scope.column: parent.id})
+        writable = archive.writable(db, parent)
         return JSONResponse({
             "items": [{"id": comment.id, "author": comment.author.name, "date": local(comment.created_at),
-                       "text": comment.body, "can_edit": permissions.can_edit_comment(user, comment),
-                       "can_delete": permissions.can_delete_comment(user, comment)} for comment in comments],
+                       "text": comment.body,
+                       "can_edit": writable and permissions.can_edit_comment(user, comment),
+                       "can_delete": writable and permissions.can_delete_comment(user, comment)}
+                      for comment in comments],
             "older_before": older_before,
         }, headers={"Cache-Control": "no-store"})
 

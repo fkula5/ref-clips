@@ -137,7 +137,7 @@ function loadOlder() {
           </q-item-section>
         </q-item>
       </q-list>
-      <q-form class="q-gutter-sm q-mt-md" @submit="saveComment">
+      <q-form v-if="clip.can_comment" class="q-gutter-sm q-mt-md" @submit="saveComment">
         <q-input v-model="commentText" outlined type="textarea" :label="commentId === null ? 'Dodaj komentarz' : 'Edytuj komentarz'" :disable="busy" :rules="[v => Boolean(v?.trim()) || 'Wpisz komentarz.']" />
         <q-btn type="submit" color="primary" label="Zapisz komentarz" :loading="busy" />
         <q-btn v-if="commentId !== null" flat label="Anuluj" :disable="busy" @click="commentId = null; commentText = ''" />

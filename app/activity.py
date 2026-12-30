@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app import config, disk, health, uploads
+from app import archive, config, disk, health, uploads
 from app.models import Clip, Job, Match, UploadSession, User, Video
 from app.textutil import format_clock
 from app.timeutil import utcnow
@@ -50,6 +50,7 @@ class UploadRow:
     idle: bool
     reserved: int  # what it holds back from new uploads now (0 when idle)
     expires_at: datetime
+    archived: bool  # read-only: it cannot be continued or cancelled
 
 
 @dataclass
@@ -63,6 +64,7 @@ class JobRow:
     percent: int
     since: datetime  # started (running) or queued (waiting)
     seconds: int
+    held: bool  # waits until its archived workspace is restored
 
 
 def running_uploads(db: Session, now: datetime) -> list[UploadRow]:
@@ -84,7 +86,7 @@ def running_uploads(db: Session, now: datetime) -> list[UploadRow]:
             speed=up.offset_bytes / elapsed if up.offset_bytes and elapsed >= MIN_SPEED_SECONDS else None,
             updated_at=up.updated_at, idle=idle,
             reserved=0 if idle else max(0, up.reserved_bytes - up.offset_bytes),
-            expires_at=uploads.expires_at(up)))
+            expires_at=uploads.expires_at(up), archived=not archive.writable(db, up)))
     return result
 
 
@@ -98,7 +100,7 @@ def _job_query():
 
 
 def _job_row(job: Job, video: Video, match: Match, clip: Clip | None, owner: str | None,
-             now: datetime) -> JobRow:
+             now: datetime, archived: set[int]) -> JobRow:
     waiting = job.status == "pending"
     since = (job.created_at if waiting or job.started_at is None else job.started_at)
     if job.type == "cut":
@@ -107,7 +109,8 @@ def _job_row(job: Job, video: Video, match: Match, clip: Clip | None, owner: str
         kind, name = "Konwersja", video.display_name
     return JobRow(job=job, kind=kind, name=name, match_id=None if match.standalone else match.id,
                   match_title=match.title, owner=owner or "—", percent=0 if waiting else int(min(max(job.progress, 0), 1) * 100),
-                  since=since, seconds=int((now - since).total_seconds()))
+                  since=since, seconds=int((now - since).total_seconds()),
+                  held=job.status == "pending" and match.workspace_id in archived)
 
 
 def queue(db: Session, now: datetime) -> tuple[list[JobRow], list[JobRow]]:
@@ -115,14 +118,15 @@ def queue(db: Session, now: datetime) -> tuple[list[JobRow], list[JobRow]]:
     running = db.execute(_job_query().where(Job.status == "running").order_by(Job.started_at, Job.id)).all()
     waiting = db.execute(_job_query().where(Job.status == "pending")
                          .order_by(case((Job.type == "cut", 0), else_=1), Job.id).limit(QUEUE_LIMIT)).all()
-    return ([_job_row(*row, now) for row in running], [_job_row(*row, now) for row in waiting])
+    archived = set(db.scalars(archive.ids()))
+    return ([_job_row(*row, now, archived) for row in running], [_job_row(*row, now, archived) for row in waiting])
 
 
 def failures(db: Session, now: datetime) -> list[JobRow]:
     since = now - timedelta(days=FAILURE_DAYS)
     rows = db.execute(_job_query().where(Job.status == "error", Job.finished_at >= since)
                       .order_by(Job.finished_at.desc(), Job.id.desc()).limit(FAILURE_LIMIT)).all()
-    return [_job_row(*row, now) for row in rows]
+    return [_job_row(*row, now, set()) for row in rows]
 
 
 def snapshot(db: Session) -> dict:

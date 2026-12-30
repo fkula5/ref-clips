@@ -27,7 +27,7 @@ const menuId = useId()
               :active="item.id === user?.workspace?.id" active-class="mobile-menu-active"
               :aria-current="item.id === user?.workspace?.id ? 'true' : undefined" @click="$emit('choose', item.id)">
               <q-item-section avatar><q-icon :name="item.id === user?.workspace?.id ? 'radio_button_checked' : 'radio_button_unchecked'" /></q-item-section>
-              <q-item-section>{{ item.name }}</q-item-section>
+              <q-item-section>{{ item.archived ? `${item.name} (zarchiwizowana)` : item.name }}</q-item-section>
             </q-item>
             <q-separator spaced />
           </template>

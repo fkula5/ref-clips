@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmAction from '../components/common/ConfirmAction.vue'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
@@ -16,6 +16,8 @@ interface Member {
 }
 interface Page {
   id: number; name: string; coordinator: { id: number; name: string } | null; items: Member[]
+  archived: string | null; can_archive: boolean
+  pending_work: { videos: number; clips: number; uploads: number } | null
   accounts: { coordinator: SelectOption[]; add: SelectOption[] } | null
   requests: Applicant[]
   invites: { id: number; created: string; expires: string; creator: string | null }[]
@@ -32,6 +34,23 @@ const added = ref<string | null>(null)
 const notice = ref('')
 const pending = ref<Pending>()
 const confirmation = ref(false)
+const stateChange = ref(false)
+
+const archiveMessage = computed(() => {
+  const work = data.value?.pending_work
+  const waiting = work ? [
+    work.videos && `nagrania w konwersji: ${work.videos}`,
+    work.clips && `klipy do wycięcia: ${work.clips}`,
+    work.uploads && `niedokończone wgrywania: ${work.uploads}`,
+  ].filter(Boolean).join(', ') : ''
+  return 'Wszyscy, także administratorzy, będą mogli ją tylko przeglądać i pobierać z niej pliki. Nic nie zostanie usunięte, a publiczne linki będą działać, dopóki ktoś ich nie unieważni.'
+    + (waiting ? ` Do przywrócenia poczekają: ${waiting}.` : '')
+})
+
+async function archiveOrRestore() {
+  await change(data.value?.archived ? '/restore' : '/archive')
+  stateChange.value = false
+}
 
 watch(data, page => { coordinator.value = page?.coordinator ? String(page.coordinator.id) : null })
 
@@ -92,6 +111,12 @@ function labels(member: Member) {
     <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
     <q-banner v-if="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
     <template v-if="data">
+      <q-banner v-if="data.archived" class="notice-warning q-mb-lg">
+        Zarchiwizowana {{ data.archived }}. Można tylko usuwać osoby, odrzucać prośby i unieważniać linki.
+        <template v-if="data.can_archive" #action>
+          <q-btn flat no-caps label="Przywróć organizację" :disable="saving" @click="stateChange = true" />
+        </template>
+      </q-banner>
       <q-card v-if="data.accounts" flat bordered class="q-mb-lg">
         <q-card-section>
           <h2 class="text-h6">Koordynator</h2>
@@ -112,21 +137,22 @@ function labels(member: Member) {
       </q-card>
       <section v-if="data.requests.length" aria-label="Prośby o dołączenie" class="q-mb-lg">
         <h2 class="text-h6">Prośby o dołączenie ({{ data.requests.length }})</h2>
-        <p class="muted">Imię i nazwisko wpisuje sama osoba, więc przed zatwierdzeniem sprawdź adres e-mail.</p>
+        <p v-if="data.archived" class="muted">Zarchiwizowana organizacja nie przyjmuje nowych osób, więc próśb nie można zatwierdzić.</p>
+        <p v-else class="muted">Imię i nazwisko wpisuje sama osoba, więc przed zatwierdzeniem sprawdź adres e-mail.</p>
         <q-list bordered separator class="surface-panel rounded-borders">
           <q-item v-for="applicant in data.requests" :key="applicant.id">
             <q-item-section>
               <q-item-label class="text-weight-medium">{{ applicant.name }}</q-item-label>
               <q-item-label caption><MetaRow :items="[applicant.email, applicant.date, !applicant.active && 'Konto nieaktywne']" /></q-item-label>
               <div class="row q-gutter-xs q-mt-sm">
-                <q-btn v-if="applicant.active" flat dense no-caps color="primary" label="Zatwierdź" :disable="saving" @click="change(`/requests/${applicant.id}/approve`)" />
+                <q-btn v-if="applicant.active && !data.archived" flat dense no-caps color="primary" label="Zatwierdź" :disable="saving" @click="change(`/requests/${applicant.id}/approve`)" />
                 <q-btn flat dense no-caps color="negative" label="Odrzuć" :disable="saving" @click="askReject(applicant)" />
               </div>
             </q-item-section>
           </q-item>
         </q-list>
       </section>
-      <InviteLinks :key="data.id" :workspace-id="data.id" :links="data.invites" :days="data.invite_days" @saved="refresh" />
+      <InviteLinks :key="data.id" :workspace-id="data.id" :links="data.invites" :days="data.invite_days" :can-create="!data.archived" @saved="refresh" />
       <h2 class="text-h6">Osoby ({{ data.items.length }})</h2>
       <p v-if="!data.items.length" class="muted">W tej organizacji nie ma jeszcze nikogo.</p>
       <q-list v-else bordered separator class="surface-panel rounded-borders">
@@ -145,6 +171,18 @@ function labels(member: Member) {
           </q-item-section>
         </q-item>
       </q-list>
+      <section v-if="data.can_archive && !data.archived" class="q-mt-xl" aria-label="Archiwizacja">
+        <h2 class="text-h6">Archiwizacja</h2>
+        <p class="muted">Zarchiwizowaną organizację można tylko przeglądać. Administrator może ją później przywrócić.</p>
+        <q-btn outline no-caps color="negative" label="Zarchiwizuj organizację" :disable="saving" @click="stateChange = true" />
+      </section>
+      <ConfirmAction
+        v-model="stateChange" :busy="saving"
+        :title="data.archived ? 'Przywrócić organizację?' : 'Zarchiwizować organizację?'"
+        :message="data.archived ? 'Znowu będzie można w niej pracować, a wstrzymane zadania ruszą.' : archiveMessage"
+        :label="data.archived ? 'Przywróć' : 'Zarchiwizuj'" :color="data.archived ? 'primary' : 'negative'"
+        @confirm="archiveOrRestore"
+      />
     </template>
     <ConfirmAction
       v-if="pending" v-model="confirmation" :busy="saving"

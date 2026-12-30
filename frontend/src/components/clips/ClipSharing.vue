@@ -50,6 +50,7 @@ async function change(revoke: number | null = null) {
         <q-select v-model="days" :options="sharing.days" dense outlined label="Ważność (dni)" :disable="busy" />
         <q-btn type="submit" color="primary" label="Utwórz link" :loading="busy" />
       </q-form>
+      <p v-else-if="sharing.archived" class="muted">W zarchiwizowanej organizacji nie można tworzyć nowych linków.</p>
       <p v-else class="muted">Link można utworzyć po wycięciu klipu.</p>
       <q-input v-if="url" :model-value="url" outlined readonly label="Skopiuj utworzony link" class="q-mt-md" />
       <q-list v-if="sharing.links.length" separator class="q-mt-md">
