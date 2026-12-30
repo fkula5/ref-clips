@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.0](https://github.com/fkula5/ref-clips/compare/v1.33.0...v1.34.0) (2026-12-30)
+
+
+### Features
+
+* assign the self-assessment sheet to organizations ([#135](https://github.com/fkula5/ref-clips/issues/135)) ([d7ea921](https://github.com/fkula5/ref-clips/commit/d7ea9212f3bd45f445fca97fa107dd0e119e0cfb))
+
 ## [1.33.0](https://github.com/fkula5/ref-clips/compare/v1.32.0...v1.33.0) (2026-12-30)
 
 
