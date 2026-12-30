@@ -13,7 +13,7 @@ const { data, loading, error } = useResource<AssessmentList>(() => {
 })
 const sections = computed(() => [
   { key: 'mine', label: 'Moje samooceny', items: data.value?.mine ?? [], show: true, withAuthor: false,
-    empty: `Nie masz jeszcze samooceny. Zacznij ją na stronie meczu, w którym sędziowałeś(-aś)${data.value?.can_create ? ' albo utwórz samoocenę meczu spoza systemu' : ''}.` },
+    empty: data.value?.form === false ? 'Nie masz tu żadnej samooceny.' : `Nie masz jeszcze samooceny. Zacznij ją na stronie meczu, w którym sędziowałeś(-aś)${data.value?.can_create ? ' albo utwórz samoocenę meczu spoza systemu' : ''}.` },
   { key: 'submitted', label: 'Wysłane samooceny', items: data.value?.submitted ?? [], show: Boolean(data.value?.staff), withAuthor: true,
     empty: 'Nikt jeszcze nie wysłał samooceny.' },
 ].filter(section => section.show))
@@ -28,6 +28,7 @@ const sections = computed(() => [
     <LoadingSkeleton v-if="loading && !data" variant="list" label="Ładowanie listy samoocen" />
     <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
     <template v-if="data">
+      <p v-if="!data.form" class="muted">W tej organizacji arkusz samooceny jest wyłączony: samooceny można tylko przeglądać i pobierać.</p>
       <section v-for="section in sections" :key="section.key" class="q-mb-lg">
         <h2 class="text-h6">{{ section.label }}</h2>
         <p v-if="!section.items.length" class="muted">{{ section.empty }}</p>

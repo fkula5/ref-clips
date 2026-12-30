@@ -7,7 +7,8 @@ import datetime as dt
 from datetime import datetime
 
 from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, Date, DateTime, Float, ForeignKey,
-                        ForeignKeyConstraint, Index, Integer, String, Table, Text, UniqueConstraint, event, func)
+                        ForeignKeyConstraint, Index, Integer, String, Table, Text, UniqueConstraint, event, false,
+                        func)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -135,6 +136,8 @@ class Workspace(Base):
     coordinator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     archived_at: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    # The sheet was written for one organization; the others have none unless an administrator turns it on.
+    self_assessment_form: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
 
 class WorkspaceMember(Base):

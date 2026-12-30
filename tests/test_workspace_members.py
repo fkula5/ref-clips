@@ -21,7 +21,7 @@ SWITCH = "/api/frontend/session/workspace"
 @pytest.fixture()
 def w(db):
     """Workspace B with a coordinator, two coaches and two referees; `outsider` belongs to PZK only."""
-    db.add(Workspace(id=B, name="RC 2026/27"))
+    db.add(Workspace(id=B, name="RC 2026/27", self_assessment_form=True))
     db.commit()
     people = {}
     for key, roles in (("boss", ["admin"]), ("chief", []), ("coach", ["coach"]), ("coach2", ["coach"]),
@@ -65,7 +65,7 @@ def test_an_administrator_creates_a_workspace_without_a_coordinator(w):
     assert (created.name, created.coordinator_id) == ("Kurs Łódź", None)
     listed = {row["name"]: row for row in w.c["boss"].get("/admin/workspaces").json()["items"]}
     assert listed["Kurs Łódź"] == {"id": created.id, "name": "Kurs Łódź", "coordinator": None, "members": 0,
-                                   "archived": False}
+                                   "archived": False, "self_assessment_form": False}
     assert listed["RC 2026/27"]["coordinator"] == "Konto chief" and listed["RC 2026/27"]["members"] == 5
 
 

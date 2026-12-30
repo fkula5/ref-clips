@@ -586,6 +586,8 @@ As an admin, I rename or retire a sheet element, so that the dictionary stays ti
 
 ## 15. Self-assessments (Samoocena sędziego)
 
+SAM-01 to SAM-05 apply in a workspace that has the self-assessment sheet (SAM-08).
+
 ### SAM-01 Write a self-assessment of a match
 As a referee in a match's crew, I write a self-assessment of that match, so that I reflect on my own work.
 
@@ -631,6 +633,13 @@ As the author, or as a coach or admin who may see it, I export it as a PDF, and 
 - „Pobierz PDF” downloads the PDF; „Drukuj” prints the page from the browser.
 - „Pobierz ZIP (PDF + klipy)” is offered only after submission.
 - If the server cannot render PDFs, the page says „Eksport do PDF jest niedostępny na tym serwerze. Użyj „Drukuj”.”.
+
+### SAM-08 Choose the organizations that have the sheet
+As an admin, I turn the self-assessment sheet on or off for a workspace, so that only the organizations it was written for use it.
+
+- The switch „Arkusz samooceny” is on „Administracja” → „Organizacje”. A new workspace has it off. It is written to the activity log and refused for an archived workspace.
+- Without the sheet nobody starts a self-assessment in that workspace, and the existing ones are read-only: viewing, PDF and ZIP stay; editing, submitting, deleting and reopening do not. Nothing is deleted.
+- No create action is shown there, and „Samooceny” is in the menu only when there is something to see.
 
 ## 16. Referee profile
 

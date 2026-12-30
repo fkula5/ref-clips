@@ -22,7 +22,7 @@ from app import config, notify, self_assessments, services, sheets, video
 from app.db import SessionLocal
 from app.models import (DEFAULT_WORKSPACE_ID, Category, Clip, Comment, GroupMember, League, Match, MatchOfficial,
                         MatchScoresheet, PeriodMark, Rating, TrainingGroup, TrainingSet,
-                        TrainingSetClip, TrainingSetGroup, User, Video)
+                        TrainingSetClip, TrainingSetGroup, User, Video, Workspace)
 from app.storage import storage
 from app.timeutil import utcnow
 
@@ -173,6 +173,7 @@ def add_training_and_feedback(db: Session, match: Match, referee: User, coach: U
         values[sheets.cell_key(sheet.rows[0], sheet.columns[0])] = "Czytelny kąt obserwacji i spokojna reakcja."
     sheets.save(db, sheet, values, publish=True)
 
+    db.get(Workspace, DEFAULT_WORKSPACE_ID).self_assessment_form = True  # the demo shows a filled-in sheet
     assessment, _ = self_assessments.get_or_create(db, match, referee)
     for clip in clips:
         self_assessments.save(db, assessment, {}, [], action=f"add:{clip.id}")

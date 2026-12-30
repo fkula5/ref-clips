@@ -91,6 +91,7 @@ As an administrator, I archive a workspace, so that it stops being used without 
 - A match (with recordings, clips, comments, ratings, sheets and self-assessments) belongs to exactly one workspace.
 - Training sets and training groups belong to a workspace. Groups remain a subdivision inside their workspace.
 - Dictionaries (leagues, categories, tags, sheet elements) are shared by all workspaces.
+- The self-assessment sheet is switched on per workspace ([samoocena-sedziow.md](samoocena-sedziow.md)); a new one has it off.
 - A new season is a new workspace. Referee history does not carry over.
 - An account with no workspace can sign in and sees only a notice.
 

@@ -16,7 +16,7 @@ COACHING, REFEREEING = 1, 2
 @pytest.fixture()
 def both(db):
     """The `dual` account plus, per workspace, a match of two other referees with a described clip and a set."""
-    db.add(Workspace(id=REFEREEING, name="RC 2026/27"))
+    db.add(Workspace(id=REFEREEING, name="RC 2026/27", self_assessment_form=True))
     db.commit()
     dual = make_user(db, [], email="dual@x.pl", name="Dwie Role")
     give_roles(dual, ["coach"], COACHING)

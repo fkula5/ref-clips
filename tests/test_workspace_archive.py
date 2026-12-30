@@ -98,6 +98,7 @@ CHANGED_BODIES = {
     ("POST", "/api/videos/{video_id}/marks"): {"json": {"time_sec": 320, "period": "Q3"}},
     ("POST", "/sheets/{sheet_id}/edit"): {"data": {"action": "save", "result": "70:68"}},
     ("POST", "/self-assessments/{self_assessment_id}/edit"): {"data": {"action": "manual"}},
+    ("POST", "/workspaces/{workspace_id}/self-assessment-form"): {"data": {"active": "0"}},
 }
 
 # Refused before the route runs, although they would write nothing.
@@ -194,7 +195,8 @@ def test_the_data_layer_refuses_without_the_request_check(archived, monkeypatch,
     rows, files = _rows(archived.db), _files()
     if key in CHANGED_BODIES:
         url = key[1].format(video_id=archived.world.ids["video"], sheet_id=archived.world.ids["sheet"],
-                            self_assessment_id=archived.world.ids["assessment"])
+                            self_assessment_id=archived.world.ids["assessment"],
+                            workspace_id=archived.world.ids["workspace"])
         response = archived.owner.main.post(url, **CHANGED_BODIES[key])
         assert (response.status_code, response.json()["detail"]) == (403, archive.MESSAGE), response.text
     for send, *_ in _requests(key, archived):
@@ -361,7 +363,7 @@ def test_invite_links_take_nobody_in(archived):
 
 @pytest.fixture()
 def second(db):
-    workspace = Workspace(id=OTHER_WORKSPACE_ID, name="RC 2026/27")
+    workspace = Workspace(id=OTHER_WORKSPACE_ID, name="RC 2026/27", self_assessment_form=True)
     db.add(workspace)
     db.commit()
     return workspace

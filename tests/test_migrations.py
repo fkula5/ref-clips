@@ -870,3 +870,43 @@ def test_invites_migration_is_additive_and_the_downgrade_drops_what_older_code_c
     command.upgrade(cfg, "head")
     with create_engine(url).connect() as conn:
         assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["with-RC", "without-RC"])
+def test_self_assessment_form_migration_moves_the_members_standalone_sheets(tmp_path, named):
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "mvp0022")
+    engine = create_engine(url)
+    name = "RC 2026/27" if named else "RC 2025/26"
+    with engine.begin() as conn:
+        for i in (1, 2, 3):  # 1 is a member, 2 is not, 3 only asked to join
+            conn.execute(text(f"INSERT INTO users (id, email, name, is_active) VALUES ({i}, 'u{i}@b.pl', 'U', 1)"))
+        conn.execute(text(f"INSERT INTO workspaces (id, name) VALUES (2, '{name}')"))
+        conn.execute(text("INSERT INTO workspace_members (workspace_id, user_id, status) VALUES "
+                          "(1, 1, 'active'), (2, 1, 'active'), (1, 2, 'active'), (2, 3, 'pending')"))
+        conn.execute(text("INSERT INTO matches (id, date, level, team_a_name, team_a_color, team_b_name, "
+                          "team_b_color, workspace_id) VALUES (1, '2026-10-28', '', '', '', '', '', 1)"))
+        conn.execute(text(
+            "INSERT INTO self_assessments (id, match_id, user_id, workspace_id, status) VALUES "
+            "(1, NULL, 1, 1, 'draft'), (2, NULL, 1, 1, 'submitted'), (3, 1, 1, 1, 'draft'), "
+            "(4, NULL, 2, 1, 'draft'), (5, NULL, 3, 1, 'draft')"))
+    command.upgrade(cfg, "head")
+
+    def state():
+        with engine.connect() as conn:
+            forms = dict(conn.execute(text("SELECT id, self_assessment_form FROM workspaces")).all())
+            sheets = dict(conn.execute(text("SELECT id, workspace_id FROM self_assessments")).all())
+        return forms, sheets
+
+    moved = 2 if named else 1
+    assert state() == ({1: 0, 2: int(named)}, {1: moved, 2: moved, 3: 1, 4: 1, 5: 1})
+    with engine.connect() as conn:
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+    command.downgrade(cfg, "mvp0022")
+    assert "self_assessment_form" not in {c["name"] for c in inspect(create_engine(url)).get_columns("workspaces")}
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT workspace_id FROM self_assessments WHERE id = 1")).scalar() == moved
+        assert conn.execute(text("SELECT count(*) FROM workspace_members")).scalar() == 4

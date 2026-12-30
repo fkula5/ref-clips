@@ -29,7 +29,12 @@ log = logging.getLogger("self_assessments")
 NOT_FOUND = "Nie ma takiej samooceny"
 
 
-def sa_for(check: Callable[[User, SelfAssessment], bool]):
+def require_form(db: Session, workspace_id: int) -> None:
+    if not self_assessments.has_form(db, workspace_id):
+        raise HTTPException(403, self_assessments.NO_FORM_MESSAGE)
+
+
+def sa_for(check: Callable[[User, SelfAssessment], bool], *, changes: bool = False):
     def dependency(self_assessment_id: int, db: Session = Depends(get_db),
                    user: User = Depends(current_user)) -> SelfAssessment:
         sa = workspaces.get(db, user, SelfAssessment, self_assessment_id)
@@ -37,14 +42,17 @@ def sa_for(check: Callable[[User, SelfAssessment], bool]):
             raise HTTPException(404, NOT_FOUND)
         if not check(user, sa):
             raise HTTPException(403, "Brak uprawnień do tej operacji")
+        if changes:
+            require_form(db, workspaces.workspace_of(db, sa))
         return sa
     return Depends(dependency)
 
 
 view_sa = sa_for(permissions.can_view_self_assessment)
-edit_sa = sa_for(permissions.can_edit_self_assessment)
-delete_sa = sa_for(permissions.can_delete_self_assessment)
-reopen_sa = sa_for(permissions.can_reopen_self_assessment)
+edit_form_sa = sa_for(permissions.can_edit_self_assessment)  # the editor's data: a read
+edit_sa = sa_for(permissions.can_edit_self_assessment, changes=True)
+delete_sa = sa_for(permissions.can_delete_self_assessment, changes=True)
+reopen_sa = sa_for(permissions.can_reopen_self_assessment, changes=True)
 
 
 async def posted(request: Request) -> tuple[dict[str, str], list[int]]:
@@ -63,11 +71,12 @@ def summary(sa: SelfAssessment) -> dict:
 
 
 def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
-    writable = archive.writable(db, sa)
+    writable = self_assessments.writable(db, sa)
     editing = writable and permissions.can_edit_self_assessment(user, sa)
     hints = self_assessments.clip_hint(sa) if editing else {}
     return JSONResponse({
         **summary(sa), "header": asdict(self_assessments.header(sa)),
+        "form": self_assessments.has_form(db, workspaces.workspace_of(db, sa)),
         "mine": sa.user_id == user.id, "submitted_at": local(sa.submitted_at, "%d.%m.%Y %H:%M"),
         "can_edit": editing, "can_delete": writable and permissions.can_delete_self_assessment(user, sa),
         "can_reopen": writable and permissions.can_reopen_self_assessment(user, sa),
@@ -96,19 +105,22 @@ def list_page(request: Request, db: Session = Depends(get_db),
         raise HTTPException(403, "Brak uprawnień do tej operacji")
     submitted, pager, mine = self_assessments.listing(db, user, parse_page(request.query_params.get("page")),
                                                       workspace_id)
+    form = self_assessments.has_form(db, workspace_id)
     return JSONResponse({
         "mine": [summary(sa) for sa in mine], "submitted": [summary(sa) for sa in submitted],
-        "page": pager.page, "pages": pager.pages,
-        "can_create": (not archive.is_archived(db, workspace_id)
+        "page": pager.page, "pages": pager.pages, "form": form,
+        "can_create": (form and not archive.is_archived(db, workspace_id)
                        and permissions.can_create_standalone_self_assessment(user, workspace_id)),
         "staff": permissions.can_view_submitted_self_assessments(user, workspace_id),
     }, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/self-assessments/new")
-def new_standalone(user: User = require(permissions.can_create_standalone_self_assessment, creation_workspace),
+def new_standalone(db: Session = Depends(get_db),
+                   user: User = require(permissions.can_create_standalone_self_assessment, creation_workspace),
                    workspace_id: int = Depends(creation_workspace)):
     """Nothing is created here (a reload must not start another draft): the Vue screen asks first."""
+    require_form(db, workspace_id)
     return JSONResponse({"can_create": True}, headers={"Cache-Control": "no-store"})
 
 
@@ -116,6 +128,7 @@ def new_standalone(user: User = require(permissions.can_create_standalone_self_a
 def open_standalone(db: Session = Depends(get_db),
                     user: User = require(permissions.can_create_standalone_self_assessment, creation_workspace),
                     workspace_id: int = Depends(creation_workspace)):
+    require_form(db, workspace_id)
     sa = self_assessments.create_standalone(db, user, workspace_id)
     db.commit()
     return JSONResponse({"id": sa.id, "editing": True}, headers={"Location": f"/self-assessments/{sa.id}/edit"})
@@ -124,6 +137,7 @@ def open_standalone(db: Session = Depends(get_db),
 @router.post("/matches/{match_id}/self-assessments")
 def open_sa(db: Session = Depends(get_db), match: Match = Depends(get_match),
             user: User = require(permissions.can_fill_self_assessment, get_match)):
+    require_form(db, match.workspace_id)
     sa, _ = self_assessments.get_or_create(db, match, user)
     db.commit()
     return JSONResponse({"id": sa.id, "editing": not sa.is_submitted})
@@ -170,7 +184,7 @@ def zip_archive(sa: SelfAssessment = view_sa):
 
 
 @router.get("/self-assessments/{self_assessment_id}/edit")
-def edit_form(request: Request, db: Session = Depends(get_db), sa: SelfAssessment = edit_sa):
+def edit_form(request: Request, db: Session = Depends(get_db), sa: SelfAssessment = edit_form_sa):
     return _data(db, sa, request.state.user)
 
 

@@ -19,6 +19,7 @@ from app import accounts, config  # noqa: E402
 from app import video as vid  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import DEFAULT_WORKSPACE_ID, Workspace  # noqa: E402
 from app.seed import seed  # noqa: E402
 from app.storage import storage  # noqa: E402
 from tests.helpers import make_user, seed_leagues, seed_sheet_elements  # noqa: E402
@@ -41,6 +42,9 @@ def db():
         seed(session)
         seed_sheet_elements(session)
         seed_leagues(session)
+        # Off for a new organization; most tests work where the sheet is in use.
+        session.get(Workspace, DEFAULT_WORKSPACE_ID).self_assessment_form = True
+        session.commit()
         yield session
 
 

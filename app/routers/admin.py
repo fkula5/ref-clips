@@ -176,7 +176,8 @@ def workspaces_page(db: Session = Depends(get_db), _admin: User = workspaces_adm
     rows = db.execute(select(Workspace, User.name).outerjoin(User, User.id == Workspace.coordinator_id)
                       .order_by(Workspace.name, Workspace.id))
     return _json({"items": [{"id": workspace.id, "name": workspace.name, "coordinator": coordinator,
-                             "members": counts.get(workspace.id, 0), "archived": workspace.archived_at is not None}
+                             "members": counts.get(workspace.id, 0), "archived": workspace.archived_at is not None,
+                             "self_assessment_form": workspace.self_assessment_form}
                             for workspace, coordinator in rows],
                   "name_max": members.NAME_MAX})
 
