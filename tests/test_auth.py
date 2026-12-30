@@ -159,6 +159,9 @@ def test_anonymous_requests_answer_401(anon_client):
 PUBLIC_PATHS = {"/forgot-password", "/set-password/{token}", "/health", "/s/{code}", "/s/{code}/clips/{position}/file",
                 "/s/{code}/clips/{position}/download", "/s/{code}/zip", "/s/{code}/video/file",
                 "/s/{code}/video/download", "/unsubscribe/{token}", "/api/frontend/csrf", "/api/frontend/login"}
+# Invite links (tests/test_invites.py): the token is the proof. POST /join/{token} joins and needs a session.
+PUBLIC_OPERATIONS = {("get", "/join/{token}"), ("post", "/join/{token}/email"), ("get", "/register/{token}"),
+                     ("post", "/register/{token}")}
 
 
 def test_every_route_requires_login_except_public_ones(anon_client):
@@ -171,6 +174,8 @@ def test_every_route_requires_login_except_public_ones(anon_client):
             continue
         concrete = re.sub(r"\{[^}]+\}", "1", path)
         for method in operations:
+            if (method, path) in PUBLIC_OPERATIONS:
+                continue
             r = anon_client.request(method.upper(), concrete, headers=JSON, follow_redirects=False)
             assert r.status_code == 401, f"{method} {path} -> {r.status_code}"
             checked += 1

@@ -33,6 +33,7 @@ def user_data(db: Session, user: User, session: AuthSession) -> dict:
     return {"id": user.id, "name": user.name, "email": user.email,
             "roles": sorted(user.roles_in(workspace_id)),
             "workspaces": available,
+            "pending_workspaces": workspaces.pending_names(db, user.id),
             "workspace": next((w for w in available if w["id"] == workspace_id), None),
             "can_see_members": current is not None and permissions.can_view_members(user, current),
             "can_create_match": permissions.can_create_match(user, workspace_id),

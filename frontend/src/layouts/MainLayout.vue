@@ -16,6 +16,7 @@ const loggingOut = ref(false)
 const error = ref('')
 const { user, viewEpoch } = session
 const noWorkspace = computed(() => user.value !== null && !user.value.workspaces.length)
+const awaiting = computed(() => (user.value?.pending_workspaces ?? []).map(name => `„${name}”`).join(', '))
 const switching = ref(false)
 const changedElsewhere = ref(false)
 // Pages that show one workspace's collections and can stay open while the selection changes.
@@ -102,9 +103,13 @@ async function logout() {
         <p v-if="$q.screen.lt.md && (user?.workspaces.length ?? 0) > 1" class="current-workspace muted">
           Organizacja: <strong>{{ user?.workspace?.name }}</strong>
         </p>
+        <p v-if="awaiting && !noWorkspace && route.name === 'matches'" class="current-workspace muted" role="status">
+          Czekasz na zatwierdzenie prośby o dołączenie: {{ awaiting }}.
+        </p>
         <q-page v-if="noWorkspace" class="matches-page">
-          <header class="page-heading"><h1>Brak organizacji</h1></header>
-          <p>Nie należysz do żadnej organizacji, więc nie ma tu jeszcze nic do pokazania. Poproś administratora o dodanie Cię do organizacji.</p>
+          <header class="page-heading"><h1>{{ awaiting ? 'Czekasz na zatwierdzenie' : 'Brak organizacji' }}</h1></header>
+          <p v-if="awaiting">Prośba o dołączenie do organizacji {{ awaiting }} czeka, aż zatwierdzi ją koordynator albo szkoleniowiec. Do tego czasu nie ma tu nic do pokazania.</p>
+          <p v-else>Nie należysz do żadnej organizacji, więc nie ma tu jeszcze nic do pokazania. Poproś administratora o dodanie Cię do organizacji.</p>
           <q-btn color="primary" unelevated no-caps label="Sprawdź ponownie" @click="recheck" />
         </q-page>
         <RouterView v-else v-slot="{ Component }">

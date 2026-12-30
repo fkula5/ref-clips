@@ -24,6 +24,7 @@ from app.routers import (admin, auth, clips, clips_v2, describe, feedback, group
                          watch as watch_routes, workspaces as workspace_routes)
 from app.web import templates
 from app.routers import frontend
+from app.routers import invites as invite_routes
 from app.frontend_shell import VaryAccept, VueShell
 
 
@@ -54,6 +55,8 @@ app.add_middleware(ContentSecurityPolicyMiddleware)
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
 
 app.include_router(auth.public_router, dependencies=PUBLIC)
+app.include_router(invite_routes.public_router, dependencies=PUBLIC)
+app.include_router(invite_routes.router, dependencies=PROTECTED)
 app.include_router(frontend.public_router)
 app.include_router(frontend.router)
 app.include_router(share.router)  # no session or CSRF: read-only public links

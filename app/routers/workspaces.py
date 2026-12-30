@@ -8,15 +8,18 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, members, permissions, workspaces
+from app import audit, config, invites, members, permissions, workspaces
 from app.auth import current_user, require
 from app.db import get_db
-from app.models import User, Workspace
+from app.models import User, Workspace, WorkspaceMember
+from app.timeutil import local
+from app.web import mark_seen
 
 router = APIRouter(prefix="/workspaces")
 
 NOT_FOUND = "Nie ma takiej organizacji"
 NO_MEMBER = "Nie ma takiej osoby w organizacji"
+NO_REQUEST = "Nie ma takiej prośby o dołączenie"
 
 
 def get_workspace(workspace_id: int, db: Session = Depends(get_db),
@@ -45,6 +48,13 @@ def get_member(user_id: int, db: Session = Depends(get_db), workspace: Workspace
     return member
 
 
+def get_applicant(user_id: int, db: Session = Depends(get_db), workspace: Workspace = Depends(managed)) -> User:
+    applicant = invites.applicant(db, workspace, user_id)
+    if applicant is None:
+        raise HTTPException(404, NO_REQUEST)
+    return applicant
+
+
 def _result(notice: str) -> JSONResponse:
     return JSONResponse({"notice": notice}, headers={"Cache-Control": "no-store"})
 
@@ -52,7 +62,7 @@ def _result(notice: str) -> JSONResponse:
 def _attempt(db: Session, action):
     try:
         return action()
-    except members.MemberError as exc:
+    except (members.MemberError, invites.JoinError) as exc:
         db.rollback()
         raise HTTPException(422, str(exc)) from exc
 
@@ -62,14 +72,20 @@ def _require(allowed: bool) -> None:
         raise HTTPException(403, "Brak uprawnień do tej operacji")
 
 
+def _listed_as(workspace: Workspace, *statuses: str):
+    return select(WorkspaceMember.user_id).where(
+        WorkspaceMember.workspace_id == workspace.id, WorkspaceMember.status.in_(statuses))
+
+
 def _account_options(db: Session, query) -> list[dict[str, str]]:
     return [{"value": str(account.id), "label": f"{account.name} ({account.email})"}
             for account in db.scalars(query.where(User.is_active.is_(True)).order_by(User.name, User.id))]
 
 
 @router.get("/{workspace_id}")
-def workspace_page(db: Session = Depends(get_db), workspace: Workspace = Depends(managed),
+def workspace_page(request: Request, db: Session = Depends(get_db), workspace: Workspace = Depends(managed),
                    user: User = Depends(current_user)):
+    mark_seen(request, db, workspace_id=workspace.id)
     administrator = permissions.can_manage_workspaces(user)
     listed = members.members(db, workspace)
     coordinator = next((m for m in listed if m.id == workspace.coordinator_id), None)
@@ -86,10 +102,20 @@ def workspace_page(db: Session = Depends(get_db), workspace: Workspace = Depends
             "can_change_referee": permissions.can_change_referee_role(user, workspace, member),
             "can_remove": permissions.can_remove_member(user, workspace, member),
         } for member in listed],
+        # The address is shown to whoever decides: a name typed at registration proves nothing about the person.
+        "requests": [{"id": applicant.id, "name": applicant.name, "email": applicant.email,
+                      "active": applicant.is_active, "date": local(asked)}
+                     for applicant, asked in invites.requests(db, workspace)],
+        "invites": [{"id": invite.id, "created": local(invite.created_at), "expires": local(invite.expires_at),
+                     "creator": invite.creator.name if invite.creator else None}
+                    for invite in invites.live_links(db, workspace)],
+        "invite_days": config.WORKSPACE_INVITE_DAYS,
         # Accounts outside the workspace are shown to administrators only.
         "accounts": {
-            "coordinator": _account_options(db, select(User)),
-            "add": _account_options(db, select(User).where(User.id.not_in(workspaces.member_ids(workspace.id)))),
+            "coordinator": _account_options(db, select(User).where(
+                User.id.not_in(_listed_as(workspace, "pending")))),
+            "add": _account_options(db, select(User).where(
+                User.id.not_in(_listed_as(workspace, "pending", "active")))),
         } if administrator else None,
     }, headers={"Cache-Control": "no-store"})
 
@@ -136,3 +162,36 @@ def remove_member(db: Session = Depends(get_db), workspace: Workspace = Depends(
         groups = ", ".join(f"„{name}”" for name in handed_over)
         notice += f" Grupy bez szkoleniowca przejął koordynator: {groups}."
     return _result(notice)
+
+
+@router.post("/{workspace_id}/invites")
+def create_invite(request: Request, db: Session = Depends(get_db), workspace: Workspace = Depends(managed),
+                  user: User = Depends(current_user)):
+    """The only time the link can be read: the database holds its hash."""
+    invite, token = invites.create_link(db, workspace, user)
+    audit.annotate(request, target=f"workspace {workspace.id}, invite {invite.id}")
+    base = config.PUBLIC_URL or str(request.base_url).rstrip("/")
+    return JSONResponse({"url": f"{base}/join/{token}", "expires": local(invite.expires_at)}, status_code=201,
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@router.post("/{workspace_id}/invites/{invite_id}/revoke")
+def revoke_invite(invite_id: int, db: Session = Depends(get_db), workspace: Workspace = Depends(managed)):
+    if not invites.revoke(db, workspace, invite_id):
+        raise HTTPException(404, "Nie ma takiego linku")
+    return _result("Link unieważniony. Prośby wysłane wcześniej czekają nadal na decyzję.")
+
+
+@router.post("/{workspace_id}/requests/{user_id}/approve")
+def approve_request(db: Session = Depends(get_db), workspace: Workspace = Depends(managed),
+                    applicant: User = Depends(get_applicant)):
+    _attempt(db, lambda: invites.approve(db, workspace, applicant))
+    return _result(f"Przyjęto do organizacji: {applicant.name}.")
+
+
+@router.post("/{workspace_id}/requests/{user_id}/reject")
+def reject_request(db: Session = Depends(get_db), workspace: Workspace = Depends(managed),
+                   applicant: User = Depends(get_applicant)):
+    name = applicant.name
+    _attempt(db, lambda: invites.reject(db, workspace, applicant))
+    return _result(f"Odrzucono prośbę: {name}.")

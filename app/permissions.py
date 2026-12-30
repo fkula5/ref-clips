@@ -331,7 +331,9 @@ def can_reopen_self_assessment(user, sa) -> bool:
 
 def can_view_notification(user, notification) -> bool:
     """Somebody else's notification is answered with 404, so its existence is not revealed."""
-    return can_view(user) and notification.recipient_id == user.id
+    if not (can_view(user) and notification.recipient_id == user.id):
+        return False
+    return notification.workspace is None or can_view_members(user, notification.workspace)
 
 
 def is_group_coach(user, group) -> bool:

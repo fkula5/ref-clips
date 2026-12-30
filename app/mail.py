@@ -67,6 +67,11 @@ def log_once(key: str, text: str) -> None:
         log.warning(text)
 
 
+def is_address(text: str) -> bool:
+    """Stricter than `accounts.valid_email`: one plain address, fit for a header."""
+    return bool(_ADDRESS.match(text))
+
+
 def smtp_problem() -> str | None:
     if not config.SMTP_HOST:
         return "REFCLIPS_SMTP_HOST is not set"

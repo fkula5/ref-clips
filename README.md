@@ -246,8 +246,48 @@ them on the server side (`auth.require(...)`); the interface only hides unavaila
 Security: passwords hashed with argon2; session in an `HttpOnly`, `SameSite=Lax` cookie
 (`Secure` via `REFCLIPS_COOKIE_SECURE`), valid for 30 days with renewal, only the token hash in the database;
 limit of 5 failed login attempts per 15 minutes, separately per account and per IP address (password reset below); a CSRF token
-in the `X-CSRF-Token` header of every state-changing request. Every page except login
-and setting a password requires logging in (pages redirect to `/login`, the API returns 401).
+in the `X-CSRF-Token` header of every state-changing request. Every page requires logging in (pages redirect to `/login`, the
+API returns 401) except login, password reset, setting a password, public clip links (`/s/…`), e-mail unsubscribe, and the two
+pages of invite links (`/join/…`, `/register/…`).
+
+### Invite links
+
+A coordinator, a coach of the workspace or an administrator creates a link under **Organizacja** → **Linki z zaproszeniem** and
+passes it on. One link serves many people, is valid for 7 days (`WORKSPACE_INVITE_DAYS`), can be revoked and is shown only once
+(the database holds its SHA-256 hash). It is the only way to get an account without an administrator:
+
+1. A signed-in user presses **Dołącz**. A visitor signs in first, or types an e-mail address.
+2. A new address gets `<REFCLIPS_PUBLIC_URL>/register/<token>` by mail (valid 24 hours, `REGISTRATION_HOURS`, single use), where
+   name and password are set; the account is created only then. An address with an account gets a mail that says to sign in and
+   open the invite link. The page answers both the same way. Without SMTP or `REFCLIPS_PUBLIC_URL` new accounts cannot be
+   requested (HTTP 503); joining with an account still works.
+3. Joining creates a pending membership with the referee role, which gives no access. The coordinator, a coach or an
+   administrator approves or rejects it on the workspace page; they get a notification.
+
+Revoking a link, or its expiry, also stops registrations that are not finished; waiting requests stay.
+
+Limits (constants in `app/config.py`, enforced in `app/invites.py`; counted in `password_reset_requests`, rows deleted after
+24 hours):
+
+| Limit | Value | Over it |
+|---|---|---|
+| mails per e-mail address | 1 per 5 minutes, 3 per hour, 6 per day | nothing is sent, the answer stays neutral |
+| account requests per IP address | 30 per 15 minutes (shared by a whole room behind one address) | HTTP 429 |
+| account requests per link | 40 per hour, 100 per day | HTTP 429 |
+| account requests across the whole app | 60 per hour, 150 per day | HTTP 429 |
+| opened invite and confirmation pages per IP address | 150 per 15 minutes | HTTP 429 |
+| sent account forms per IP address | 30 per 15 minutes | HTTP 429 |
+| requests to join per account | 5 per hour | HTTP 429 |
+| requests to join per link / per IP address | 100 per day / 30 per 15 minutes | HTTP 429 |
+| unusable `/join/…` and `/register/…` links per IP address | counted together with `/set-password`: 20 per 15 minutes | HTTP 429 |
+
+The limits per link and for the whole app count requests, not mails, so a 429 says nothing about accounts. They also mean that
+somebody who holds a valid link can use up the quota and delay other registrations for a while; revoking the link stops that.
+
+**Data kept about people.** A requested, unconfirmed registration holds the typed e-mail address until it is used, replaced or
+revoked, or the link's row is removed; expired ones are deleted by the worker in its hourly cleanup. The throttling table holds
+only hashes of addresses, plus IP addresses, for 24 hours. The activity log records the typed address of an account request
+(90 days), as it does for a password reset. A rejected request removes the membership, not the account.
 
 ### Password reset by e-mail
 
@@ -693,6 +733,7 @@ app/main.py            aplikacja FastAPI, dołączanie tras z wymogiem logowania
 app/auth.py            sesja, CSRF, zależność require(...) dla tras
 app/accounts.py        logowanie z limitem prób, sesje, zaproszenia, zarządzanie kontami
 app/password_reset.py reset hasła mailem: limity, wiadomość, wysyłka w tle
+app/invites.py         linki z zaproszeniem do organizacji: dołączanie, zakładanie konta, prośby; strony: app/routers/invites.py
 app/permissions.py     uprawnienia (czyste funkcje, jedno miejsce)
 app/create_admin.py    polecenie zakładające pierwszego administratora
 app/routers/           trasy: logowanie, panel admina, mecze, nagrania/odtwarzacz/notatki, klipy, ekran opisywania

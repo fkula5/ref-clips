@@ -34,6 +34,13 @@ LABELS: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/api/frontend/login"): ("auth.login_attempt", "Próba logowania"),
     ("POST", "/api/frontend/logout"): ("auth.logout", "Wylogowanie"),
     ("POST", "/unsubscribe/{token}"): ("settings.unsubscribe", "Wypisanie z powiadomień e-mail"),
+    ("POST", "/join/{token}"): ("workspace.join_request", "Prośba o dołączenie do organizacji"),
+    ("POST", "/join/{token}/email"): ("auth.registration_request", "Prośba o założenie konta z zaproszenia"),
+    ("POST", "/register/{token}"): ("auth.register", "Założenie konta z zaproszenia"),
+    ("POST", "/workspaces/{workspace_id}/invites"): ("workspace.invite_create", "Utworzenie linku z zaproszeniem"),
+    ("POST", "/workspaces/{workspace_id}/invites/{invite_id}/revoke"): ("workspace.invite_revoke", "Unieważnienie linku z zaproszeniem"),
+    ("POST", "/workspaces/{workspace_id}/requests/{user_id}/approve"): ("workspace.request_approve", "Zatwierdzenie prośby o dołączenie"),
+    ("POST", "/workspaces/{workspace_id}/requests/{user_id}/reject"): ("workspace.request_reject", "Odrzucenie prośby o dołączenie"),
     ("POST", "/admin/users"): ("user.invite", "Zaproszenie użytkownika"),
     ("POST", "/admin/users/{user_id}/roles"): ("user.roles", "Zmiana ról użytkownika"),
     ("POST", "/admin/users/{user_id}/active"): ("user.active", "Aktywacja lub dezaktywacja konta"),
@@ -175,14 +182,14 @@ TARGET_PARAMS = {
     "user_id": "user", "sheet_id": "sheet", "self_assessment_id": "self_assessment",
     "scoresheet_id": "scoresheet", "link_id": "share_link", "category_id": "category",
     "element_id": "sheet_element", "league_id": "league", "tag_id": "tag", "comment_id": "comment", "rating_id": "rating",
-    "mark_id": "mark", "rejection_id": "rejection",
+    "mark_id": "mark", "rejection_id": "rejection", "invite_id": "invite",
 }
 TARGET_NAMES = {
     "match": "mecz", "clip": "klip", "video": "nagranie", "set": "zestaw", "group": "grupa",
     "user": "użytkownik", "sheet": "arkusz", "self_assessment": "samoocena", "scoresheet": "protokół",
     "share_link": "link", "category": "kategoria", "sheet_element": "element arkusza", "league": "liga", "tag": "tag",
     "comment": "komentarz", "rating": "ocena", "mark": "znacznik", "rejection": "wpis",
-    "workspace": "organizacja", "email": "e-mail",
+    "workspace": "organizacja", "email": "e-mail", "invite": "zaproszenie",
 }
 _CREATED = re.compile(r"^/(matches|clips|videos|sets|groups|sheets|self-assessments)/(\d+)(?:[/?#]|$)")
 _CREATED_KIND = {"matches": "match", "clips": "clip", "videos": "video", "sets": "set", "groups": "group",

@@ -17,7 +17,7 @@ EXPECTED_TABLES = {
     "training_groups", "group_members", "training_sets", "training_set_clips", "training_set_groups",
     "match_scoresheets", "email_preferences", "self_assessments", "self_assessment_clips", "leagues",
     "password_reset_requests", "audit_events", "tags", "clip_tags",
-    "workspaces", "workspace_members", "workspace_member_roles",
+    "workspaces", "workspace_members", "workspace_member_roles", "workspace_invites", "workspace_registrations",
 }
 
 
@@ -504,7 +504,7 @@ def test_password_reset_requests_migration_creates_the_table_with_indexes_and_do
     command.upgrade(cfg, "head")
     inspector = inspect(create_engine(url))
     assert {c["name"] for c in inspector.get_columns("password_reset_requests")} == {
-        "id", "kind", "email_key", "ip", "mailed", "requested_at"}
+        "id", "kind", "email_key", "ip", "mailed", "requested_at", "invite_id"}
     assert {tuple(i["column_names"]) for i in inspector.get_indexes("password_reset_requests")} == {
         ("email_key",), ("ip",), ("requested_at",)}
     with engine.begin() as conn:
@@ -737,7 +737,6 @@ def test_workspaces_migration_keeps_all_data_and_fills_the_default_workspace(tmp
         for table in WORKSPACE_SCOPED:
             expected = {None} if table == "sessions" else {1}
             assert set(conn.execute(text(f"SELECT workspace_id FROM {table}")).scalars()) == expected, table
-        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
 
     command.downgrade(cfg, "mvp0019")
     engine = create_engine(url)
@@ -747,6 +746,7 @@ def test_workspaces_migration_keeps_all_data_and_fills_the_default_workspace(tmp
     command.upgrade(cfg, "head")
     with create_engine(url).connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM workspace_members")).scalar() == 5
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
 
 
 # What an installation between stages 1 and 4 can hold on top of the data above: rows that the mirroring missed, and
@@ -823,3 +823,50 @@ def test_member_roles_downgrade_does_not_turn_a_pending_role_into_a_global_one(t
     command.downgrade(cfg, "mvp0020")
     with create_engine(url).connect() as conn:
         assert conn.exec_driver_sql("SELECT * FROM user_roles").all() == []
+
+
+def test_invites_migration_is_additive_and_the_downgrade_drops_what_older_code_cannot_handle(tmp_path,
+                                                                                             foreign_keys_on):
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "mvp0019")
+    with create_engine(url).begin() as conn:
+        for statement in BEFORE_WORKSPACES:
+            conn.exec_driver_sql(statement)
+    command.upgrade(cfg, "mvp0021")
+    old_schema, old_rows = _schema_and_rows(create_engine(url))
+    columns = {table: [c[0] for c in sorted(info["columns"])] for table, info in old_schema.items()}
+    old_schema, old_rows = _schema_and_rows(create_engine(url), columns)
+
+    command.upgrade(cfg, "head")
+    _schema, rows = _schema_and_rows(create_engine(url), columns)
+    assert {table: rows[table] for table in old_rows} == old_rows
+    assert set(rows) - set(old_rows) == {"workspace_invites", "workspace_registrations"}
+    with create_engine(url).connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+
+    with create_engine(url).begin() as conn:
+        for statement in (
+                "INSERT INTO users (id, email, name, is_active) VALUES (9, 'new@b.pl', 'New', 1)",
+                "INSERT INTO workspace_members (workspace_id, user_id, status) VALUES (1, 9, 'pending')",
+                "INSERT INTO workspace_member_roles VALUES (1, 9, 'referee')",
+                "INSERT INTO workspace_invites (id, workspace_id, token_hash, expires_at) "
+                "VALUES (1, 1, 'i', '2030-01-01')",
+                "INSERT INTO workspace_registrations (invite_id, email, token_hash, expires_at) "
+                "VALUES (1, 'x@b.pl', 'r', '2030-01-01')",
+                "INSERT INTO notifications (recipient_id, kind, actor_id, workspace_id) VALUES (1, 'join_request', 9, 1)",
+                "INSERT INTO password_reset_requests (kind, email_key, ip, mailed, requested_at, invite_id) "
+                "VALUES ('join_mail', 'k', 'ip', 1, '2030-01-01', 1)"):
+            conn.exec_driver_sql(statement)
+
+    command.downgrade(cfg, "mvp0021")
+    schema, rows = _schema_and_rows(create_engine(url), columns)
+    assert schema == old_schema
+    added_account = {"users"}  # the account stays, only its request goes
+    assert {table for table in rows if rows[table] != old_rows[table]} == added_account
+    with create_engine(url).connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA foreign_key_check").all() == []
+    command.upgrade(cfg, "head")
+    with create_engine(url).connect() as conn:
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []

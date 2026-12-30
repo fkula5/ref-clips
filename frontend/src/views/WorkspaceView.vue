@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import ConfirmAction from '../components/common/ConfirmAction.vue'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import MetaRow from '../components/common/MetaRow.vue'
+import InviteLinks from '../components/workspaces/InviteLinks.vue'
 import { useResource } from '../composables/useResource'
 import { useSession } from '../composables/useSession'
 import type { SelectOption } from '../types/api'
@@ -16,8 +17,12 @@ interface Member {
 interface Page {
   id: number; name: string; coordinator: { id: number; name: string } | null; items: Member[]
   accounts: { coordinator: SelectOption[]; add: SelectOption[] } | null
+  requests: Applicant[]
+  invites: { id: number; created: string; expires: string; creator: string | null }[]
+  invite_days: number
 }
-type Pending = { kind: 'remove' | 'coach'; member: Member }
+interface Applicant { id: number; name: string; email: string; active: boolean; date: string }
+type Pending = { kind: 'remove' | 'coach'; member: Member } | { kind: 'reject'; member: Applicant }
 
 const route = useRoute()
 const session = useSession()
@@ -46,15 +51,27 @@ async function add() {
   if (added.value && await change('/members', { user_id: added.value })) added.value = null
 }
 
-function ask(kind: Pending['kind'], member: Member) {
+function ask(kind: 'remove' | 'coach', member: Member) {
   pending.value = { kind, member }
+  confirmation.value = true
+}
+
+function askReject(member: Applicant) {
+  pending.value = { kind: 'reject', member }
   confirmation.value = true
 }
 
 function confirm() {
   if (!pending.value) return
   const { kind, member } = pending.value
-  void (kind === 'remove' ? change(`/members/${member.id}/remove`) : change(`/members/${member.id}/coach`, { active: '0' }))
+  if (kind === 'reject') void change(`/requests/${member.id}/reject`)
+  else void (kind === 'remove' ? change(`/members/${member.id}/remove`) : change(`/members/${member.id}/coach`, { active: '0' }))
+}
+
+const dialogs = {
+  remove: { title: 'Usunąć z organizacji?', label: 'Usuń', message: (name: string) => `${name} straci dostęp do tej organizacji i zniknie z jej grup szkoleniowych. Niedokończone wgrywania zostaną przerwane. Mecze, klipy, oceny i arkusze zostaną.` },
+  coach: { title: 'Odebrać rolę szkoleniowca?', label: 'Odbierz', message: (name: string) => `${name} straci uprawnienia szkoleniowca w tej organizacji, także do prowadzenia grup.` },
+  reject: { title: 'Odrzucić prośbę?', label: 'Odrzuć', message: (name: string) => `${name} nie dołączy do tej organizacji. Konto zostaje.` },
 }
 
 function labels(member: Member) {
@@ -93,6 +110,23 @@ function labels(member: Member) {
           </q-form>
         </q-card-section>
       </q-card>
+      <section v-if="data.requests.length" aria-label="Prośby o dołączenie" class="q-mb-lg">
+        <h2 class="text-h6">Prośby o dołączenie ({{ data.requests.length }})</h2>
+        <p class="muted">Imię i nazwisko wpisuje sama osoba, więc przed zatwierdzeniem sprawdź adres e-mail.</p>
+        <q-list bordered separator class="surface-panel rounded-borders">
+          <q-item v-for="applicant in data.requests" :key="applicant.id">
+            <q-item-section>
+              <q-item-label class="text-weight-medium">{{ applicant.name }}</q-item-label>
+              <q-item-label caption><MetaRow :items="[applicant.email, applicant.date, !applicant.active && 'Konto nieaktywne']" /></q-item-label>
+              <div class="row q-gutter-xs q-mt-sm">
+                <q-btn v-if="applicant.active" flat dense no-caps color="primary" label="Zatwierdź" :disable="saving" @click="change(`/requests/${applicant.id}/approve`)" />
+                <q-btn flat dense no-caps color="negative" label="Odrzuć" :disable="saving" @click="askReject(applicant)" />
+              </div>
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </section>
+      <InviteLinks :key="data.id" :workspace-id="data.id" :links="data.invites" :days="data.invite_days" @saved="refresh" />
       <h2 class="text-h6">Osoby ({{ data.items.length }})</h2>
       <p v-if="!data.items.length" class="muted">W tej organizacji nie ma jeszcze nikogo.</p>
       <q-list v-else bordered separator class="surface-panel rounded-borders">
@@ -114,11 +148,8 @@ function labels(member: Member) {
     </template>
     <ConfirmAction
       v-if="pending" v-model="confirmation" :busy="saving"
-      :title="pending.kind === 'remove' ? 'Usunąć z organizacji?' : 'Odebrać rolę szkoleniowca?'"
-      :message="pending.kind === 'remove'
-        ? `${pending.member.name} straci dostęp do tej organizacji i zniknie z jej grup szkoleniowych. Niedokończone wgrywania zostaną przerwane. Mecze, klipy, oceny i arkusze zostaną.`
-        : `${pending.member.name} straci uprawnienia szkoleniowca w tej organizacji, także do prowadzenia grup.`"
-      :label="pending.kind === 'remove' ? 'Usuń' : 'Odbierz'" @confirm="confirm"
+      :title="dialogs[pending.kind].title" :message="dialogs[pending.kind].message(pending.member.name)"
+      :label="dialogs[pending.kind].label" @confirm="confirm"
     />
   </q-page>
 </template>

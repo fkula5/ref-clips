@@ -199,7 +199,8 @@ def update_roles(db: Session, user: User, roles, *, workspace_id: int) -> None:
     if user.is_admin and "admin" not in wanted and user.is_active \
             and _active_admins_except(db, user.id) == 0:
         raise AccountError("Musi zostać co najmniej jeden aktywny administrator.")
-    if user.membership(workspace_id) is not None:
+    member = user.membership(workspace_id)
+    if member is not None and member.status == "active":
         user.set_member_roles(workspace_id, wanted)
     elif wanted - {"admin"}:
         raise AccountError("To konto nie należy do tej organizacji, więc nie można nadać mu w niej roli "

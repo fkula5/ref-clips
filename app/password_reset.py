@@ -54,11 +54,11 @@ def email_key(email: str) -> str:
     return security.hash_token(email)
 
 
-def _count(db: Session, *conditions) -> int:
+def count_requests(db: Session, *conditions) -> int:
     return db.scalar(select(func.count()).select_from(PasswordResetRequest).where(*conditions)) or 0
 
 
-def _prune(db: Session, now) -> None:
+def prune_requests(db: Session, now) -> None:
     db.execute(delete(PasswordResetRequest).where(
         PasswordResetRequest.requested_at < now - timedelta(hours=config.RESET_KEEP_HOURS)))
 
@@ -72,19 +72,19 @@ def request_reset(db: Session, email: str, ip: str) -> PendingMail | None:
     key = email_key(email)
     reset = PasswordResetRequest.kind == "reset"
     with _lock:
-        _prune(db, now)
-        if _count(db, reset, PasswordResetRequest.ip == ip, PasswordResetRequest.requested_at
+        prune_requests(db, now)
+        if count_requests(db, reset, PasswordResetRequest.ip == ip, PasswordResetRequest.requested_at
                   >= now - timedelta(minutes=config.RESET_IP_WINDOW_MINUTES)) >= config.RESET_IP_MAX_REQUESTS:
             db.commit()  # keeps the pruning only
             raise ResetThrottled
         user = db.scalar(select(User).where(User.email == email))
         mailed = (reset, PasswordResetRequest.mailed.is_(True))
         hour_ago = now - timedelta(hours=1)
-        recent = _count(db, *mailed, PasswordResetRequest.email_key == key, PasswordResetRequest.requested_at
+        recent = count_requests(db, *mailed, PasswordResetRequest.email_key == key, PasswordResetRequest.requested_at
                         >= now - timedelta(minutes=config.RESET_EMAIL_COOLDOWN_MINUTES))
-        hourly = _count(db, *mailed, PasswordResetRequest.email_key == key,
+        hourly = count_requests(db, *mailed, PasswordResetRequest.email_key == key,
                         PasswordResetRequest.requested_at >= hour_ago)
-        total = _count(db, *mailed, PasswordResetRequest.requested_at >= hour_ago)
+        total = count_requests(db, *mailed, PasswordResetRequest.requested_at >= hour_ago)
         if total >= config.RESET_GLOBAL_MAX_PER_HOUR:
             mail.log_once(f"reset-global-{int(now.replace(tzinfo=UTC).timestamp() // 3600)}",
                           f"Password reset: {config.RESET_GLOBAL_MAX_PER_HOUR} mails in the last hour, "
@@ -107,20 +107,25 @@ def request_reset(db: Session, email: str, ip: str) -> PendingMail | None:
     return PendingMail(sender, user.name, user.email, f"{base}/set-password/{token}")
 
 
-def build_message(pending: PendingMail) -> EmailMessage:
-    context = {"name": pending.name, "link": pending.link, "minutes": config.PASSWORD_RESET_MINUTES}
+def compose(name: str, email: str, subject: str, template: str, context: dict) -> EmailMessage:
+    """A transactional mail from the templates `<template>.txt` and `.html`."""
     message = EmailMessage()
     sender_domain = config.MAIL_FROM.rsplit("@", 1)[-1] if "@" in config.MAIL_FROM else "localhost"
     message["From"] = Address(config.MAIL_FROM_NAME, addr_spec=config.MAIL_FROM or f"ref-clips@{sender_domain}")
-    message["To"] = Address(pending.name, addr_spec=pending.email)
-    message["Subject"] = "ref-clips — ustawienie nowego hasła"
+    message["To"] = Address(name, addr_spec=email)
+    message["Subject"] = subject
     message["Date"] = format_datetime(utcnow().replace(tzinfo=UTC))
     message["Message-ID"] = make_msgid(domain=sender_domain)
     message["Auto-Submitted"] = "auto-generated"
-    message.set_content(_env.get_template("reset.txt").render(**context), cte="quoted-printable")
-    message.add_alternative(_env.get_template("reset.html").render(**context), subtype="html",
+    message.set_content(_env.get_template(f"{template}.txt").render(**context), cte="quoted-printable")
+    message.add_alternative(_env.get_template(f"{template}.html").render(**context), subtype="html",
                             cte="quoted-printable")
     return message
+
+
+def build_message(pending: PendingMail) -> EmailMessage:
+    context = {"name": pending.name, "link": pending.link, "minutes": config.PASSWORD_RESET_MINUTES}
+    return compose(pending.name, pending.email, "ref-clips — ustawienie nowego hasła", "reset", context)
 
 
 def deliver(pending: PendingMail) -> None:
@@ -136,12 +141,12 @@ def deliver(pending: PendingMail) -> None:
 def token_throttled(db: Session, ip: str) -> bool:
     """Too many unusable /set-password links from this address lately."""
     since = utcnow() - timedelta(minutes=config.TOKEN_MISS_WINDOW_MINUTES)
-    return _count(db, PasswordResetRequest.kind == "token_miss", PasswordResetRequest.ip == ip,
+    return count_requests(db, PasswordResetRequest.kind == "token_miss", PasswordResetRequest.ip == ip,
                   PasswordResetRequest.requested_at >= since) >= config.TOKEN_MISS_MAX
 
 
 def note_token_miss(db: Session, ip: str) -> None:
     now = utcnow()
-    _prune(db, now)
+    prune_requests(db, now)
     db.add(PasswordResetRequest(kind="token_miss", ip=ip, requested_at=now))
     db.commit()

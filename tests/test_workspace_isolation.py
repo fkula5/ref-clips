@@ -29,7 +29,7 @@ from starlette.exceptions import HTTPException
 from starlette.routing import Mount
 from starlette.websockets import WebSocketDisconnect
 
-from app import config, self_assessment_pdf, self_assessments, share, sheets, watch
+from app import config, invites, self_assessment_pdf, self_assessments, share, sheets, watch
 from app.auth import PROTECTED
 from app.main import app, http_error
 from app.models import (DEFAULT_WORKSPACE_ID, Clip, Comment, GroupMember, Match, MatchScoresheet, Notification, Rating,
@@ -85,6 +85,7 @@ TOKEN = "public: the secret token in the URL is the proof"
 ACCOUNTS = "accounts are global and managed by global administrators only"
 DICTIONARY = "dictionary shared by all workspaces"
 ADMIN_ONLY = "global administrators only, who reach every workspace"
+INVITE = "invite links: the token is the proof; the page shows the workspace name and joining only asks (test_invites)"
 
 ALLOWED: dict[tuple[str, str], str] = {
     **{(method, path): PUBLIC_LINK for method, path in (
@@ -95,6 +96,9 @@ ALLOWED: dict[tuple[str, str], str] = {
     **{(method, path): TOKEN for method, path in (
         ("GET", "/set-password/{token}"), ("POST", "/set-password/{token}"), ("GET", "/unsubscribe/{token}"),
         ("HEAD", "/unsubscribe/{token}"), ("POST", "/unsubscribe/{token}"))},
+    **{(method, path): INVITE for method, path in (
+        ("GET", "/join/{token}"), ("POST", "/join/{token}"), ("POST", "/join/{token}/email"),
+        ("GET", "/register/{token}"), ("POST", "/register/{token}"))},
     ("GET", "/referees/{user_id}"): "an account, not a workspace object: see test_workspace_lists",
     ("POST", "/admin/users/{user_id}/roles"): ACCOUNTS,
     ("POST", "/admin/users/{user_id}/active"): ACCOUNTS,
@@ -256,6 +260,15 @@ def build_world(db, workspace_id: int, tag: str) -> SimpleNamespace:
     storage.open_update(f"uploads/tus-{loose.id}.part").close()
 
     room = watch.registry.create(video.id, video.duration, owner.id, owner.name)
+
+    applicant = make_user(db, [], email=f"applicant-{tag}@example.com", name=f"Applicant {tag.upper()}")
+    applicant.member_rows = []
+    db.commit()
+    invite, _token = invites.create_link(db, db.get(Workspace, workspace_id), owner)
+    invites.join(db, applicant, invite, "10.0.0.1")
+    join_note = db.scalar(select(Notification).where(
+        Notification.kind == "join_request", Notification.recipient_id == owner.id,
+        Notification.workspace_id == workspace_id))
     ids = {
         "match": match.id, "video": video.id, "mark": video.marks[1].id, "clip": clip.id,
         "standalone_clip": standalone.id, "clip_comment": comments[0].id, "match_comment": comments[1].id,
@@ -266,8 +279,9 @@ def build_world(db, workspace_id: int, tag: str) -> SimpleNamespace:
         "link": clip_link.id, "video_link": video_link.id, "upload": upload.id, "loose_upload": loose.id,
         "room": room.id, "mate": mate.id, "colleague": colleague.id, "newcomer": newcomer.id,
         "official": cc, "category": category_named(db, "kroki"), "owner": owner.id, "workspace": workspace_id,
+        "applicant": applicant.id, "invite": invite.id, "join_note": join_note.id,
     }
-    return SimpleNamespace(owner=owner, ids=ids, match=match, video=video, clip=clip,
+    return SimpleNamespace(owner=owner, applicant=applicant, ids=ids, match=match, video=video, clip=clip,
                            workspace_id=workspace_id)
 
 
@@ -308,7 +322,7 @@ PARAM_IDS = {
     "match_id": "match", "video_id": "video", "clip_id": "clip", "mark_id": "mark", "set_id": "set",
     "group_id": "group", "sheet_id": "sheet", "self_assessment_id": "assessment", "scoresheet_id": "scoresheet",
     "link_id": "link", "notification_id": "rating_note", "upload_id": "upload", "room_id": "room",
-    "rating_id": "rating", "user_id": "mate", "workspace_id": "workspace",
+    "rating_id": "rating", "user_id": "mate", "workspace_id": "workspace", "invite_id": "invite",
 }
 
 
@@ -428,10 +442,12 @@ CASES: dict[tuple[str, str], list[Case]] = {
 
     ("POST", "/notifications/{notification_id}/read"): [
         Case(204), Case(204, "group", {"notification_id": "group_note"}),
-        Case(204, "self-assessment", {"notification_id": "assessment_note"})],
+        Case(204, "self-assessment", {"notification_id": "assessment_note"}),
+        Case(204, "join-request", {"notification_id": "join_note"})],
     ("POST", "/notifications/{notification_id}/open"): [
         Case(), Case(name="group", use={"notification_id": "group_note"}),
-        Case(name="self-assessment", use={"notification_id": "assessment_note"})],
+        Case(name="self-assessment", use={"notification_id": "assessment_note"}),
+        Case(name="join-request", use={"notification_id": "join_note"})],
 
     ("POST", "/uploads/"): [Case(201, hidden=400, body=lambda ids: {"headers": {
         **TUS, "Upload-Length": "10", "Upload-Metadata": tus_metadata(filename="a.mp4", match_id=ids["match"])}})],
@@ -482,6 +498,10 @@ CASES: dict[tuple[str, str], list[Case]] = {
     ("POST", "/workspaces/{workspace_id}/members/{user_id}/coach"): [Case(403, body=data(active="1"))],
     ("POST", "/workspaces/{workspace_id}/members/{user_id}/referee"): [Case(body=data(active="0"))],
     ("POST", "/workspaces/{workspace_id}/members/{user_id}/remove"): [Case()],
+    ("POST", "/workspaces/{workspace_id}/invites"): [Case(201)],
+    ("POST", "/workspaces/{workspace_id}/invites/{invite_id}/revoke"): [Case()],
+    ("POST", "/workspaces/{workspace_id}/requests/{user_id}/approve"): [Case(use={"user_id": "applicant"})],
+    ("POST", "/workspaces/{workspace_id}/requests/{user_id}/reject"): [Case(use={"user_id": "applicant"})],
 
     ("GET", "/clips/export.zip"): [
         Case(name=name, body=lambda ids, name=name, key=key: {"params": {name: ids[key]}})
@@ -530,6 +550,12 @@ def test_a_foreign_object_looks_missing(worlds, key, case):
         assert absent.status_code == case.hidden, absent.text
 
     assert_hidden(stranger)
+    # A pending member of that very workspace gets no further; without any role some routes refuse before looking.
+    applicant = Caller(db, theirs.applicant)
+    absent = _call(applicant, method, path, case, _missing(theirs.ids))
+    found = _call(applicant, method, path, case, theirs.ids)
+    assert (found.status_code, found.content) == (absent.status_code, absent.content), found.text
+    assert found.status_code in (case.hidden, 403), found.text
     join(db, theirs.owner, DEFAULT_WORKSPACE_ID)
     assert_hidden(owner)
     join(db, theirs.owner, theirs.workspace_id)
@@ -650,7 +676,10 @@ def test_a_child_cannot_be_reached_through_my_own_parent(worlds):
             ("POST", f"/clips/{mine['clip']}/comments/{theirs['clip_comment']}/delete"),
             ("POST", f"/matches/{mine['match']}/comments/{theirs['match_comment']}/delete"),
             ("POST", f"/clips/{mine['clip']}/ratings/{theirs['rating']}/delete"),
-            ("GET", f"/matches/{mine['match']}/scoresheets/{theirs['scoresheet']}/file")):
+            ("GET", f"/matches/{mine['match']}/scoresheets/{theirs['scoresheet']}/file"),
+            ("POST", f"/workspaces/{mine['workspace']}/invites/{theirs['invite']}/revoke"),
+            ("POST", f"/workspaces/{mine['workspace']}/requests/{theirs['applicant']}/approve"),
+            ("POST", f"/workspaces/{mine['workspace']}/requests/{theirs['applicant']}/reject")):
         assert client.request(method, url).status_code == 404, url
     described = client.get(f"/matches/{mine['match']}/describe", params={"clip": theirs["clip"]})
     assert described.json()["current"]["id"] != theirs["clip"]

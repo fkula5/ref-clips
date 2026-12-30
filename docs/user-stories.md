@@ -13,7 +13,7 @@ A user may hold several roles. Administrator is a role of the whole application;
 | Referee | „sędzia” | An account with the referee role | Adds matches they referee, uploads and describes their recordings and clips, fills in self-assessments, sees own profile |
 | Coach | „szkoleniowiec” | An account with the coach role | Rates clips, fills in assessment sheets, runs training groups and sets, adds clips without a match |
 | Admin | „administrator” | An account with the admin role | Manages accounts and roles, retention and disk, activity and audit log, the shared dictionaries; may delete any match, recording, clip, rating, comment or sheet (see the stories for the exact rules) |
-| Visitor | — | Anyone with a public link, no account | Opens a shared clip or recording at `/s/…`; cannot see anything else |
+| Visitor | — | Anyone with a public link, no account | Opens a shared clip or recording at `/s/…`; with an invite link can create an account (WS-04); cannot see anything else |
 
 Terms used in the stories:
 
@@ -65,9 +65,9 @@ As a signed-in user, I log out, so that nobody else can use my session on a shar
 ### ACC-06 Public pages need no login
 As a visitor without an account, I can open only the pages that do not need one, so that the rest of the app stays closed to me.
 
-- Public pages: sign-in, password reset, set-password link, public share links (`/s/…`), e-mail unsubscribe, and the connection-error page.
+- Public pages: sign-in, password reset, set-password link, public share links (`/s/…`), e-mail unsubscribe, invite link (`/join/…`), account confirmation link (`/register/…`), and the connection-error page.
 - Any other address sends a signed-out visitor to the login page.
-- A set-password link shows the name and e-mail of its account (see ACC-03). A share link shows no account data.
+- A set-password link shows the name and e-mail of its account (see ACC-03). A share link shows no account data. An invite link shows the name of its workspace only; a confirmation link shows the e-mail address it was sent to and the workspace name.
 
 ## 2. Matches
 
@@ -653,7 +653,7 @@ As a referee, I open „Mój profil” from the menu, so that I see my own numbe
 As a signed-in user, I see what happened to my work, so that I can react.
 
 - The bell shows the unread count („Powiadomienia: N nowe/nowych”). The page „Powiadomienia” lists 50 per page.
-- Each item shows its kind (for example „nowa ocena klipu”, „komentarz do klipu”, „opublikowany arkusz oceny”, „dodano Cię do grupy”, „wysłana samoocena”), the person who acted (or „Ktoś”), the context, the moment and the verdict where it applies.
+- Each item shows its kind (for example „nowa ocena klipu”, „komentarz do klipu”, „opublikowany arkusz oceny”, „dodano Cię do grupy”, „wysłana samoocena”, „prośba o dołączenie do organizacji”), the person who acted (or „Ktoś”), the context, the moment and the verdict where it applies.
 - „Oznacz wszystkie jako przeczytane” marks all as read.
 
 ### NTF-02 Open a notification
@@ -672,6 +672,7 @@ As a user, I am notified when someone reacts to my work, so that I do not miss i
 - A published sheet: the crew members who may see the sheet.
 - A submitted self-assessment: the coaches of the groups the author belongs to as a referee.
 - Being added to a group: the added person.
+- A new request to join a workspace: its coordinator, its coaches and the admins. It disappears once the request is decided, and there is no e-mail for it.
 - Nobody is notified about their own action.
 
 ### NTF-04 Notifications expire
@@ -789,7 +790,7 @@ As an admin, I look up who did what and when, so that I can investigate a proble
 
 ## 19. Workspaces („Organizacje”)
 
-A workspace is an access boundary: its matches, clips, sheets, self-assessments, training sets and groups are visible to its members and to administrators only. The design and the stories that are still to come (invites, archiving) are in [workspaces.md](workspaces.md).
+A workspace is an access boundary: its matches, clips, sheets, self-assessments, training sets and groups are visible to its members and to administrators only. The design and the story that is still to come (archiving) are in [workspaces.md](workspaces.md).
 
 ### WS-01 Create a workspace
 As an admin, I create a workspace, so that a group of people can work in its own space.
@@ -803,7 +804,32 @@ As an admin, I name the coordinator and add existing accounts, so that the works
 
 - On the workspace page the admin picks „Konto koordynatora” from the active accounts and saves it. The account becomes a member. A workspace has one coordinator.
 - The previous coordinator stays a member and keeps only the roles given to them explicitly.
-- „Dodaj istniejące konto” adds an active account as a referee. New people are still created under „Użytkownicy” (ADM-02); invite links do not exist yet.
+- „Dodaj istniejące konto” adds an active account as a referee. New people join through an invite link (WS-03, WS-04) or are created under „Użytkownicy” (ADM-02).
+- An account that is waiting for approval is not offered there: its request is approved or rejected instead.
+
+### WS-03 Create an invite link
+As a coordinator or coach, I create an invite link to my workspace, so that many people can ask to join with one link.
+
+- „Organizacja” → „Linki z zaproszeniem” → „Utwórz link”. Admins can do the same for any workspace.
+- The link is shown once, with a copy button. Only a hash of it is stored, so it cannot be read again; a lost link is revoked and replaced.
+- One link serves many people and is valid for 7 days. A workspace can have several links at once.
+- The list shows the valid links with their expiry, creation time and author. „Unieważnij” asks for confirmation.
+- A revoked or expired link admits nobody new, including people who asked for a confirmation e-mail and have not used it yet. Requests already waiting stay.
+- The app does not send the link itself; the coach passes it on.
+
+### WS-04 Join through an invite link
+As an invited person, I join a workspace through the link, so that I can work in it after approval.
+
+- The page „Zaproszenie” shows the name of the workspace.
+- A signed-in user presses „Dołącz”. Someone with an account can sign in on the same page first.
+- Someone without an account types only an e-mail address („Nie mam konta” → „Wyślij link”). The answer is the same for every address: „Wysłaliśmy wiadomość z dalszymi krokami…”.
+- A new address gets a link to „Załóż konto”, where the person types name and password (10 to 256 characters). The link works once and for 24 hours; asking again replaces it. No account exists before that.
+- An address that already has an account gets a mail saying to sign in and open the invite link; the mail contains no link. A deactivated account gets no mail.
+- Joining gives a pending membership with the referee role. Until approval the person sees only the workspace name and that the request is waiting („Czekasz na zatwierdzenie”): no content, no member list, no notifications or e-mail summary of that workspace, and nobody can pick them in forms there.
+- The coordinator, coaches and admins see the waiting requests with name and e-mail address on the workspace page and get a notification. „Zatwierdź” makes the person an active member; „Odrzuć” asks for confirmation and removes the request. The account itself stays, and may ask again while a link is valid. No mail is sent about the decision.
+- An active member who opens the link keeps their roles. A deactivated account cannot join or be approved.
+- A pending membership can only be approved or rejected: adding the account, naming it coordinator or editing its roles does not activate it.
+- Asking is limited per address, per link, per client address and for the whole app; over a limit the page says to try later (the per-address limit is silent).
 
 ### WS-05 Appoint coaches and manage members
 As a coordinator or coach, I manage the members of my workspace, so that trusted people have the right roles.
@@ -811,6 +837,7 @@ As a coordinator or coach, I manage the members of my workspace, so that trusted
 - „Organizacja” in the menu (coordinator, coaches, admins) lists the members of the current workspace with their roles. Only admins see e-mail addresses there.
 - The coordinator and admins appoint coaches („Mianuj szkoleniowcem”) and take the role away.
 - The coordinator, coaches and admins give and take the referee role. A coach cannot change the coordinator.
+- They also decide about requests to join and manage invite links (WS-03, WS-04).
 - „Usuń z organizacji” asks for confirmation. A coach can remove members who are neither coaches nor the coordinator; the coordinator can remove everyone but themself; only an admin can remove the coordinator.
 - Coordinators and coaches see no account outside their workspace.
 - A removed member loses access at once, their selected workspace is forgotten and they leave its training groups. A group left without a coach passes to the coordinator, if there is one. Their unfinished uploads there are discarded. Matches, crew slots, clips, ratings, sheets, self-assessments and public share links stay.
@@ -820,7 +847,7 @@ As a member, I see only the content of the current workspace, so that other work
 
 - Lists, filters and pickers show the current workspace. Notifications and the e-mail summary cover every workspace of the member.
 - Content of a workspace the user is not a member of answers as if it did not exist.
-- An account without any workspace can sign in and sees only the notice „Brak organizacji”.
+- An account without any workspace can sign in and sees only the notice „Brak organizacji”, or „Czekasz na zatwierdzenie” while a request to join is waiting (WS-04).
 
 ### WS-07 Switch between workspaces
 As a member of several workspaces, I switch between them, so that I can work in each one.

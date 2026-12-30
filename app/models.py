@@ -32,7 +32,7 @@ NOTIFICATION_KINDS = {
     "rating": "nowa ocena klipu", "rating_changed": "zmieniona ocena klipu",
     "clip_comment": "komentarz do klipu", "match_comment": "komentarz do meczu",
     "sheet_published": "opublikowany arkusz oceny", "group_added": "dodano Cię do grupy",
-    "self_assessment": "wysłana samoocena",
+    "self_assessment": "wysłana samoocena", "join_request": "prośba o dołączenie do organizacji",
 }
 GROUP_ROLES = {"coach": "szkoleniowiec", "referee": "sędzia"}
 DEFAULT_WORKSPACE_ID = 1
@@ -166,6 +166,38 @@ class WorkspaceMemberRole(Base):
     role: Mapped[str] = mapped_column(String(20), primary_key=True)
 
 
+class WorkspaceInvite(Base):
+    """A link many people can join with. Only the hash of its token is stored."""
+    __tablename__ = "workspace_invites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    workspace: Mapped[Workspace] = relationship()
+    creator: Mapped[User | None] = relationship()
+
+
+class WorkspaceRegistration(Base):
+    """An address waiting to be confirmed before an account is created for it. The row is deleted when it is used,
+    replaced, revoked or has expired, so the address of somebody without an account is not kept.
+    """
+    __tablename__ = "workspace_registrations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    invite_id: Mapped[int] = mapped_column(ForeignKey("workspace_invites.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(String(255), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+    invite: Mapped[WorkspaceInvite] = relationship()
+
+
 # The migration inserts this row itself; this covers databases built with create_all.
 @event.listens_for(Workspace.__table__, "after_create")
 def _create_default_workspace(table, connection, **_kwargs) -> None:
@@ -213,9 +245,11 @@ class LoginAttempt(Base):
 
 
 class PasswordResetRequest(Base):
-    """Throttling state of the public password-reset flow. kind "reset": a valid request on
-    /forgot-password (`mailed` says whether a mail was queued; `email_key` is a hash, never the address);
-    kind "token_miss": an unusable link opened on /set-password (no e-mail key)."""
+    """Throttling state of the public flows. `email_key` is a hash, never the address; `mailed` says whether a mail
+    was queued. Kinds: "reset" (/forgot-password), "token_miss" (an unusable link with a token), and of invite links
+    "join_view" (a page opened), "join_mail" (a registration mail asked for), "register" (the form that creates the
+    account) and "join" (a signed-in account asking to join).
+    """
     __tablename__ = "password_reset_requests"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -224,6 +258,7 @@ class PasswordResetRequest(Base):
     ip: Mapped[str] = mapped_column(String(64), index=True)
     mailed: Mapped[bool] = mapped_column(Boolean, default=False)
     requested_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    invite_id: Mapped[int | None] = mapped_column(Integer)  # no foreign key: the counter outlives the link
 
 
 class Match(Base):
@@ -801,8 +836,8 @@ class ShareLinkClip(Base):
 class Notification(Base):
     """Created in the transaction of the event. Deleting the target match, clip, sheet or group deletes its
     notifications (a link to it would lead nowhere); deleting a comment or rating leaves them. `match_id`
-    is set for every kind except `group_added` (which sets `group_id`) and the self-assessment of a match that
-    is not in the system, `clip_id` for clip kinds,
+    is set for every kind except `group_added` (which sets `group_id`), `join_request` (which sets `workspace_id`; the
+    actor is the person asking) and the self-assessment of a match that is not in the system, `clip_id` for clip kinds,
     `sheet_id` for sheets, `verdict` for ratings.
     """
     __tablename__ = "notifications"
@@ -822,6 +857,7 @@ class Notification(Base):
     self_assessment_id: Mapped[int | None] = mapped_column(
         ForeignKey("self_assessments.id", ondelete="CASCADE"), index=True)
     group_id: Mapped[int | None] = mapped_column(ForeignKey("training_groups.id", ondelete="CASCADE"), index=True)
+    workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
     verdict: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     read_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -829,6 +865,7 @@ class Notification(Base):
     actor: Mapped[User | None] = relationship(foreign_keys=[actor_id])
     match: Mapped[Match | None] = relationship()
     group: Mapped[TrainingGroup | None] = relationship()
+    workspace: Mapped[Workspace | None] = relationship()
     clip: Mapped[Clip | None] = relationship()
     sheet: Mapped[Sheet | None] = relationship()
     self_assessment: Mapped[SelfAssessment | None] = relationship()

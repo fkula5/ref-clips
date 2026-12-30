@@ -50,6 +50,8 @@ const router = createRouter({
     { path: '/connection-error', name: 'connection-error', component: () => import('../views/ConnectionErrorView.vue'), meta: { title: 'Brak połączenia' } },
     { path: '/auth/reset', name: 'password-reset', component: () => import('../views/PasswordResetView.vue'), meta: { standalone: true, title: 'Odzyskiwanie hasła' } },
     { path: '/set-password/:token', name: 'set-password', component: () => import('../views/SetPasswordView.vue'), meta: { standalone: true, title: 'Ustaw hasło' } },
+    { path: '/join/:token', name: 'join', component: () => import('../views/JoinView.vue'), meta: { standalone: true, title: 'Zaproszenie' } },
+    { path: '/register/:token', name: 'register', component: () => import('../views/RegisterView.vue'), meta: { standalone: true, title: 'Załóż konto' } },
     { path: '/s/:code', name: 'public-share', component: () => import('../views/PublicShareView.vue'), meta: { standalone: true, title: 'Udostępnione klipy' } },
     { path: '/unsubscribe/:token', name: 'unsubscribe', component: () => import('../views/UnsubscribeView.vue'), meta: { standalone: true, title: 'Wypisanie z podsumowań' } },
     {

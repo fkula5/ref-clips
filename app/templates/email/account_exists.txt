@@ -1,0 +1,10 @@
+Cześć {{ name }},
+
+ktoś (mamy nadzieję, że Ty) chciał założyć konto w ref-clips z tym adresem, żeby dołączyć do organizacji „{{ workspace }}”. Konto z tym adresem już istnieje, więc nie powstaje nowe. Zaloguj się, a potem otwórz link z zaproszeniem, który dostałeś(-aś).
+
+Jeśli nie pamiętasz hasła albo jeszcze go nie ustawiłeś(-aś), użyj „Nie pamiętasz hasła?” na stronie logowania.
+
+Jeśli to nie Ty, zignoruj tę wiadomość — nic się nie zmieniło.
+
+--
+ref-clips

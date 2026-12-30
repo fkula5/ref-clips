@@ -58,6 +58,7 @@ async function login() {
         </header>
         <q-banner v-if="error" class="error-banner" role="alert">{{ error }}</q-banner>
         <q-banner v-if="route.query.password === 'saved'" class="notice-success q-mb-md" role="status">Hasło zapisane. Możesz się zalogować.</q-banner>
+        <q-banner v-if="route.query.account === 'created'" class="notice-success q-mb-md" role="status">Konto utworzone. Zaloguj się. Zawartość organizacji zobaczysz po zatwierdzeniu prośby.</q-banner>
         <q-input v-model="email" outlined label="Adres e-mail" type="email" autocomplete="username" :disable="busy" :rules="[requiredEmail]" />
         <q-input v-model="password" outlined label="Hasło" :type="showPassword ? 'text' : 'password'" autocomplete="current-password" :disable="busy" :rules="[requiredPassword]">
           <template #append>
@@ -66,7 +67,7 @@ async function login() {
         </q-input>
         <RouterLink class="forgot" :to="{ name: 'password-reset' }">Nie pamiętasz hasła?</RouterLink>
         <q-btn type="submit" color="primary" label="Zaloguj się" size="lg" unelevated :loading="busy" class="full-width" />
-        <p class="account-note">Nie masz konta? Poproś administratora o zaproszenie.</p>
+        <p class="account-note">Nie masz konta? Poproś o link z zaproszeniem do organizacji.</p>
       </q-form>
     </section>
   </main>
