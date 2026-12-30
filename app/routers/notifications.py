@@ -33,7 +33,7 @@ def notification_list(request: Request, db: Session = Depends(get_db), user: Use
             "id": item.id, "unread": item.is_unread, "date": local(item.created_at),
             "actor": item.actor.name if item.actor else "Ktoś",
             "kind": NOTIFICATION_KINDS[item.kind],
-            "context": (item.group.name if item.group else "klip bez meczu" if item.clip and item.clip.match.standalone
+            "context": (item.workspace.name if item.workspace else item.group.name if item.group else "klip bez meczu" if item.clip and item.clip.match.standalone
                         else item.match.teams if item.match else
                         item.self_assessment.teams if item.self_assessment else ""),
             "moment": (services.period_short(item.clip.video.marks, item.clip.time_sec)

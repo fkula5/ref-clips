@@ -58,6 +58,8 @@ async function change(path: string, open = false) {
         await router.push({ name: 'groups' })
       } else if (/^\/self-assessments\/\d+$/.test(target)) {
         await router.push({ name: 'self-assessment', params: { id: target.split('/')[2] } })
+      } else if (/^\/workspaces\/\d+$/.test(target)) {
+        await router.push({ name: 'workspace', params: { id: target.split('/')[2] } })
       } else if (/^\/sheets\/\d+$/.test(target)) {
         await router.push({ name: 'sheet', params: { id: target.split('/')[2] } })
       } else if (SERVER_PAGES.test(target)) {

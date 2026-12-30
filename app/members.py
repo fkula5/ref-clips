@@ -53,12 +53,13 @@ def _account(db: Session, user_id: str) -> User:
     return user
 
 
-def _activate(user: User, workspace_id: int, roles) -> None:
+def _enrol(user: User, workspace_id: int, roles) -> None:
+    """A pending request becomes a membership only by approval (app/invites.py)."""
     member = user.membership(workspace_id)
     if member is None:
         user.set_member_roles(workspace_id, roles)
-    else:
-        member.status = "active"
+    elif member.status != "active":
+        raise MemberError(f"{user.name} czeka na zatwierdzenie — najpierw zatwierdź albo odrzuć prośbę.")
 
 
 def add(db: Session, workspace: Workspace, user_id: str) -> User:
@@ -66,7 +67,7 @@ def add(db: Session, workspace: Workspace, user_id: str) -> User:
     user = _account(db, user_id)
     if workspaces.is_listed(db, user.id, workspace.id):
         raise MemberError(f"{user.name} już należy do tej organizacji.")
-    _activate(user, workspace.id, {"referee"})
+    _enrol(user, workspace.id, {"referee"})
     db.commit()
     return user
 
@@ -74,7 +75,7 @@ def add(db: Session, workspace: Workspace, user_id: str) -> User:
 def set_coordinator(db: Session, workspace: Workspace, user_id: str) -> User:
     """The previous coordinator stays a member with the roles they were given explicitly."""
     user = _account(db, user_id)
-    _activate(user, workspace.id, ())
+    _enrol(user, workspace.id, ())
     workspace.coordinator_id = user.id
     db.commit()
     return user

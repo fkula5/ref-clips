@@ -1,0 +1,12 @@
+Cześć,
+
+ktoś (mamy nadzieję, że Ty) chce założyć konto w ref-clips z tym adresem e-mail, żeby dołączyć do organizacji „{{ workspace }}”. Aby potwierdzić adres i ustawić hasło, otwórz ten link:
+
+{{ link }}
+
+Link jest ważny {{ hours }} godziny i można go użyć tylko raz. Po założeniu konta koordynator albo szkoleniowiec musi jeszcze zatwierdzić Twoją prośbę.
+
+Jeśli to nie Ty, zignoruj tę wiadomość — konto nie powstanie.
+
+--
+ref-clips

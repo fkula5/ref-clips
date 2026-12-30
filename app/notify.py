@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app import config, permissions, workspaces
 from app.models import (Clip, Comment, GroupMember, Match, Notification, Rating, SelfAssessment, Sheet, TrainingGroup,
-                        User, Video)
+                        User, UserRole, Video, Workspace)
 from app.pagination import Page, paginate
 from app.timeutil import utcnow
 
@@ -87,12 +87,33 @@ def group_added(db: Session, group: TrainingGroup, user_id: int, actor_id: int) 
     _deliver(db, [user_id], actor_id=actor_id, kind="group_added", match=None, group=group)
 
 
+def join_requested(db: Session, workspace: Workspace, user: User) -> None:
+    """Tells everybody who can decide: the coordinator, the coaches and the administrators."""
+    admins = select(UserRole.user_id).where(UserRole.role == permissions.ADMIN)
+    now = utcnow()
+    for recipient_id in db.scalars(select(User.id).where(
+            User.is_active.is_(True), User.id != user.id,
+            or_(User.id.in_(workspaces.role_holder_ids(workspace.id, permissions.COACH)), User.id.in_(admins)))
+            .order_by(User.id)):
+        db.add(Notification(recipient_id=recipient_id, kind="join_request", actor_id=user.id,
+                            workspace_id=workspace.id, created_at=now))
+    db.flush()
+
+
+def join_request_closed(db: Session, workspace_id: int, user_id: int) -> None:
+    db.execute(delete(Notification).where(Notification.kind == "join_request",
+                                          Notification.workspace_id == workspace_id, Notification.actor_id == user_id))
+
+
 def addressed_to(user_id: int):
-    """The account's notifications about workspaces it still belongs to (all of them, not only the current one)."""
+    """The account's notifications about workspaces it still belongs to (all of them, not only the current one), and
+    the join requests it can still decide.
+    """
     mine = workspaces.memberships(user_id)
     return (Notification.recipient_id == user_id) & or_(
         Notification.match_id.in_(select(Match.id).where(Match.workspace_id.in_(mine))),
         Notification.group_id.in_(select(TrainingGroup.id).where(TrainingGroup.workspace_id.in_(mine))),
+        Notification.workspace_id.in_(workspaces.managed_by(user_id)),
         Notification.match_id.is_(None) & Notification.self_assessment_id.in_(
             select(SelfAssessment.id).where(SelfAssessment.workspace_id.in_(mine))))
 
@@ -117,6 +138,7 @@ def page_of(db: Session, user_id: int, requested: int) -> tuple[list[Notificatio
         select(Notification).where(mine)
         .options(selectinload(Notification.actor), selectinload(Notification.match),
                  selectinload(Notification.group), selectinload(Notification.self_assessment),
+                 selectinload(Notification.workspace),
                  selectinload(Notification.clip).selectinload(Clip.video).selectinload(Video.marks))
         .order_by(Notification.id.desc()).limit(size).offset(pager.offset)))
     return items, pager
@@ -143,13 +165,15 @@ def target_of(notification: Notification) -> dict[str, int | None]:
             return {"group_ids": [notification.group_id]}
         case "self_assessment":
             return {"self_assessment_id": notification.self_assessment_id}
+        case "join_request":
+            return {"workspace_id": notification.workspace_id}
         case _:
             return {"sheet_id": notification.sheet_id}
 
 
 def mark_target_read(db: Session, user_id: int, *, clip_id: int | None = None, match_id: int | None = None,
                      sheet_id: int | None = None, self_assessment_id: int | None = None,
-                     group_ids: Iterable[int] = ()) -> int:
+                     workspace_id: int | None = None, group_ids: Iterable[int] = ()) -> int:
     """One UPDATE; never commits. `match_id` means the match's own comments, not its clips' events. With no
     target nothing is marked.
     """
@@ -161,6 +185,8 @@ def mark_target_read(db: Session, user_id: int, *, clip_id: int | None = None, m
         target = Notification.sheet_id == sheet_id
     elif self_assessment_id is not None:
         target = Notification.self_assessment_id == self_assessment_id
+    elif workspace_id is not None:
+        target = Notification.workspace_id == workspace_id
     elif ids := list(group_ids):
         target = Notification.group_id.in_(ids)
     else:
@@ -182,6 +208,8 @@ def target_url(notification: Notification) -> str:
             return "/groups"
         case "self_assessment":
             return f"/self-assessments/{notification.self_assessment_id}"
+        case "join_request":
+            return f"/workspaces/{notification.workspace_id}"
         case _:
             return f"/sheets/{notification.sheet_id}"
 

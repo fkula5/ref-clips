@@ -48,6 +48,22 @@ RESET_KEEP_HOURS = 24  # older request rows are deleted
 TOKEN_MISS_MAX = 20  # unknown/used/expired /set-password links per IP per window, then 429
 TOKEN_MISS_WINDOW_MINUTES = 15
 
+# Invite links to a workspace (README, "Invite links"). Every limit is counted in the database, in the last 24 hours
+# at most (RESET_KEEP_HOURS). A whole course may register from one address, hence the roomy limit per IP.
+WORKSPACE_INVITE_DAYS = 7
+REGISTRATION_HOURS = 24  # validity of the e-mailed confirmation link
+JOIN_MAIL_COOLDOWN_MINUTES = 5  # at most one mail per address in this window...
+JOIN_MAIL_PER_ADDRESS_HOUR = 3  # ...this many per hour...
+JOIN_MAIL_PER_ADDRESS_DAY = 6  # ...and per day, as anybody holding a link can type anybody's address
+JOIN_IP_WINDOW_MINUTES = 15
+JOIN_IP_MAX_REQUESTS = 30  # each kind: registration mails, joins, account forms
+JOIN_VIEW_IP_MAX = 150
+JOIN_PER_ACCOUNT_HOUR = 5  # a rejected account asking again notifies the managers again
+JOIN_MAIL_LINK_MAX_PER_HOUR = 40
+JOIN_MAIL_LINK_MAX_PER_DAY = 100
+JOIN_MAIL_GLOBAL_PER_HOUR = 60  # one leaked link cannot use up the mail quota of the app
+JOIN_MAIL_GLOBAL_PER_DAY = 150
+
 
 def _flag(name: str, default: bool = False) -> bool:
     value = os.environ.get(name)

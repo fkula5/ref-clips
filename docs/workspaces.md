@@ -6,14 +6,14 @@ A workspace (UI name „Organizacja”) is the access boundary of the app. Examp
 |---|---|
 | WS-01 Create a workspace | Implemented |
 | WS-02 Assign the coordinator | Implemented, together with adding and removing existing accounts |
-| WS-03 Create an invite link | Planned |
-| WS-04 Join through an invite link | Planned |
+| WS-03 Create an invite link | Implemented |
+| WS-04 Join through an invite link | Implemented |
 | WS-05 Appoint and remove coaches | Implemented |
 | WS-06 See only the current workspace | Implemented |
 | WS-07 Switch between workspaces | Implemented |
 | WS-08 Archive a workspace | Planned |
 
-The implemented behaviour is described in detail in section 19 of `user-stories.md`. Where the rest of this document speaks of inviting or archiving, it describes plans.
+The implemented behaviour is described in detail in section 19 of `user-stories.md`. Where the rest of this document speaks of archiving, it describes plans.
 
 ## Roles
 
@@ -21,7 +21,7 @@ The implemented behaviour is described in detail in section 19 of `user-stories.
 |---|---|---|
 | Administrator | Whole app | Creates and archives workspaces, appoints and changes the coordinator, sees all workspaces |
 | Coordinator | One workspace | Main person in charge, e.g. the coordinator of the RC 2026/27 training path. Removes people (invites them later), appoints coaches as managers, sets the referee role |
-| Coach | One workspace | Appointed by the coordinator. Sets the referee role and removes members who are not coaches (adds people once invites exist). Cannot appoint or remove coaches, cannot delete or archive the workspace, cannot remove the coordinator or change the coordinator's role |
+| Coach | One workspace | Appointed by the coordinator. Sets the referee role and removes members who are not coaches (adds people through invite links). Cannot appoint or remove coaches, cannot delete or archive the workspace, cannot remove the coordinator or change the coordinator's role |
 | Referee | One workspace | Works with the workspace's resources as today |
 
 ## 1. Workspaces
@@ -48,14 +48,14 @@ As a coordinator or coach, I create an invite link to my workspace, so that many
 ### WS-04 Join through an invite link
 As an invited person, I join a workspace through the link, so that I can work in it.
 
-- I either sign in to an existing account or create a new one. Today invites only activate accounts created by an admin; creating a new account through an invite is new.
+- I either sign in to an existing account or create a new one, after confirming my e-mail address.
 - I join as a referee.
 - I need approval by the coordinator or a coach before I see anything in the workspace.
 
 ### WS-05 Appoint and remove coaches
 As a coordinator, I appoint coaches and take the role away, so that trusted people can help manage the workspace.
 
-- A coach can manage the workspace and add people (adding comes with invites, WS-03).
+- A coach can manage the workspace and add people (through invite links, WS-03).
 - A coach cannot delete or archive the workspace.
 - A coach cannot remove the coordinator or change the coordinator's role.
 
@@ -96,4 +96,4 @@ As an administrator, I archive a workspace, so that it stops being used without 
 
 1. Tables and migration into the default workspace "PZK", with no change in behaviour.
 2. Filter every query and every media file by workspace, with tests that check for cross-workspace leaks.
-3. Interface: workspace switcher and members (done), invites (next).
+3. Interface: workspace switcher and members (done), invites (done), archiving (next).

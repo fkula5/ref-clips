@@ -79,7 +79,8 @@ def _invite_url(request: Request, token: str) -> str:
 def _editable_roles(user: User, workspace_id: int) -> list[str]:
     """What "Zapisz role" writes: the global admin role and the roles stored in the administrator's workspace."""
     member = user.membership(workspace_id)
-    return sorted(({"admin"} if user.is_admin else set()) | (member.roles if member else set()))
+    stored = member.roles if member and member.status == "active" else set()
+    return sorted(({"admin"} if user.is_admin else set()) | stored)
 
 
 def _users_page(db: Session, workspace_id: int):

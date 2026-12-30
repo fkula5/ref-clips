@@ -151,7 +151,7 @@ On the server, in `/opt/ref-clips` (once: `export COMPOSE_FILE=compose.yaml:comp
 | Disk space | `df -h /`, `docker system df`, admin panel → „Retencja i dysk” |
 | Stop (data is kept) | `docker compose stop` |
 
-Container logs rotate by themselves (5 files of 20 MB per service). The Caddy access log (`docker logs edge-caddy`, shared with the other sites) contains request addresses, but the token from an invitation link is replaced in it with `[ukryty]` (`/set-password/[ukryty]`; the filter in `deploy/ref-clips.caddy` covers the request address, the Referer header and the Location response header). That filter only wraps the access log (stdout of `edge-caddy`); reverse_proxy warnings (e.g. a viewer leaving a video mid-stream) and the site's error log go to Caddy's default logger (stderr), which the edge masks with the same pattern (`log default` in the vps-edge `conf/Caddyfile`), and the same in the application's access log (`app/logfilter.py`); Caddy does not record cookies or the Authorization header. The set-password page responds with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+Container logs rotate by themselves (5 files of 20 MB per service). The Caddy access log (`docker logs edge-caddy`, shared with the other sites) contains request addresses, but the token from a secret link is replaced in it with `[ukryty]` (`/set-password/[ukryty]`, likewise `/join/…` and `/register/…`; the filter in `deploy/ref-clips.caddy` covers the request address, the Referer header and the Location response header). That filter only wraps the access log (stdout of `edge-caddy`); reverse_proxy warnings (e.g. a viewer leaving a video mid-stream) and the site's error log go to Caddy's default logger (stderr), which the edge masks with the same pattern (`log default` in the vps-edge `conf/Caddyfile`; **before releasing invite links add `join|register` to the pattern there**, it is not part of this repository), and the same in the application's access log (`app/logfilter.py`); Caddy does not record cookies or the Authorization header. The set-password page responds with `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
 **Do not run `docker compose down -v`** — it removes the volume with the data and the certificates.
 
 ## Two workers
@@ -196,6 +196,8 @@ The daily digest ([docs/email-digest.md](email-digest.md)) is off until the serv
 | `REFCLIPS_PUBLIC_URL` | already set for invitations; the links in the mails are built from it, and **without it the digest stays off** |
 
 The same SMTP settings send the password-reset mails („Nie pamiętasz hasła?” on the login page). They are subject to their own limits (3 per address per hour, 50 per hour in total, so a flood cannot use up the provider's daily quota, about 300 mails on Brevo's free plan); without SMTP or `REFCLIPS_PUBLIC_URL` no reset mail is sent and the page answers as usual. Switch off link click tracking at the provider for this sender. The details are in the README („Password reset by e-mail”).
+
+Invite links of workspaces (migration `mvp0022`, run by `init`; back up first) use the same settings for the account confirmation mails, at most 60 per hour and 150 per day on top of the reset mails (README, „Invite links”). Downgrading that migration removes invite links, unfinished registrations, waiting join requests and their notifications; accounts created through a link stay.
 
 After editing `.env`: `docker compose -f compose.yaml -f compose.prod.yaml up -d`. Check it as an administrator: **Ustawienia powiadomień** → „Wyślij mi testowe podsumowanie”. A connection or login error is shown on the page and in `docker compose logs app`. For a sender address on your own domain add the SPF and DKIM records the provider asks for, otherwise the mail lands in spam. The unsubscribe links (`/unsubscribe/<token>`) are kept out of the Caddy and application logs like the other token links.
 
@@ -285,7 +287,7 @@ The Vue interface (`frontend/`) is the only interface the app serves, on every h
 5. **Behaviour:**
    - **Accounts and sessions** are the same, but cookies are per host, so everyone signs in once on each host name. No cookie sets a `Domain`, and the CSRF token is checked against the session, not against the host.
    - **Files and the API** (downloads, streams, `/api/`, `/assets/`, `/watch/`, `/health`) are answered by the server even when the browser asks for `text/html`. Every other browser navigation, including an unknown address, gets the Vue shell, and the Vue router shows its own "not found" page.
-   - `deploy/check-log-leaks.sh` needs no change: the extra host shares the log filter of the block, so `/s/<code>`, `/set-password/<token>`, `/watch/<id>` and `/unsubscribe/<token>` are redacted for every host.
+   - `deploy/check-log-leaks.sh` needs no change: the extra host shares the log filter of the block, so `/s/<code>`, `/set-password/<token>`, `/join/<token>`, `/register/<token>`, `/watch/<id>` and `/unsubscribe/<token>` are redacted for every host.
 
 ## Other sites on this server
 

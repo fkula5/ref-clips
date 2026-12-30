@@ -13,6 +13,7 @@ export interface User {
   can_add_standalone_clip: boolean
   workspace: Workspace | null
   workspaces: Workspace[]
+  pending_workspaces: string[]
   can_see_members: boolean
 }
 

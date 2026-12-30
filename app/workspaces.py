@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from app import permissions
 from app.models import (DEFAULT_WORKSPACE_ID, AuthSession, Clip, Comment, Match, MatchScoresheet, Notification,
                         PeriodMark, Rating, SelfAssessment, ShareLink, Sheet, TrainingGroup, TrainingSet,
-                        UploadSession, User, Video, Workspace, WorkspaceMember, WorkspaceMemberRole)
+                        UploadSession, User, UserRole, Video, Workspace, WorkspaceMember, WorkspaceMemberRole)
 
 NO_WORKSPACE_MESSAGE = "Nie należysz do żadnej organizacji, więc nie możesz dodawać treści."
 
@@ -22,6 +22,23 @@ def memberships(user_id: int):
     """Subquery: the workspaces the account is an active member of."""
     return select(WorkspaceMember.workspace_id).where(
         WorkspaceMember.user_id == user_id, WorkspaceMember.status == "active")
+
+
+def managed_by(user_id: int):
+    """Subquery: the workspaces whose join requests the account handles; all of them for an administrator."""
+    admin = exists(select(UserRole.user_id).where(UserRole.user_id == user_id, UserRole.role == permissions.ADMIN))
+    coach = exists(select(WorkspaceMemberRole.role).where(
+        WorkspaceMemberRole.workspace_id == Workspace.id, WorkspaceMemberRole.user_id == user_id,
+        WorkspaceMemberRole.role == permissions.COACH))
+    return select(Workspace.id).where(
+        or_(admin, Workspace.id.in_(memberships(user_id)) & or_(coach, Workspace.coordinator_id == user_id)))
+
+
+def pending_names(db: Session, user_id: int) -> list[str]:
+    """All a pending member learns about a workspace."""
+    return list(db.scalars(select(Workspace.name).join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+                           .where(WorkspaceMember.user_id == user_id, WorkspaceMember.status == "pending")
+                           .order_by(Workspace.name)))
 
 
 def member_ids(workspace_id: int | None):
@@ -107,6 +124,8 @@ def _workspaces_of(db: Session, obj) -> set[int]:
                 return _workspaces_of(db, obj.video)
             return {item.clip.match.workspace_id for item in obj.items}
         case Notification():
+            if obj.workspace_id is not None:
+                return {obj.workspace_id}
             target = obj.group or obj.self_assessment or obj.match or obj.clip or obj.sheet
             return _workspaces_of(db, target) if target else set()
     raise TypeError(f"No workspace rule for {type(obj).__name__}")

@@ -300,7 +300,7 @@ def test_bad_env_value_changes_nothing(edge):
 
 # --- log filter and check-log-leaks.sh -----------------------------------------------------------------
 
-SECRET_PATHS = "(/(?:set-password|s|watch|ws/watch|unsubscribe)/)"
+SECRET_PATHS = "(/(?:set-password|s|watch|ws/watch|unsubscribe|join|register)/)"
 
 
 def test_log_filter_covers_uri_referer_and_location_with_one_pattern():
@@ -346,7 +346,8 @@ def test_redacted_logs_pass(leaks):
     assert "stdout: 0" in r.stdout and "stderr: 0" in r.stdout
 
 
-@pytest.mark.parametrize("uri", [f"/s/{CODE}/clips/1/file", f"/set-password/{CODE}", f"/ws/watch/{CODE}", f"/unsubscribe/{CODE}?x=1"])
+@pytest.mark.parametrize("uri", [f"/s/{CODE}/clips/1/file", f"/set-password/{CODE}", f"/ws/watch/{CODE}", f"/unsubscribe/{CODE}?x=1", f"/join/{CODE}/email",
+                                 f"/register/{CODE}"])
 def test_a_token_on_stderr_alone_is_caught_without_printing_it(leaks, uri):
     r = leaks(out=line("http.log.access.log0", "/s/[ukryty]"), err=line("http.handlers.reverse_proxy", uri))
     assert r.returncode == 1

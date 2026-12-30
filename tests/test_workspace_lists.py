@@ -815,7 +815,9 @@ GET_ROUTES: dict[str, str] = {
     "/api/status": f"{GLOBAL}: worker job counts without content",
     **dict.fromkeys(("/s/{code}", "/s/{code}/clips/{position}/download", "/s/{code}/clips/{position}/file",
                      "/s/{code}/video/download", "/s/{code}/video/file", "/s/{code}/zip"), "public share link"),
-    **dict.fromkeys(("/set-password/{token}", "/unsubscribe/{token}"), "the token is the proof; no content"),
+    **dict.fromkeys(("/set-password/{token}", "/unsubscribe/{token}", "/register/{token}"),
+                    "the token is the proof; no content"),
+    "/join/{token}": "the token is the proof; the name of the link's workspace only",
 }
 
 

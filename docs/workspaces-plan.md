@@ -1,6 +1,6 @@
 # Workspaces: implementation plan
 
-Plan for the stories in [workspaces.md](workspaces.md). Stages 1–5 are implemented; stages 6 and 7 are not.
+Plan for the stories in [workspaces.md](workspaces.md). Stages 1–6 are implemented; stage 7 is not.
 
 ## Design
 
@@ -11,7 +11,8 @@ Plan for the stories in [workspaces.md](workspaces.md). Stages 1–5 are impleme
 | `workspaces` | `id`, `name` (unique), `coordinator_id` → users, `archived_at`, `created_at` |
 | `workspace_members` | `workspace_id`, `user_id`, `status` (`pending`, `active`), `created_at`; unique per pair |
 | `workspace_member_roles` | `workspace_id`, `user_id`, `role` (`coach`, `referee`); both may be held, as today |
-| `workspace_invites` | `workspace_id`, `token_hash`, `created_by`, `expires_at`, `revoked_at` |
+| `workspace_invites` | `workspace_id`, `token_hash`, `created_by`, `created_at`, `expires_at`, `revoked_at` |
+| `workspace_registrations` | `invite_id`, `email`, `token_hash`, `created_at`, `expires_at`: accounts asked for and not confirmed yet |
 | `workspace_id` column | on `matches`, `self_assessments`, `training_sets`, `training_groups`, `upload_sessions` |
 | `sessions.workspace_id` | the workspace currently selected |
 
@@ -56,7 +57,7 @@ Each stage is one pull request and leaves the application releasable. No interfa
 | 3 | Scope lists, pickers, aggregates, cross-references, notifications and digest. New content without a parent gets the current workspace; content made from a parent keeps the parent's. A removed member's unfinished upload does not block them from starting a new one. | Two-workspace tests show nothing foreign |
 | 4 | Permissions read roles from the membership; `coach` and `referee` leave `user_roles`. | Permission tests cover different roles in two workspaces |
 | 5 | Interface: create workspace, assign coordinator, members, coaches, switcher. The one account is moved out of "PZK" by an administrator in the app, after the release. | End-to-end test of stories WS-01, 02, 05, 06, 07 (`tests/e2e/test_vue_workspaces.py`) |
-| 6 | Invite links with approval and account creation. | Stories WS-03, 04, including expiry and revocation |
+| 6 | Invite links with approval and account creation (migration mvp0022). | Stories WS-03, 04, including expiry and revocation (`tests/test_invites.py`, `tests/e2e/test_vue_invites.py`) |
 | 7 | Archiving. | Story WS-08; every write refused |
 
 ### Leak test
@@ -70,9 +71,11 @@ A test builds two workspaces with the same kinds of content, then calls every ro
 
 ### Invite links (stage 6)
 
-- Store only the hash of the token; rate-limit the public endpoints.
-- The join page must not reveal whether an e-mail already has an account.
+- Only hashes of tokens are stored; every public endpoint and every mail is rate-limited (README, „Invite links”).
+- The join page does not reveal whether an e-mail already has an account; the difference is only in the mail.
+- No account exists before the address is confirmed.
 - A pending member sees the workspace name and nothing else.
+- The proxy and the application logs replace the token in `/join/…` and `/register/…`.
 
 ## Open questions
 
