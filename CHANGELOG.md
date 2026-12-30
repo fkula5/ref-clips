@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.33.0](https://github.com/fkula5/ref-clips/compare/v1.32.0...v1.33.0) (2026-12-30)
+
+
+### Features
+
+* archive and restore organizations ([#133](https://github.com/fkula5/ref-clips/issues/133)) ([cfafb42](https://github.com/fkula5/ref-clips/commit/cfafb427809527f9965ea8d7b05fc077935bb5af))
+
 ## [1.32.0](https://github.com/fkula5/ref-clips/compare/v1.31.0...v1.32.0) (2026-12-30)
 
 
