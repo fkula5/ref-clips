@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.32.0](https://github.com/fkula5/ref-clips/compare/v1.31.0...v1.32.0) (2026-12-30)
+
+
+### Features
+
+* join organizations through invite links ([#130](https://github.com/fkula5/ref-clips/issues/130)) ([7b3decd](https://github.com/fkula5/ref-clips/commit/7b3decdff007d3126ea265e626a568befeffaa0c))
+
 ## [1.31.0](https://github.com/fkula5/ref-clips/compare/v1.30.0...v1.31.0) (2026-12-29)
 
 
