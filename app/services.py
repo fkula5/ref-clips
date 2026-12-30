@@ -8,7 +8,7 @@ from datetime import timedelta
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from app import config, tags, workspaces
+from app import archive, config, tags, workspaces
 from app.models import (OFFICIAL_FUNCTIONS, PERIODS, Category, Clip, Job, Match, MatchOfficial,
                         PeriodMark, Setting, User, Video)
 from app.notes_parser import CategoryDef, ParsedLine, RefereeDef, parse_notes
@@ -392,8 +392,10 @@ def match_state(videos: Iterable[Video], queue: Mapping[int, int] | None = None)
 
 
 def transcode_queue(db: Session) -> dict[int, int]:
+    held = select(Video.id).where(Video.match_id.in_(archive.match_ids()))
     rows = db.execute(select(Job.video_id).where(
-        Job.type == "transcode", Job.status.in_(("pending", "running")), Job.video_id.is_not(None))
+        Job.type == "transcode", Job.status.in_(("pending", "running")), Job.video_id.is_not(None),
+        Job.video_id.not_in(held))
         .order_by(Job.status.desc(), Job.id))  # running before pending
     queue: dict[int, int] = {}
     for (video_id,) in rows:
@@ -680,9 +682,9 @@ def undo_marker(db: Session, video: Video, user: User) -> Clip | None:
         .order_by(Clip.id.desc()))
     if clip is None:
         return None
-    remove_clip_files(clip)
     db.delete(clip)
     db.commit()
+    remove_clip_files(clip)
     return clip
 
 

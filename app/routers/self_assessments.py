@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from app import leagues, permissions, self_assessment_pdf, self_assessments, share, workspaces
+from app import archive, leagues, permissions, self_assessment_pdf, self_assessments, share, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.loaders import creation_workspace, current_workspace, get_match
@@ -63,13 +63,14 @@ def summary(sa: SelfAssessment) -> dict:
 
 
 def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
-    editing = permissions.can_edit_self_assessment(user, sa)
+    writable = archive.writable(db, sa)
+    editing = writable and permissions.can_edit_self_assessment(user, sa)
     hints = self_assessments.clip_hint(sa) if editing else {}
     return JSONResponse({
         **summary(sa), "header": asdict(self_assessments.header(sa)),
         "mine": sa.user_id == user.id, "submitted_at": local(sa.submitted_at, "%d.%m.%Y %H:%M"),
-        "can_edit": editing, "can_delete": permissions.can_delete_self_assessment(user, sa),
-        "can_reopen": permissions.can_reopen_self_assessment(user, sa),
+        "can_edit": editing, "can_delete": writable and permissions.can_delete_self_assessment(user, sa),
+        "can_reopen": writable and permissions.can_reopen_self_assessment(user, sa),
         "league_names": leagues.active_names(db) if editing and not sa.match_id else [],
         "questions": [{"key": key, "label": label} for key, label in self_assessments.QUESTIONS],
         "header_fields": [{"key": key, "label": label} for key, label, _ in self_assessments.HEADER_FIELDS],
@@ -98,7 +99,8 @@ def list_page(request: Request, db: Session = Depends(get_db),
     return JSONResponse({
         "mine": [summary(sa) for sa in mine], "submitted": [summary(sa) for sa in submitted],
         "page": pager.page, "pages": pager.pages,
-        "can_create": permissions.can_create_standalone_self_assessment(user, workspace_id),
+        "can_create": (not archive.is_archived(db, workspace_id)
+                       and permissions.can_create_standalone_self_assessment(user, workspace_id)),
         "staff": permissions.can_view_submitted_self_assessments(user, workspace_id),
     }, headers={"Cache-Control": "no-store"})
 

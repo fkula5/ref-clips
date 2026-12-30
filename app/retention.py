@@ -9,9 +9,9 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
-from app import config, services
+from app import archive, config, services
 from app.models import Clip, Job, Setting, Video
 from app.storage import storage
 from app.timeutil import utcnow
@@ -51,6 +51,9 @@ def expiry_note(videos, now: datetime | None = None) -> str | None:
     if not left or min(left) > config.EXPIRY_WARN_DAYS:
         return None
     soonest = min(left)
+    video = next(iter(videos))  # all of one match
+    if (session := object_session(video)) is not None and not archive.writable(session, video):
+        return None
     if soonest <= 0:
         return "pełne nagranie zostanie usunięte w najbliższym sprzątaniu"
     return f"pełne nagranie dostępne jeszcze {days_phrase(soonest)}"
@@ -71,6 +74,8 @@ def purge_blocker(db: Session, video: Video, pending: int | None = None) -> str 
     """
     if video.purged_at is not None:
         return "Pełne nagranie zostało już usunięte."
+    if archive.is_archived(db, video.match.workspace_id):
+        return "Organizacja jest zarchiwizowana, więc nagranie zostaje."
     if video.status in BUSY_VIDEO:
         return "Nagranie jest wgrywane albo konwertowane — poczekaj na koniec konwersji."
     if video.status != "ready":
@@ -143,7 +148,8 @@ def run_retention(db: Session, now: datetime | None = None) -> RetentionResult:
     now = now or utcnow()
     result = RetentionResult()
     due = db.scalars(select(Video).where(
-        Video.purged_at.is_(None), Video.expires_at.is_not(None), Video.expires_at < now)
+        Video.purged_at.is_(None), Video.expires_at.is_not(None), Video.expires_at < now,
+        Video.match_id.not_in(archive.match_ids()))
         .order_by(Video.expires_at, Video.id)).all()
     for video in due:
         try:
@@ -221,7 +227,8 @@ def set_retention_days(db: Session, days: int, recalculate: bool, now: datetime 
     services.set_setting(db, "retention_days", str(days))
     change = RetentionChange(days)
     if recalculate:
-        for video in db.scalars(select(Video).where(Video.purged_at.is_(None))):
+        for video in db.scalars(select(Video).where(Video.purged_at.is_(None),
+                                                    Video.match_id.not_in(archive.match_ids()))):
             video.expires_at = video.created_at + timedelta(days=days)
             change.recalculated += 1
             change.overdue += video.expires_at < now

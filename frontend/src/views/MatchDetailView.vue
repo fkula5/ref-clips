@@ -148,7 +148,7 @@ function changeFilters(filters: Record<string, string>, tags: string[]) {
       <ConfirmAction v-model="confirmDelete" title="Usunąć mecz?" message="Usunięcie meczu oraz jego nagrań, klipów i opinii jest trwałe." label="Usuń mecz" :busy="deleting" @confirm="deleteMatch" />
       <MatchDocuments :key="`documents-${match.id}`" :id="match.id" :documents="match.documents" @saved="refresh++" />
       <q-card flat bordered>
-        <q-card-section><CommentsPanel :key="`comments-${match.id}`" :base="`/matches/${match.id}`" /></q-card-section>
+        <q-card-section><CommentsPanel :key="`comments-${match.id}`" :base="`/matches/${match.id}`" :can-add="match.can_comment" /></q-card-section>
       </q-card>
     </template>
   </q-page>

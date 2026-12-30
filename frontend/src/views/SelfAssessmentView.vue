@@ -28,6 +28,7 @@ watch(data, assessment => {
   if (!assessment) return
   values.value = { ...assessment.values }
   markClean()
+  if (editing.value && !assessment.can_edit) void router.replace({ name: 'self-assessment', params: { id: assessment.id, mode: '' } })
 })
 
 async function submitSheet() {

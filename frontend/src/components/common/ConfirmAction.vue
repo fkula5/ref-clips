@@ -1,6 +1,6 @@
 <script setup lang="ts">
 const open = defineModel<boolean>({ required: true })
-defineProps<{ title: string; message: string; label: string; busy: boolean }>()
+defineProps<{ title: string; message: string; label: string; busy: boolean; color?: string }>()
 defineEmits<{ confirm: [] }>()
 </script>
 
@@ -13,7 +13,7 @@ defineEmits<{ confirm: [] }>()
       </q-card-section>
       <q-card-actions align="right">
         <q-btn flat label="Anuluj" :disable="busy" @click="open = false" />
-        <q-btn color="negative" :label="label" :loading="busy" @click="$emit('confirm')" />
+        <q-btn :color="color ?? 'negative'" :label="label" :loading="busy" @click="$emit('confirm')" />
       </q-card-actions>
     </q-card>
   </q-dialog>

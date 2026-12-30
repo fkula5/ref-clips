@@ -16,7 +16,7 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.requests import ClientDisconnect
 
-from app import audit, config, permissions, services, standalone, uploads, web, workspaces
+from app import archive, audit, config, permissions, services, standalone, uploads, web, workspaces
 from app.auth import require
 from app.db import get_db
 from app.models import Clip, Match, UploadSession, User
@@ -61,13 +61,13 @@ def tus_version(request: Request) -> None:
 
 def _own_upload(db: Session, user: User, upload_id: str) -> UploadSession:
     """Someone else's and nonexistent uploads look the same (404); one inactive for more than 24 h is
-    deleted and returns 410.
+    deleted and returns 410, unless its workspace is archived.
     """
     up = workspaces.get(db, user, UploadSession, upload_id)
     if up is None or up.user_id != user.id:
         raise _fail(UploadError(404, "Nie ma takiego wgrywania"))
     _require_role(db, user, up)
-    if uploads.is_stale(up):
+    if uploads.is_stale(up) and archive.writable(db, up):
         uploads.discard(db, up)
         raise _fail(UploadError(410, "Wgrywanie wygasło (brak aktywności przez 24 h) — zacznij od nowa"))
     return up
@@ -294,6 +294,9 @@ async def append_upload(upload_id: str, request: Request, db: Session = Depends(
                     buffer.clear()
         except ClientDisconnect:
             disconnected = True
+        except archive.ArchivedError:  # archived while the file was streaming
+            buffer.clear()
+            raise
         finally:
             if buffer:  # also keep what already arrived (resume starts from there)
                 _append(db, up, fh, bytes(buffer))

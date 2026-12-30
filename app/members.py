@@ -3,12 +3,14 @@ keeps the data consistent. Content always stays in its workspace, only the accou
 """
 from __future__ import annotations
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import notify, uploads, workspaces
-from app.models import AuthSession, GroupMember, TrainingGroup, UploadSession, User, Workspace
+from app.models import (AuthSession, Clip, GroupMember, Match, TrainingGroup, UploadSession, User, Video,
+                        Workspace)
+from app.timeutil import utcnow
 
 NAME_MAX = 100
 TAKEN_MESSAGE = "Organizacja o tej nazwie już istnieje."
@@ -35,6 +37,48 @@ def create_workspace(db: Session, name: str) -> Workspace:
         db.rollback()
         raise MemberError(TAKEN_MESSAGE) from None
     return workspace
+
+
+def archive(db: Session, workspace: Workspace) -> None:
+    """The workspace becomes read-only (app/archive.py). Nobody keeps it selected, so that whoever has a live one
+    lands there.
+    """
+    if workspace.archived_at is not None:
+        raise MemberError("Organizacja jest już zarchiwizowana.")
+    workspace.archived_at = utcnow()
+    db.execute(update(AuthSession).where(AuthSession.workspace_id == workspace.id).values(workspace_id=None))
+    db.commit()
+
+
+def restore(db: Session, workspace: Workspace) -> None:
+    """The clocks of retention and of unfinished uploads stood still, so nothing is due because of the archive."""
+    if workspace.archived_at is None:
+        raise MemberError("Organizacja nie jest zarchiwizowana.")
+    now = utcnow()
+    paused = now - workspace.archived_at
+    workspace.archived_at = None
+    db.flush()  # first: what follows would be refused otherwise
+    for video in db.scalars(select(Video).join(Match, Match.id == Video.match_id).where(
+            Match.workspace_id == workspace.id, Video.purged_at.is_(None), Video.expires_at.is_not(None))):
+        video.expires_at += paused
+    for upload in db.scalars(select(UploadSession).where(
+            UploadSession.offset_bytes < UploadSession.size_bytes,
+            workspaces.belongs(UploadSession, [workspace.id]))):
+        upload.updated_at = min(now, upload.updated_at + paused)
+    db.commit()
+
+
+def pending_work(db: Session, workspace: Workspace) -> dict[str, int]:
+    """What would wait for a restore if the workspace were archived now."""
+    matches = workspaces.match_ids(workspace.id)
+    videos = db.scalar(select(func.count()).select_from(Video).where(
+        Video.match_id.in_(matches), Video.status.in_(("queued", "processing"))))
+    clips = db.scalar(select(func.count()).select_from(Clip).where(
+        Clip.match_id.in_(matches), Clip.status == "queued"))
+    uploading = db.scalar(select(func.count()).select_from(UploadSession).where(
+        UploadSession.offset_bytes < UploadSession.size_bytes,
+        workspaces.belongs(UploadSession, [workspace.id])))
+    return {"videos": videos, "clips": clips, "uploads": uploading}
 
 
 def active_member(db: Session, workspace: Workspace, user_id: int) -> User | None:
@@ -99,7 +143,7 @@ def _leave_groups(db: Session, workspace: Workspace, user: User, actor: User) ->
     for row in rows:
         group, led = row.group, row.role == "coach"
         group.members.remove(row)
-        if not led or group.coaches or heir is None:
+        if not led or group.coaches or heir is None or workspace.archived_at is not None:
             continue
         existing = next((m for m in group.members if m.user_id == heir), None)
         if existing is None:
@@ -114,7 +158,8 @@ def _leave_groups(db: Session, workspace: Workspace, user: User, actor: User) ->
 
 def remove(db: Session, workspace: Workspace, user: User, actor: User) -> list[str]:
     """Returns the names of the training groups the coordinator took over. Crew slots, clips, sheets and the rest
-    of the account's content stay as they are.
+    of the account's content stay as they are. In an archived workspace nothing is handed over or deleted: the
+    account only loses its place.
     """
     handed_over = _leave_groups(db, workspace, user, actor)
     if workspace.coordinator_id == user.id:
@@ -123,7 +168,7 @@ def remove(db: Session, workspace: Workspace, user: User, actor: User) -> list[s
     db.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.workspace_id == workspace.id)
                .values(workspace_id=None))
     db.commit()
-    if not user.is_admin:  # an administrator can still finish the upload
+    if not user.is_admin and workspace.archived_at is None:  # an administrator can still finish the upload
         # Nobody else can finish it, and it would hold disk space until it expires.
         for upload in db.scalars(select(UploadSession).where(
                 UploadSession.user_id == user.id, UploadSession.offset_bytes < UploadSession.size_bytes,

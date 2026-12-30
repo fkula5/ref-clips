@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, retention, uploads
+from app import archive, config, retention, uploads
 from app.models import Clip, UploadRejection, UploadSession, Video
 from app.pagination import Page, paginate
 from app.storage import storage
@@ -90,7 +90,9 @@ def video_rows(db: Session, requested: int = 1, now: datetime | None = None) -> 
         select(Clip.video_id, func.count(),
                func.sum(case((Clip.status.in_(retention.PENDING_CLIP), 1), else_=0)))
         .where(Clip.video_id.in_([v.id for v in videos])).group_by(Clip.video_id))}
-    rows = [VideoRow(v, counts.get(v.id, (0, 0))[0], counts.get(v.id, (0, 0))[1], retention.days_left(v, now),
+    archived = set(db.scalars(archive.ids()))
+    rows = [VideoRow(v, counts.get(v.id, (0, 0))[0], counts.get(v.id, (0, 0))[1],
+                     None if v.match.workspace_id in archived else retention.days_left(v, now),
                      retention.purge_blocker(db, v, pending=int(counts.get(v.id, (0, 0))[1])))
             for v in videos]
     return rows, pager

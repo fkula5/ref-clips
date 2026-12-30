@@ -7,11 +7,11 @@ import MetaRow from '../common/MetaRow.vue'
 
 interface UploadRow {
   handle: string; user: string; match_id: number | null; match: string; filename: string; size: number; offset: number
-  percent: number; speed: number | null; updated: string; idle: boolean; reserved: number; expires: string
+  percent: number; speed: number | null; updated: string; idle: boolean; reserved: number; expires: string; archived: boolean
 }
 interface JobRow {
   id: number; kind: string; name: string; match_id: number | null; match: string; owner: string; state: string
-  percent: number; since: string; seconds: string; finished: string; error: string
+  percent: number; since: string; seconds: string; finished: string; error: string; held: boolean
 }
 interface ActivityData {
   room: { free: number; reserved: number; acceptable: number }
@@ -110,10 +110,11 @@ async function cancel() {
                 <MetaRow :items="[`Ostatnia aktywność: ${up.updated}`, `rezerwacja: ${up.reserved ? size(up.reserved) : 'brak'}`]" />
               </q-item-label>
               <div class="row items-center q-gutter-sm q-mt-xs">
-                <q-badge v-if="up.idle" class="state-badge" data-status="queued" label="bezczynny" />
+                <q-badge v-if="up.archived" class="state-badge" data-status="queued" label="organizacja zarchiwizowana" />
+                <q-badge v-else-if="up.idle" class="state-badge" data-status="queued" label="bezczynny" />
                 <q-badge v-else class="state-badge" data-status="ready" label="aktywny" />
-                <span v-if="up.idle" class="text-caption muted">zniknie {{ up.expires }}</span>
-                <q-btn flat dense color="negative" label="Anuluj" :aria-label="`Anuluj wgrywanie pliku ${up.filename}`" :disable="saving" @click="askCancel(up)" />
+                <span v-if="up.idle && !up.archived" class="text-caption muted">zniknie {{ up.expires }}</span>
+                <q-btn v-if="!up.archived" flat dense color="negative" label="Anuluj" :aria-label="`Anuluj wgrywanie pliku ${up.filename}`" :disable="saving" @click="askCancel(up)" />
               </div>
             </q-item-section>
           </q-item>
@@ -137,7 +138,7 @@ async function cancel() {
             <q-item-label v-else caption>czeka {{ job.seconds }} (od {{ job.since }})</q-item-label>
             <div class="q-mt-xs">
               <q-badge v-if="job.state === 'running'" class="state-badge" data-status="converting" label="w toku" />
-              <q-badge v-else class="state-badge" data-status="queued" label="czeka" />
+              <q-badge v-else class="state-badge" data-status="queued" :label="job.held ? 'wstrzymane: organizacja zarchiwizowana' : 'czeka'" />
             </div>
           </q-item-section>
         </q-item>

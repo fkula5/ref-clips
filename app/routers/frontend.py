@@ -4,10 +4,9 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app import (
-    accounts, audit, auth, clip_list, config, feedback, groups, leagues, match_list, permissions, retention,
-    scoresheets, security, self_assessments, services, share, sheets, standalone, tags, training_sets, workspaces,
-)
+from app import (accounts, archive, audit, auth, clip_list, config, feedback, groups, leagues, match_list,
+                 permissions, retention, scoresheets, security, self_assessments, services, share,
+                 sheets, standalone, tags, training_sets, workspaces)
 from app.db import get_db
 from app.loaders import current_workspace, get_clip, get_match, get_training_set, get_video
 from app.models import (CLIP_STATUSES, PERIODS, RATING_VERDICTS, VIDEO_STATUSES, AuthSession, Clip, Match,
@@ -28,18 +27,20 @@ router = APIRouter(prefix="/api/frontend", dependencies=auth.PROTECTED)
 def user_data(db: Session, user: User, session: AuthSession) -> dict:
     """Roles and the menu flags are those of the session's current workspace."""
     workspace_id = workspaces.current(db, user, session)
-    available = [{"id": w.id, "name": w.name} for w in workspaces.available(db, user)]
+    available = [{"id": w.id, "name": w.name, "archived": w.archived_at is not None}
+                 for w in workspaces.available(db, user)]
     current = db.get(Workspace, workspace_id) if workspace_id is not None else None
+    live = current is None or current.archived_at is None
     return {"id": user.id, "name": user.name, "email": user.email,
             "roles": sorted(user.roles_in(workspace_id)),
             "workspaces": available,
             "pending_workspaces": workspaces.pending_names(db, user.id),
             "workspace": next((w for w in available if w["id"] == workspace_id), None),
             "can_see_members": current is not None and permissions.can_view_members(user, current),
-            "can_create_match": permissions.can_create_match(user, workspace_id),
+            "can_create_match": live and permissions.can_create_match(user, workspace_id),
             "can_access_admin": permissions.can_access_admin(user),
             "can_see_self_assessments": permissions.can_see_self_assessments(user, workspace_id),
-            "can_add_standalone_clip": permissions.can_add_standalone_clip(user, workspace_id)}
+            "can_add_standalone_clip": live and permissions.can_add_standalone_clip(user, workspace_id)}
 
 
 def match_data(match: Match, state: services.MatchState) -> dict:
@@ -72,6 +73,7 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
     filters = clip_list.parse_filters(request.query_params)
     clips, pager = clip_list.select_clip_page(db, filters, workspace_id=workspace_id)
     stats = clip_list.clip_stats(db, clips)
+    live = not archive.is_archived(db, workspace_id)
     return {
         "items": [{
             **clip_summary(clip), "match": {"id": clip.match_id, "title": clip.match.title},
@@ -80,7 +82,7 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
             "period": services.period_label(clip.video.marks, clip.time_sec),
             "comments": stats[clip.id].comments,
             "ratings": sum(count for _, count in stats[clip.id].ratings),
-            "shareable": share.offerable(user, clip), "exportable": share.has_file(clip),
+            "shareable": live and share.offerable(user, clip), "exportable": share.has_file(clip),
         } for clip in clips],
         "page": pager.page, "pages": pager.pages, "total": pager.total,
         "share_days": config.SHARE_DAYS, "share_limit": config.SHARE_MAX_CLIPS,
@@ -116,10 +118,12 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
     full_recording = (not clip.match.standalone and not video.purged_at and video.status == "ready" and video.proxy_path
                       and storage.exists(video.proxy_path))
     problem = cut_problem(clip)
+    live = archive.writable(db, clip)
     sharing = None
     if permissions.can_share_clip(user, clip):
         sharing = {
-            "can_create": bool(playable),
+            "can_create": live and bool(playable),
+            "archived": not live,
             "days": config.SHARE_DAYS,
             "links": [{
                 "id": link.id, "expiry": local(link.expires_at), "views": link.view_count,
@@ -127,7 +131,7 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
             } for link in share.active_links(db, clip.id)],
         }
     own = clip.match.standalone
-    editor = editor_data(db, clip, user) if permissions.can_describe_clip(user, clip) else None
+    editor = editor_data(db, clip, user) if live and permissions.can_describe_clip(user, clip) else None
     start, end = services.clip_range(clip)
     return {
         **clip_summary(clip),
@@ -143,14 +147,17 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
         "set_choices": [{
             "id": choice.id, "name": choice.name, "has_clip": choice.has_clip,
         } for choice in training_sets.choices_for(db, clip)]
-        if playable and permissions.can_add_clip_to_set(user, clip) else None,
+        if live and playable and permissions.can_add_clip_to_set(user, clip) else None,
         "cut_error": problem["message"] if problem else None,
-        "can_recut": bool(problem and problem["can_recut"] and permissions.can_manage_clips(user, clip.match)),
-        "can_delete": permissions.can_delete_clip(user, clip),
-        "pending": clip.status in ("new", "queued"),
+        "can_recut": live and bool(problem and problem["can_recut"]
+                                   and permissions.can_manage_clips(user, clip.match)),
+        "can_delete": live and permissions.can_delete_clip(user, clip),
+        "pending": live and clip.status in ("new", "queued"),
         "adjust": {"start": start, "end": end, "time": clip.time_sec, "video_id": video.id, "fps": video.fps or 25}
-        if config.ENABLE_V2_FEATURES and full_recording and permissions.can_manage_clips(user, clip.match) else None,
-        "can_rate": permissions.can_rate(user, clip),
+        if live and config.ENABLE_V2_FEATURES and full_recording and permissions.can_manage_clips(user, clip.match)
+        else None,
+        "can_rate": live and permissions.can_rate(user, clip),
+        "can_comment": live,
         "verdicts": [{"value": key, "label": label} for key, label in RATING_VERDICTS.items()],
         "unavailable": clip.status == "cut" and not playable,
         "stream_url": f"/clips/{clip.id}/file?v={clip.clip_version}" if playable else None,
@@ -159,14 +166,14 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
             "id": rating.id, "author": rating.coach.name, "date": local(rating.created_at),
             "verdict": RATING_VERDICTS[rating.verdict], "verdict_key": rating.verdict, "text": rating.comment,
             "mine": rating.coach_id == user.id,
-            "can_edit": permissions.can_edit_rating(user, rating),
-            "can_delete": permissions.can_delete_rating(user, rating),
+            "can_edit": live and permissions.can_edit_rating(user, rating),
+            "can_delete": live and permissions.can_delete_rating(user, rating),
         } for rating in feedback.ratings_of(db, clip)],
         "comments": [{
             "id": comment.id, "author": comment.author.name, "date": local(comment.created_at),
             "text": comment.body,
-            "can_edit": permissions.can_edit_comment(user, comment),
-            "can_delete": permissions.can_delete_comment(user, comment),
+            "can_edit": live and permissions.can_edit_comment(user, comment),
+            "can_delete": live and permissions.can_delete_comment(user, comment),
         } for comment in comments],
         "older_before": older,
     }
@@ -303,23 +310,29 @@ def matches(request: Request, response: Response, db: Session = Depends(get_db),
     }
 
 
-def video_facts(video: Video, user: User, match: Match) -> dict:
+def video_facts(video: Video, user: User, match: Match, *, archived: bool = False) -> dict:
     """What the classic recordings panel shows beyond the status: progress, expiry, missing quarter marks."""
     job = video.latest_job
     converting = video.status in ("queued", "processing")
     running = converting and job is not None and job.status == "running"
     live = video.status == "ready" and video.purged_at is None
+    queue_note = None
+    if converting and archived:
+        queue_note = "wstrzymane do przywrócenia organizacji"
+    elif converting and not running:
+        queue_note = "czeka na ffmpeg" if not vid.ffmpeg_available() else "czeka na worker"
+    expires = live and video.expires_at and not archived  # the clock stands still in the archive
     return {
         "status_key": video.status,
         "size_mb": round(video.size_bytes / 1048576) if video.size_bytes else None,
         "duration": format_clock(video.duration) if video.duration else None,
         "content": services.content_label(video.content),
         "progress": int(min(max(job.progress, 0), 1) * 100) if running else None,
-        "queue_note": ("czeka na ffmpeg" if not vid.ffmpeg_available() else "czeka na worker")
-        if converting and not running else None,
-        "expires_on": local(video.expires_at, "%d.%m.%Y") if live and video.expires_at else None,
-        "expiry_note": retention.video_expiry_note(video) if live and video.expires_at else None,
-        "missing_periods": services.missing_periods(video.content, (mark.period for mark in video.marks)) if live else [],
+        "queue_note": queue_note,
+        "expires_on": local(video.expires_at, "%d.%m.%Y") if expires else None,
+        "expiry_note": retention.video_expiry_note(video) if expires else None,
+        "missing_periods": services.missing_periods(video.content, (mark.period for mark in video.marks))
+        if live and not archived else [],
         "can_download": live and bool(video.proxy_path) and permissions.can_download_recording(user, match),
         "download_bytes": video.proxy_bytes,
     }
@@ -337,6 +350,8 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
         .where(Clip.match_id == match.id)).one()
     state = services.match_state(match.videos, services.transcode_queue(db))
     shares = share.video_shares(db, user, match.videos)
+    writable = archive.writable(db, match)
+    can_upload = writable and permissions.can_upload_to_match(user, match)
     return {
         **match_data(match, state),
         "teams_detail": [{"name": name, "color": color, "hex": color_hex(color)} for name, color in
@@ -345,23 +360,26 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
         "created_on": local(match.created_at, "%d.%m.%Y"),
         "me": user.id,
         "expiry": retention.expiry_note(match.videos),
-        "can_edit": permissions.can_edit_match(user, match),
-        "can_delete": permissions.can_delete_match(user, match),
-        "can_upload": permissions.can_upload_to_match(user, match),
-        "can_describe": permissions.can_manage_clips(user, match),
-        "pending": (any(v.status in ("uploading", "queued", "processing") for v in match.videos)
-                    or any(clip.status in ("new", "queued") for clip in clips)),
+        "can_edit": writable and permissions.can_edit_match(user, match),
+        "can_delete": writable and permissions.can_delete_match(user, match),
+        "can_upload": can_upload,
+        "can_describe": writable and permissions.can_manage_clips(user, match),
+        "can_comment": writable,
+        "pending": writable and (any(v.status in ("uploading", "queued", "processing") for v in match.videos)
+                                 or any(clip.status in ("new", "queued") for clip in clips)),
         "documents": {
-            "can_start_sheet": permissions.can_create_sheet(user, match)
+            "can_start_sheet": writable and permissions.can_create_sheet(user, match)
                                and not any(s.coach_id == user.id for s in match.sheets),
-            "can_start_assessment": permissions.can_fill_self_assessment(user, match) and not self_assessments.own_in(match, user),
+            "can_start_assessment": writable and permissions.can_fill_self_assessment(user, match)
+                                    and not self_assessments.own_in(match, user),
             "sheets": [{"id": s.id, "author": s.coach.name, "published": s.is_published,
-                        "can_edit": permissions.can_edit_sheet(user, s)} for s in sheets.visible_to(user, match)],
+                        "can_edit": writable and permissions.can_edit_sheet(user, s)}
+                       for s in sheets.visible_to(user, match)],
             "assessments": [{"id": s.id, "author": s.author.name, "published": s.is_submitted,
-                             "can_edit": permissions.can_edit_self_assessment(user, s)}
+                             "can_edit": writable and permissions.can_edit_self_assessment(user, s)}
                             for s in self_assessments.visible_to(user, match)],
             "protocol": {
-                "can_manage": permissions.can_manage_scoresheet(user, match),
+                "can_manage": writable and permissions.can_manage_scoresheet(user, match),
                 "accept": scoresheets.ACCEPT, "max_files": config.SCORESHEET_MAX_FILES,
                 "max_bytes": config.SCORESHEET_MAX_BYTES,
                 "files": [{"id": file.id, "name": file.original_filename, "size": file.size_bytes,
@@ -373,19 +391,19 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
             "chunk_bytes": config.UPLOAD_CHUNK_BYTES, "max_bytes": config.UPLOAD_MAX_BYTES,
             "periods": PERIODS, "can_add_notes": permissions.can_manage_clips(user, match),
             "notes_max_chars": config.NOTES_MAX_CHARS,
-        } if permissions.can_upload_to_match(user, match) else None,
+        } if can_upload else None,
         "videos": [{
             "id": video.id, "name": video.display_name,
             "status": VIDEO_STATUSES.get(video.status, video.status),
             "can_play": video.status == "ready" and not video.purged_at and bool(video.proxy_path),
             "purged": video.purged_at is not None,
-            "can_edit": permissions.can_upload_to_match(user, match),
-            "can_retry": video.status == "error" and bool(video.original_path)
-                         and permissions.can_upload_to_match(user, match),
-            "can_delete": permissions.can_delete_video(user, video),
+            "can_edit": can_upload,
+            "can_retry": video.status == "error" and bool(video.original_path) and can_upload,
+            "can_delete": writable and permissions.can_delete_video(user, video),
             "problem": video.error,
-            **video_facts(video, user, match),
+            **video_facts(video, user, match, archived=not writable),
             "sharing": {
+                "can_create": writable,
                 "days": config.SHARE_DAYS, "default_days": config.SHARE_DEFAULT_DAYS,
                 "expires": local(video.expires_at) if video.expires_at else None,
                 "links": [{
@@ -396,7 +414,8 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
             } if video.id in shares else None,
         } for video in match.videos],
         "clips": {
-            "items": [{**clip_summary(clip), "shareable": share.offerable(user, clip)} for clip in clips],
+            "items": [{**clip_summary(clip), "shareable": writable and share.offerable(user, clip)}
+                      for clip in clips],
             "page": pager.page, "pages": pager.pages, "total": pager.total,
             "tag_choices": [{**tag_data(item), "description": item.description} for item in tags.ordered(db)],
             "tag_ids": [str(tag_id) for tag_id in filters.tag_ids],

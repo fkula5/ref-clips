@@ -1,4 +1,4 @@
-"""Workspaces in the Vue interface: stories WS-01, WS-02, WS-05, WS-06 and WS-07, on a server of their own,
+"""Workspaces in the Vue interface: stories WS-01, WS-02, WS-05, WS-06, WS-07 and WS-08, on a server of their own,
 because a second workspace changes the menu of everybody else's tests.
 """
 import itertools
@@ -273,3 +273,84 @@ def test_switching_and_managing_members_on_a_phone(vue_ui, vue_server):
         admin.wait_for_load_state("networkidle")
         result = overflow(admin)
         assert result["scroll"] <= result["client"] and not result["bad"], (path, result)
+
+
+def test_archiving_and_restoring_a_workspace(vue_ui, vue_server):
+    name = f"Sezon {next(counter)}"
+    workspace_id = make_workspace(vue_server, name, "coach", "referee", coordinator="coach")
+    match_id = match_in(vue_server, workspace_id, "Zeta")
+    video_id = vue_server.make_ready_video(match_id)
+    archived_name = f"{name} (zarchiwizowana)"
+    vue_ui.allow(r"status of 410 .*/join/")  # the dead invite link
+
+    coordinator = signed_in(vue_ui, "coach")
+    coordinator.goto(f"/workspaces/{workspace_id}")
+    expect(coordinator.get_by_role("button", name="Zarchiwizuj organizację")).to_have_count(0)
+    coordinator.get_by_role("button", name="Utwórz link").click()
+    invite = coordinator.get_by_label("Link z zaproszeniem", exact=True).input_value()
+
+    referee = signed_in(vue_ui, "referee")
+    switch_to(referee, name)
+    referee.goto(f"/matches/{match_id}")
+    expect(referee.get_by_label("Dodaj komentarz")).to_be_visible()
+
+    # WS-08: confirmed, by the global administrator
+    admin = signed_in(vue_ui, "admin")
+    admin.goto(f"/workspaces/{workspace_id}")
+    admin.get_by_role("button", name="Zarchiwizuj organizację").click()
+    dialog = admin.get_by_role("dialog")
+    expect(dialog).to_contain_text("publiczne linki będą działać")
+    dialog.get_by_role("button", name="Zarchiwizuj", exact=True).click()
+    expect(admin.get_by_text(f"Zarchiwizowano organizację „{name}”.")).to_be_visible()
+    expect(admin.get_by_role("button", name="Przywróć organizację")).to_be_visible()
+    expect(admin.get_by_role("button", name="Utwórz link")).to_have_count(0)
+    expect(admin.get_by_role("button", name="Zarchiwizuj organizację")).to_have_count(0)
+    admin.goto("/admin/workspaces")
+    expect(row(admin, name)).to_contain_text("zarchiwizowana")
+
+    referee.reload()
+    # Nobody keeps an archived workspace selected, and a link to its match still opens it.
+    expect(referee.get_by_role("status").filter(has_text="jest zarchiwizowana")).to_be_visible()
+    expect(switcher(referee)).to_contain_text(archived_name)
+    expect(referee.get_by_role("heading", name=re.compile("Zeta"))).to_be_visible()
+    expect(referee.get_by_label("Dodaj komentarz")).to_have_count(0)
+    expect(referee.get_by_role("button", name="Udostępnij nagranie")).to_have_count(0)
+    expect(referee.get_by_role("link", name=re.compile("Pobierz nagranie")).first).to_be_visible()
+
+    referee.goto(f"/recordings/{video_id}")
+    player = referee.locator("video")
+    expect(player).to_be_visible()
+    player.evaluate("video => video.play()")
+    referee.wait_for_function("() => document.querySelector('video').currentTime > 0.2")
+    player.evaluate("video => video.pause()")
+    expect(referee.get_by_role("link", name="Pobierz nagranie")).to_be_visible()
+    for action in ("Wytnij", "Znacznik z notatką", "Początek"):
+        expect(referee.get_by_role("button", name=re.compile(action))).to_have_count(0)
+
+    referee.goto("/matches")
+    switch_to(referee, "PZK")
+    switcher(referee).click()
+    expect(referee.get_by_role("option", name=archived_name, exact=True)).to_be_visible()
+    referee.keyboard.press("Escape")
+
+    visitor = vue_ui.page()
+    visitor.goto(invite)
+    expect(visitor.get_by_text("nie przyjmuje nowych osób")).to_be_visible()
+
+    phone = signed_in(vue_ui, "referee", mobile=True)
+    phone.goto(f"/matches/{match_id}")
+    expect(phone.get_by_role("status").filter(has_text="jest zarchiwizowana")).to_be_visible()
+    result = overflow(phone)
+    assert result["scroll"] <= result["client"] and not result["bad"], result
+    phone.get_by_role("button", name=re.compile("menu główne")).tap()
+    expect(phone.get_by_role("dialog", name="Menu główne").get_by_text(archived_name)).to_be_visible()
+
+    admin.goto(f"/workspaces/{workspace_id}")
+    admin.get_by_role("button", name="Przywróć organizację").click()
+    admin.get_by_role("dialog").get_by_role("button", name="Przywróć", exact=True).click()
+    expect(admin.get_by_text(f"Przywrócono organizację „{name}”.")).to_be_visible()
+    expect(admin.get_by_role("button", name="Utwórz link")).to_be_visible()
+
+    referee.goto(f"/matches/{match_id}")
+    expect(referee.get_by_label("Dodaj komentarz")).to_be_visible()
+    expect(referee.get_by_role("status").filter(has_text="jest zarchiwizowana")).to_have_count(0)

@@ -23,6 +23,7 @@ watch(data, sheet => {
   if (!sheet) return
   values.value = { ...sheet.values }
   markClean()
+  if (editing.value && !sheet.can_edit) void router.replace({ name: 'sheet', params: { id: sheet.id, mode: '' } })
 })
 
 function emptyFields(sheet: Sheet) {

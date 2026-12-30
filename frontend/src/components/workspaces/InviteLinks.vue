@@ -7,7 +7,7 @@ import MetaRow from '../common/MetaRow.vue'
 
 interface InviteLink { id: number; created: string; expires: string; creator: string | null }
 
-const props = defineProps<{ workspaceId: number; links: InviteLink[]; days: number }>()
+const props = defineProps<{ workspaceId: number; links: InviteLink[]; days: number; canCreate: boolean }>()
 const emit = defineEmits<{ saved: [] }>()
 const { submit } = useSession()
 const url = ref('')
@@ -65,9 +65,10 @@ async function copy() {
 <template>
   <section aria-label="Linki z zaproszeniem" class="q-mb-lg">
     <h2 class="text-h6">Linki z zaproszeniem</h2>
-    <p class="muted">Z jednego linku może skorzystać wiele osób przez {{ days }} dni. Każdą prośbę o dołączenie trzeba zatwierdzić.</p>
+    <p v-if="canCreate" class="muted">Z jednego linku może skorzystać wiele osób przez {{ days }} dni. Każdą prośbę o dołączenie trzeba zatwierdzić.</p>
+    <p v-else class="muted">Linki nie przyjmują nowych osób, dopóki organizacja jest zarchiwizowana.</p>
     <q-banner v-if="error" class="error-banner q-mb-sm" role="alert">{{ error }}</q-banner>
-    <q-btn outline color="primary" no-caps label="Utwórz link" :loading="busy" @click="create" />
+    <q-btn v-if="canCreate" outline color="primary" no-caps label="Utwórz link" :loading="busy" @click="create" />
     <div v-if="url" class="q-mt-md" role="status">
       <p class="q-mb-sm">Skopiuj link teraz, bo później nie da się go odczytać.</p>
       <q-input :model-value="url" readonly outlined label="Link z zaproszeniem" @focus="($event.target as HTMLInputElement).select()">

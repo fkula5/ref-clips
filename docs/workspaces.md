@@ -1,4 +1,4 @@
-# ref-clips: workspaces (partly implemented)
+# ref-clips: workspaces
 
 A workspace (UI name „Organizacja”) is the access boundary of the app. Example workspace names: "PZK", "RC 2026/27". Training groups stay a subdivision that only organises views.
 
@@ -11,9 +11,9 @@ A workspace (UI name „Organizacja”) is the access boundary of the app. Examp
 | WS-05 Appoint and remove coaches | Implemented |
 | WS-06 See only the current workspace | Implemented |
 | WS-07 Switch between workspaces | Implemented |
-| WS-08 Archive a workspace | Planned |
+| WS-08 Archive a workspace | Implemented, with restoring |
 
-The implemented behaviour is described in detail in section 19 of `user-stories.md`. Where the rest of this document speaks of archiving, it describes plans.
+The behaviour is described in detail in section 19 of `user-stories.md`.
 
 ## Roles
 
@@ -75,8 +75,10 @@ As a member of several workspaces, I switch between them, so that I can work in 
 ### WS-08 Archive a workspace
 As an administrator, I archive a workspace, so that it stops being used without losing data.
 
-- An archived workspace is read-only.
+- An archived workspace is read-only, for the administrator too. Only what takes access away (share and invite links, members, requests) or concerns one person stays possible.
 - Archiving deletes nothing.
+- Public share links keep working until revoked.
+- The administrator can restore it, so that a mistake is not permanent.
 
 ## Migration
 
@@ -96,4 +98,4 @@ As an administrator, I archive a workspace, so that it stops being used without 
 
 1. Tables and migration into the default workspace "PZK", with no change in behaviour.
 2. Filter every query and every media file by workspace, with tests that check for cross-workspace leaks.
-3. Interface: workspace switcher and members (done), invites (done), archiving (next).
+3. Interface: workspace switcher and members, invites, archiving.

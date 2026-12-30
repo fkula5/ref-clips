@@ -6,7 +6,7 @@ import { useSession } from '../../composables/useSession'
 import LoadingSkeleton from '../common/LoadingSkeleton.vue'
 import MetaRow from '../common/MetaRow.vue'
 
-interface Row { id: number; name: string; coordinator: string | null; members: number }
+interface Row { id: number; name: string; coordinator: string | null; members: number; archived: boolean }
 const router = useRouter()
 const session = useSession()
 const { data, error, loading, saving, save } = useResource<{ items: Row[]; name_max: number }>(() => '/admin/workspaces')
@@ -38,7 +38,10 @@ async function create() {
       <q-list bordered separator class="surface-panel rounded-borders">
         <q-item v-for="row in data.items" :key="row.id">
           <q-item-section>
-            <q-item-label class="text-weight-medium">{{ row.name }}</q-item-label>
+            <q-item-label class="text-weight-medium row items-center q-gutter-x-sm">
+              <span>{{ row.name }}</span>
+              <q-badge v-if="row.archived" class="state-badge" data-status="queued" label="zarchiwizowana" />
+            </q-item-label>
             <q-item-label caption><MetaRow :items="[row.coordinator ? `Koordynator: ${row.coordinator}` : 'Brak koordynatora', `Liczba osób: ${row.members}`]" /></q-item-label>
             <div class="q-mt-sm">
               <q-btn flat dense no-caps color="primary" label="Zarządzaj" :aria-label="`Zarządzaj: ${row.name}`" :to="{ name: 'workspace', params: { id: row.id } }" />

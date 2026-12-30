@@ -7,7 +7,7 @@ import type { ClipFeedback } from '../../types/api'
 import ConfirmAction from './ConfirmAction.vue'
 
 interface CommentPage { items: ClipFeedback[]; older_before: number | null }
-const props = defineProps<{ base: string }>()
+const props = defineProps<{ base: string; canAdd: boolean }>()
 const { data, error, loading, saving, refresh, save } = useResource<CommentPage>(() => `${props.base}/comments`)
 const older = ref<ClipFeedback[]>([])
 const cursor = ref<number | null>(null)
@@ -79,7 +79,7 @@ async function loadOlder() {
       </q-item>
     </q-list>
     <div ref="form">
-      <q-form v-if="data" class="q-gutter-sm q-mt-md" @submit="change">
+      <q-form v-if="data && canAdd" class="q-gutter-sm q-mt-md" @submit="change">
         <q-input v-model="text" outlined type="textarea" :label="formId ? 'Edytuj komentarz' : 'Dodaj komentarz'" :disable="saving" :rules="[v => Boolean(v?.trim()) || 'Wpisz komentarz.']" />
         <q-btn type="submit" color="primary" label="Zapisz komentarz" :loading="saving" />
         <q-btn v-if="formId" flat label="Anuluj" @click="formId = undefined; text = ''" />

@@ -138,13 +138,14 @@ def update_match(request: Request, db: Session = Depends(get_db), match: Match =
 @router.post("/matches/{match_id}/delete")
 def delete_match(request: Request, db: Session = Depends(get_db), match: Match = Depends(get_match),
                  user: User = require(permissions.can_delete_match, get_match)):
-    for video in match.videos:
-        services.remove_video_files(video)
-    scoresheet_files = [s.path for s in match.scoresheets]
-    for up in db.scalars(select(UploadSession).where(UploadSession.match_id == match.id)):
-        storage.delete(uploads.part_key(up.id))
+    videos = list(match.videos)
+    files = [s.path for s in match.scoresheets]
+    files += [uploads.part_key(up.id)
+              for up in db.scalars(select(UploadSession).where(UploadSession.match_id == match.id))]
     db.delete(match)
     db.commit()
-    for key in scoresheet_files:
+    for video in videos:
+        services.remove_video_files(video)
+    for key in files:
         storage.delete(key)
     return Response(status_code=204)

@@ -87,10 +87,14 @@ def workspace_page(request: Request, db: Session = Depends(get_db), workspace: W
                    user: User = Depends(current_user)):
     mark_seen(request, db, workspace_id=workspace.id)
     administrator = permissions.can_manage_workspaces(user)
+    live = workspace.archived_at is None
     listed = members.members(db, workspace)
     coordinator = next((m for m in listed if m.id == workspace.coordinator_id), None)
     return JSONResponse({
         "id": workspace.id, "name": workspace.name,
+        "archived": None if live else local(workspace.archived_at, "%d.%m.%Y"),
+        "can_archive": administrator,
+        "pending_work": members.pending_work(db, workspace) if administrator and live else None,
         "coordinator": {"id": coordinator.id, "name": coordinator.name} if coordinator else None,
         "items": [{
             "id": member.id, "name": member.name, "active": member.is_active,
@@ -98,8 +102,8 @@ def workspace_page(request: Request, db: Session = Depends(get_db), workspace: W
             "coordinator": member.id == workspace.coordinator_id,
             "coach": "coach" in member.membership(workspace.id).roles,
             "referee": "referee" in member.membership(workspace.id).roles,
-            "can_change_coach": permissions.can_change_coach_role(user, workspace, member),
-            "can_change_referee": permissions.can_change_referee_role(user, workspace, member),
+            "can_change_coach": live and permissions.can_change_coach_role(user, workspace, member),
+            "can_change_referee": live and permissions.can_change_referee_role(user, workspace, member),
             "can_remove": permissions.can_remove_member(user, workspace, member),
         } for member in listed],
         # The address is shown to whoever decides: a name typed at registration proves nothing about the person.
@@ -116,8 +120,20 @@ def workspace_page(request: Request, db: Session = Depends(get_db), workspace: W
                 User.id.not_in(_listed_as(workspace, "pending")))),
             "add": _account_options(db, select(User).where(
                 User.id.not_in(_listed_as(workspace, "pending", "active")))),
-        } if administrator else None,
+        } if administrator and live else None,
     }, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{workspace_id}/archive")
+def archive_workspace(db: Session = Depends(get_db), workspace: Workspace = Depends(administered)):
+    _attempt(db, lambda: members.archive(db, workspace))
+    return _result(f"Zarchiwizowano organizację „{workspace.name}”.")
+
+
+@router.post("/{workspace_id}/restore")
+def restore_workspace(db: Session = Depends(get_db), workspace: Workspace = Depends(administered)):
+    _attempt(db, lambda: members.restore(db, workspace))
+    return _result(f"Przywrócono organizację „{workspace.name}”.")
 
 
 @router.post("/{workspace_id}/coordinator")

@@ -7,9 +7,9 @@ from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
-from app import permissions, sheets, workspaces
+from app import archive, permissions, sheets, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.loaders import get_match
@@ -50,11 +50,13 @@ async def posted_values(request: Request) -> dict[str, str]:
 
 
 def _data(sheet: Sheet, user: User) -> JSONResponse:
+    writable = archive.writable(object_session(sheet), sheet)
     return JSONResponse({
         "id": sheet.id, "match": {"id": sheet.match_id, "title": sheet.match.title},
         "author": sheet.coach.name, "published": sheet.is_published,
-        "can_edit": permissions.can_edit_sheet(user, sheet), "can_publish": permissions.can_publish_sheet(user, sheet),
-        "can_delete": permissions.can_delete_sheet(user, sheet),
+        "can_edit": writable and permissions.can_edit_sheet(user, sheet),
+        "can_publish": writable and permissions.can_publish_sheet(user, sheet),
+        "can_delete": writable and permissions.can_delete_sheet(user, sheet),
         "changes": [] if sheet.is_published else sheets.crew_changes(sheet),
         "values": sheets.form_values(sheet),
         "difficulties": [{"value": key, "label": label} for key, label in SHEET_DIFFICULTIES.items()],

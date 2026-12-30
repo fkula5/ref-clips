@@ -1,7 +1,7 @@
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app import workspaces
+from app import archive, workspaces
 from app.auth import current_user
 from app.db import get_db
 from app.models import Clip, Comment, Match, MatchScoresheet, PeriodMark, ShareLink, TrainingSet, User, Video
@@ -12,10 +12,11 @@ def current_workspace(request: Request, db: Session = Depends(get_db),
     return workspaces.current(db, user, request.state.session)
 
 
-def creation_workspace(workspace_id: int | None = Depends(current_workspace)) -> int:
+def creation_workspace(workspace_id: int | None = Depends(current_workspace), db: Session = Depends(get_db)) -> int:
     """Where content without a parent is created; content made from a parent takes the parent's workspace."""
     if workspace_id is None:
         raise HTTPException(403, workspaces.NO_WORKSPACE_MESSAGE)
+    archive.require_live(db, workspace_id)
     return workspace_id
 
 

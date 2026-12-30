@@ -103,6 +103,9 @@ async function logout() {
         <p v-if="$q.screen.lt.md && (user?.workspaces.length ?? 0) > 1" class="current-workspace muted">
           Organizacja: <strong>{{ user?.workspace?.name }}</strong>
         </p>
+        <q-banner v-if="user?.workspace?.archived" class="notice-warning q-ma-md" role="status">
+          Organizacja „{{ user.workspace.name }}” jest zarchiwizowana. Można ją przeglądać, odtwarzać i pobierać z niej pliki, ale niczego nie można w niej zmienić.
+        </q-banner>
         <p v-if="awaiting && !noWorkspace && route.name === 'matches'" class="current-workspace muted" role="status">
           Czekasz na zatwierdzenie prośby o dołączenie: {{ awaiting }}.
         </p>
