@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.34.1](https://github.com/fkula5/ref-clips/compare/v1.34.0...v1.34.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* start on a database newer than the code so a rollback works ([#141](https://github.com/fkula5/ref-clips/issues/141)) ([2d74a93](https://github.com/fkula5/ref-clips/commit/2d74a93b9e5ab8be477559d1dc25d447a7dfec5f))
+* take back a removed member's links and show action results on screen ([#138](https://github.com/fkula5/ref-clips/issues/138)) ([98da8d2](https://github.com/fkula5/ref-clips/commit/98da8d27daa4d89bdaa85a9dbe5d6e637ebfb7b3))
+
 ## [1.34.0](https://github.com/fkula5/ref-clips/compare/v1.33.0...v1.34.0) (2026-12-30)
 
 
