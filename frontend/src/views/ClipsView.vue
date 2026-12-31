@@ -3,7 +3,7 @@ import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import ResponsiveFilters from '../components/common/ResponsiveFilters.vue'
 import ClipListSummary from '../components/clips/ClipListSummary.vue'
 import TagPicker from '../components/clips/TagPicker.vue'
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchLibrary } from '../api/clips'
 import { errorMessage } from '../api/client'
@@ -33,6 +33,8 @@ const error = ref('')
 const loading = ref(false)
 const refresh = ref(0)
 const selection = useClipSelection('library')
+const filtered = computed(() => [...Object.keys(labels), 'since', 'tag', 'video_id']
+  .some(key => [route.query[key]].flat().some(Boolean)))
 
 watch([() => route.query, refresh], async ([query], _, onCleanup) => {
   if (route.name !== 'clips') return
@@ -100,7 +102,7 @@ function changePage(page: number) {
       <template #action><q-btn flat label="Ponów" @click="refresh++" /></template>
     </q-banner>
     <template v-else-if="library">
-      <p v-if="!library.total" class="muted">Brak klipów dla wybranych filtrów.</p>
+      <p v-if="!library.total" class="muted">{{ filtered ? 'Brak klipów dla wybranych filtrów.' : 'Nie ma jeszcze klipów.' }}</p>
       <template v-else>
         <p class="info-context">Liczba wyników: {{ library.total }}</p>
         <q-list bordered separator class="surface-panel rounded-borders">

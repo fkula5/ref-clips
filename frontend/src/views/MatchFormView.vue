@@ -71,7 +71,7 @@ async function save() {
   <q-page class="matches-page document-page">
     <header class="page-heading"><h1>{{ matchId ? 'Edytuj mecz' : 'Dodaj mecz' }}</h1></header>
     <LoadingSkeleton v-if="loading && !form" variant="form" label="Ładowanie formularza meczu" />
-    <q-banner v-if="error" class="error-banner q-mb-md" role="alert">
+    <q-banner v-if="error" v-reveal="error" class="error-banner q-mb-md" role="alert">
       {{ error }}
       <template v-if="!form" #action><q-btn flat label="Ponów" @click="refresh++" /></template>
     </q-banner>

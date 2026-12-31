@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { errorMessage } from '../../api/client'
 import type { ClipSelection } from '../../composables/useClipSelection'
 import { useSession } from '../../composables/useSession'
+import { dayOption } from '../../utils/plural'
 
 const props = defineProps<{ selection: ClipSelection; days: number[]; limit: number; canExport?: boolean }>()
 const session = useSession()
@@ -47,7 +48,7 @@ async function createShare() {
       <div v-if="selection.count.value" class="row items-center q-gutter-sm">
         <span class="selection-count" role="status">Zaznaczone: {{ selection.count.value }}</span>
         <span v-if="tooMany" class="text-negative">najwyżej {{ limit }} w jednym linku</span>
-        <q-select v-if="canShare" v-model="shareDays" :options="days" dense outlined label="Ważność (dni)" />
+        <q-select v-if="canShare" v-model="shareDays" :options="days.map(dayOption)" emit-value map-options dense outlined label="Ważny przez" class="share-days" />
         <q-btn v-if="canShare" color="primary" label="Udostępnij wybrane" :loading="sharing" @click="createShare" />
         <q-btn v-if="canExport && exportLink" outline label="Pobierz wybrane jako ZIP" :href="exportLink" />
         <q-btn flat label="Wyczyść zaznaczenie" @click="selection.clear()" />

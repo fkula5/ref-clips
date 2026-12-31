@@ -237,8 +237,21 @@ def can_share_video(user, video) -> bool:
         _has(user, ws, REFEREE) and (match.created_by == user.id or is_official(user, match))))
 
 
+def _workspaces_of_share(link) -> set[int]:
+    """Empty once every clip of the link is gone."""
+    if link.video is not None:
+        return {link.video.match.workspace_id}
+    return {item.clip.match.workspace_id for item in link.items}
+
+
 def can_revoke_share(user, link) -> bool:
-    return can_view(user) and (_is_admin(user) or link.created_by == user.id)
+    """Its creator, and whoever manages the members of the workspace whose content it shows."""
+    if not can_view(user):
+        return False
+    if _is_admin(user) or link.created_by == user.id:
+        return True
+    found = _workspaces_of_share(link)
+    return bool(found) and all(_has(user, workspace_id, COACH) for workspace_id in found)
 
 
 def can_rate(user, clip) -> bool:

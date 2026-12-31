@@ -46,6 +46,7 @@ async function publish() {
 }
 
 async function persist(action: 'save' | 'publish' | 'refresh') {
+  notice.value = ''
   const result = await save<{ id: number; editing: boolean; notes: string[] }>(`${base.value}/edit`, { ...values.value, action })
   if (!result) return
   markClean()
@@ -53,8 +54,8 @@ async function persist(action: 'save' | 'publish' | 'refresh') {
     notice.value = result.notes.join(' ') || 'Zapisano szkic.'
     refresh()
   } else {
-    notice.value = action === 'publish' ? 'Opublikowano arkusz.' : 'Zapisano arkusz.'
     await router.replace({ name: 'sheet', params: { id: result.id, mode: '' } })
+    notice.value = action === 'publish' ? 'Opublikowano arkusz.' : 'Zapisano arkusz.'
   }
 }
 
@@ -72,8 +73,8 @@ async function remove() {
     <q-btn flat class="print-hide" label="Wróć do meczu" :to="data ? { name: 'match-detail', params: { id: data.match.id }, hash: '#arkusz' } : { name: 'matches' }" />
     <header class="page-heading"><div><h1>Arkusz oceny sędziów</h1><p v-if="data" class="muted meta-row"><MetaRow :items="metaParts(data.match.title)" /><span>{{ data.author }}</span><span>{{ data.published ? 'Opublikowany' : 'Szkic' }}</span></p></div></header>
     <LoadingSkeleton v-if="loading && !data" variant="detail" label="Ładowanie arkusza oceny" />
-    <q-banner v-if="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
-    <q-banner v-if="notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>
+    <q-banner v-if="error" v-reveal="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
+    <q-banner v-if="notice" v-reveal="notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>
     <template v-if="data">
       <div class="row q-gutter-sm q-mb-md print-hide">
         <q-btn v-if="editing" flat label="Podgląd" :to="{ name: 'sheet', params: { id: data.id, mode: '' } }" />

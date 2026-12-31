@@ -264,7 +264,8 @@ passes it on. One link serves many people, is valid for 7 days (`WORKSPACE_INVIT
 3. Joining creates a pending membership with the referee role, which gives no access. The coordinator, a coach or an
    administrator approves or rejects it on the workspace page; they get a notification.
 
-Revoking a link, or its expiry, also stops registrations that are not finished; waiting requests stay.
+Revoking a link, or its expiry, also stops registrations that are not finished; waiting requests stay. A link is revoked
+automatically when its creator is removed from the workspace, loses the coach role there or is deactivated.
 
 Limits (constants in `app/config.py`, enforced in `app/invites.py`; counted in `password_reset_requests`, rows deleted after
 24 hours):
@@ -450,7 +451,7 @@ does not stop the others):
 
 On the clip page („Udostępnij linkiem” — "Share with a link") or on the clip list („Udostępnij zaznaczone” — "Share selected"), the administrator, the coach
 and the marker's author create a link `https://…/s/<kod>` (validity 1, 7 or 30 days, default 7). A person without an account can view
-the clips and download them (one clip: MP4, several: one ZIP). The link can be revoked on the clip page (by its creator or the administrator),
+the clips and download them (one clip: MP4, several: one ZIP). The link can be revoked on the clip page (by its creator, the workspace's coordinator and coaches, or the administrator),
 where the active links and the number of visits are also shown. The full address is shown only once, after creation; the database holds a hash of the code.
 
 Publicly only the video, the league and the decision category are visible — no names, teams, dates, descriptions, ratings or comments
@@ -464,7 +465,8 @@ Next to each ready recording on the match page („Udostępnij nagranie” — "
 (its crew or the one who added the match) create a link of the same kind (`/s/<kod>`, 1, 7 or 30 days). The recipient watches the 720p working copy
 with seeking and downloads the MP4. The page shows only the video, the match title (date and teams), the league, what the file holds and the expiry —
 no referees, recording label, clips, markers, comments or ratings. The link never outlives the recording's own retention date; after the recording is
-purged the link shows „Nagranie jest niedostępne” (410). Active links are listed under the recording and revoked there (creator or administrator).
+purged the link shows „Nagranie jest niedostępne” (410). Active links are listed under the recording and revoked there (creator, the workspace's coordinator and coaches, or
+administrator). Removing a person from a workspace revokes their links to its content.
 Routes: `/s/<kod>/video`, `/video/file` (Range), `/video/download`. Migration `mvp0017` adds `share_links.video_id`.
 
 ### Clips without a match
@@ -735,6 +737,7 @@ app/accounts.py        logowanie z limitem prób, sesje, zaproszenia, zarządzan
 app/password_reset.py reset hasła mailem: limity, wiadomość, wysyłka w tle
 app/invites.py         linki z zaproszeniem do organizacji: dołączanie, zakładanie konta, prośby; strony: app/routers/invites.py
 app/permissions.py     uprawnienia (czyste funkcje, jedno miejsce)
+app/revocation.py      unieważnianie linków osoby, która straciła prawo do nich
 app/create_admin.py    polecenie zakładające pierwszego administratora
 app/routers/           trasy: logowanie, panel admina, mecze, nagrania/odtwarzacz/notatki, klipy, ekran opisywania
 app/clip_list.py       filtry klipów z adresu (zakładka meczu, /clips, poprzedni/następny), podsumowanie ocen

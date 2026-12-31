@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import MatchFilters from '../components/matches/MatchFilters.vue'
 import MatchListItem from '../components/matches/MatchListItem.vue'
@@ -7,6 +9,8 @@ import { useSession } from '../composables/useSession'
 
 const { user } = useSession()
 const { filters, result, loading, error, refresh, applyFilters, changePage } = useMatches()
+const route = useRoute()
+const filtered = computed(() => ['level', 'person', 'group', 'mine', 'date_from', 'date_to'].some(key => route.query[key]))
 </script>
 
 <template>
@@ -33,8 +37,14 @@ const { filters, result, loading, error, refresh, applyFilters, changePage } = u
         <q-banner v-for="warning in result.errors" :key="warning" class="notice-warning q-ma-md">{{ warning }}</q-banner>
         <div v-if="!result.items.length" class="empty-state">
           <q-icon name="video_library" size="48px" />
-          <h2>Brak meczów dla wybranych filtrów</h2>
-          <p>Zmień filtry, aby zobaczyć inne wyniki.</p>
+          <template v-if="filtered">
+            <h2>Brak meczów dla wybranych filtrów</h2>
+            <p>Zmień filtry, aby zobaczyć inne wyniki.</p>
+          </template>
+          <template v-else>
+            <h2>Nie ma jeszcze meczów</h2>
+            <p v-if="user?.can_create_match">Pierwszy dodasz przyciskiem „Dodaj mecz”.</p>
+          </template>
         </div>
         <div v-else class="match-list">
           <MatchListItem v-for="match in result.items" :key="match.id" :match="match" />

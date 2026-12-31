@@ -7,7 +7,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import notify, uploads, workspaces
+from app import notify, revocation, uploads, workspaces
 from app.models import (AuthSession, Clip, GroupMember, Match, TrainingGroup, UploadSession, User, Video,
                         Workspace)
 from app.timeutil import utcnow
@@ -120,7 +120,12 @@ def set_coordinator(db: Session, workspace: Workspace, user_id: str) -> User:
     """The previous coordinator stays a member with the roles they were given explicitly."""
     user = _account(db, user_id)
     _enrol(user, workspace.id, ())
+    previous = db.get(User, workspace.coordinator_id) if workspace.coordinator_id else None
     workspace.coordinator_id = user.id
+    if previous is not None:
+        db.flush()
+        db.expire(previous, ["coordinated"])
+        revocation.invite_links(db, previous)
     db.commit()
     return user
 
@@ -128,6 +133,7 @@ def set_coordinator(db: Session, workspace: Workspace, user_id: str) -> User:
 def set_role(db: Session, workspace: Workspace, user: User, role: str, held: bool) -> None:
     roles = user.membership(workspace.id).roles
     user.set_member_roles(workspace.id, roles | {role} if held else roles - {role})
+    revocation.invite_links(db, user)
     db.commit()
 
 
@@ -159,7 +165,7 @@ def _leave_groups(db: Session, workspace: Workspace, user: User, actor: User) ->
 def remove(db: Session, workspace: Workspace, user: User, actor: User) -> list[str]:
     """Returns the names of the training groups the coordinator took over. Crew slots, clips, sheets and the rest
     of the account's content stay as they are. In an archived workspace nothing is handed over or deleted: the
-    account only loses its place.
+    account only loses its place and its links.
     """
     handed_over = _leave_groups(db, workspace, user, actor)
     if workspace.coordinator_id == user.id:
@@ -167,6 +173,8 @@ def remove(db: Session, workspace: Workspace, user: User, actor: User) -> list[s
     user.member_rows.remove(user.membership(workspace.id))
     db.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.workspace_id == workspace.id)
                .values(workspace_id=None))
+    revocation.public_links(db, user, workspace.id)
+    revocation.invite_links(db, user)
     db.commit()
     if not user.is_admin and workspace.archived_at is None:  # an administrator can still finish the upload
         # Nobody else can finish it, and it would hold disk space until it expires.

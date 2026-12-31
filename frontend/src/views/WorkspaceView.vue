@@ -88,8 +88,8 @@ function confirm() {
 }
 
 const dialogs = {
-  remove: { title: 'Usunąć z organizacji?', label: 'Usuń', message: (name: string) => `${name} straci dostęp do tej organizacji i zniknie z jej grup szkoleniowych. Niedokończone wgrywania zostaną przerwane. Mecze, klipy, oceny i arkusze zostaną.` },
-  coach: { title: 'Odebrać rolę szkoleniowca?', label: 'Odbierz', message: (name: string) => `${name} straci uprawnienia szkoleniowca w tej organizacji, także do prowadzenia grup.` },
+  remove: { title: 'Usunąć z organizacji?', label: 'Usuń', message: (name: string) => `${name} straci dostęp do tej organizacji i zniknie z jej grup szkoleniowych. Publiczne linki tej osoby do klipów i nagrań tej organizacji przestaną działać. Linki z zaproszeniem, które utworzyła ta osoba, też przestaną działać, chyba że jest administratorem. Niedokończone wgrywania zostaną przerwane. Mecze, klipy, oceny i arkusze zostaną.` },
+  coach: { title: 'Odebrać rolę szkoleniowca?', label: 'Odbierz', message: (name: string) => `${name} straci uprawnienia szkoleniowca w tej organizacji, także do prowadzenia grup. Linki z zaproszeniem, które utworzyła ta osoba, przestaną działać, chyba że jest administratorem.` },
   reject: { title: 'Odrzucić prośbę?', label: 'Odrzuć', message: (name: string) => `${name} nie dołączy do tej organizacji. Konto zostaje.` },
 }
 
@@ -108,8 +108,8 @@ function labels(member: Member) {
       </div>
     </header>
     <LoadingSkeleton v-if="loading && !data" variant="list" label="Ładowanie organizacji" />
-    <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
-    <q-banner v-if="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
+    <q-banner v-if="error" v-reveal="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
+    <q-banner v-if="notice" v-reveal="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
     <template v-if="data">
       <q-banner v-if="data.archived" class="notice-warning q-mb-lg">
         Zarchiwizowana {{ data.archived }}. Można tylko usuwać osoby, odrzucać prośby i unieważniać linki.

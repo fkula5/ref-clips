@@ -402,6 +402,7 @@ As the author of a comment, or as an admin, I change or delete it, so that mista
 As any signed-in user, I browse all clips in „Klipy”, so that I can find examples across matches.
 
 - The list shows 50 clips per page: the match, time, category, referee, description, rating and comment counts, and a source label.
+- With no clips and no filter set it says „Nie ma jeszcze klipów.”; „Brak klipów dla wybranych filtrów.” only when a filter is set. The match list does the same.
 - Clips without a match appear in the same list.
 
 ### LIB-02 Filter the clip library
@@ -457,7 +458,8 @@ As a visitor, I am told clearly why a link does not work, so that I can ask the 
 As the creator of a link, or as an admin, I revoke it, so that people with the link lose access.
 
 - „Unieważnij” asks „Unieważnić link?” and warns that people with the link lose access, while downloaded files remain with them.
-- Only the link's creator or an admin can revoke it.
+- The link's creator, the coordinator and coaches of the workspace whose content it shows, and admins can revoke it, also in an archived workspace.
+- Removing a person from a workspace revokes their public links to its content; their links to other workspaces keep working (WS-05).
 
 ### SHR-06 Views and busy server
 As the creator of a link, I see how many times it was opened, so that I know whether it is used.
@@ -824,6 +826,7 @@ As a coordinator or coach, I create an invite link to my workspace, so that many
 - One link serves many people and is valid for 7 days. A workspace can have several links at once.
 - The list shows the valid links with their expiry, creation time and author. „Unieważnij” asks for confirmation.
 - A revoked or expired link admits nobody new, including people who asked for a confirmation e-mail and have not used it yet. Requests already waiting stay.
+- A link is revoked automatically when its author can no longer manage links there: removed from the workspace, no longer its coach or coordinator, or deactivated (then all their links). An admin keeps them unless deactivated.
 - The app does not send the link itself; the coach passes it on.
 
 ### WS-04 Join through an invite link
@@ -849,14 +852,14 @@ As a coordinator or coach, I manage the members of my workspace, so that trusted
 - They also decide about requests to join and manage invite links (WS-03, WS-04).
 - „Usuń z organizacji” asks for confirmation. A coach can remove members who are neither coaches nor the coordinator; the coordinator can remove everyone but themself; only an admin can remove the coordinator.
 - Coordinators and coaches see no account outside their workspace.
-- A removed member loses access at once, their selected workspace is forgotten and they leave its training groups. A group left without a coach passes to the coordinator, if there is one. Their unfinished uploads there are discarded. Matches, crew slots, clips, ratings, sheets, self-assessments and public share links stay.
+- A removed member loses access at once, their selected workspace is forgotten and they leave its training groups. A group left without a coach passes to the coordinator, if there is one. Their unfinished uploads there are discarded. Their public share links to content of the workspace are revoked (the confirmation says so), and so are their invite links (WS-03). Matches, crew slots, clips, ratings, sheets and self-assessments stay.
 
 ### WS-06 See only the current workspace
 As a member, I see only the content of the current workspace, so that other work stays out of my view.
 
 - Lists, filters and pickers show the current workspace. Notifications and the e-mail summary cover every workspace of the member.
 - Content of a workspace the user is not a member of answers as if it did not exist.
-- An account without any workspace can sign in and sees only the notice „Brak organizacji”, or „Czekasz na zatwierdzenie” while a request to join is waiting (WS-04).
+- An account without any workspace can sign in and sees only the notice „Brak organizacji”, or „Czekasz na zatwierdzenie” while a request to join is waiting (WS-04). It gets no names from the shared dictionaries (categories, leagues, tags) and no job counts either.
 
 ### WS-07 Switch between workspaces
 As a member of several workspaces, I switch between them, so that I can work in each one.

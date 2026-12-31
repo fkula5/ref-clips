@@ -15,6 +15,7 @@ const notice = ref('')
 const confirmDelete = ref(false)
 const deleting = ref<Entry | null>(null)
 const adding = ref(false)
+const opened = ref(0)
 const sections = computed(() => {
   const items = data.value?.items ?? []
   return data.value?.groups?.map(group => ({ name: group, items: items.filter(item => item.group === group) }))
@@ -23,6 +24,7 @@ const sections = computed(() => {
 
 function edit(item: Entry | null) {
   editing.value = item
+  opened.value++
   adding.value = !item
   draft.value = { name: item?.name ?? '', group: item?.group ?? data.value?.groups?.[0] ?? '', aliases: item?.aliases ?? '', merge: false }
 }
@@ -53,9 +55,9 @@ async function remove() {
   <section>
     <header class="page-heading"><h2 class="text-h5">{{ title }}</h2><q-btn color="primary" label="Dodaj pozycję" :disable="loading || !data" @click="edit(null)" /></header>
     <LoadingSkeleton v-if="loading && !data" variant="list" label="Ładowanie pozycji słownika" />
-    <q-banner v-if="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
-    <q-banner v-if="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
-    <q-card v-if="editing || adding" flat bordered class="q-my-md">
+    <q-banner v-if="notice" v-reveal="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
+    <q-banner v-if="error" v-reveal="error" class="error-banner q-my-md" role="alert">{{ error }}</q-banner>
+    <q-card v-if="editing || adding" v-reveal="opened" flat bordered class="q-my-md">
       <q-card-section>
         <q-form class="q-gutter-sm" @submit="submit">
           <q-input v-model="draft.name" outlined label="Nazwa" maxlength="100" :rules="[v => Boolean(v?.trim()) || 'Podaj nazwę.']" />

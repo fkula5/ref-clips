@@ -257,7 +257,7 @@ def test_recording_gone_after_the_link_was_made_shows_a_clear_message(world, ano
 def test_revoke_rules_for_recording_links(world, anon_client):
     mine, code = make_code(world, user=world.coach_user)
     by_author, author_code = make_code(world, user=world.author_user)
-    for client in (world.other_coach, world.crew, world.author):
+    for client in (world.crew, world.author, world.other, world.plain):
         assert client.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 403
     assert anon_client.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 401
     assert anon_client.get(f"/s/{code}", headers=JSON).status_code == 200
@@ -266,7 +266,7 @@ def test_revoke_rules_for_recording_links(world, anon_client):
     assert mine.revoked_at is not None
     assert anon_client.get(f"/s/{code}", headers=JSON).status_code == 404
     assert anon_client.get(f"/s/{code}/video/file").status_code == 404
-    assert world.admin.post(f"/share-links/{by_author.id}/revoke", headers=JSON).status_code == 204
+    assert world.other_coach.post(f"/share-links/{by_author.id}/revoke", headers=JSON).status_code == 204
     assert anon_client.get(f"/s/{author_code}/video/download").status_code == 404
     assert world.coach.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 204  # idempotent
     assert world.coach.get(f"/api/frontend/matches/{world.match.id}").json()["videos"][0]["sharing"]["links"] == []
@@ -390,7 +390,9 @@ def test_match_json_offers_sharing_only_to_those_allowed_and_lists_active_links(
     for who in ("other", "plain"):
         assert getattr(world, who).get(url).json()["videos"][0]["sharing"] is None, who
     by_id = {link["id"]: link for link in world.coach.get(url).json()["videos"][0]["sharing"]["links"]}
-    assert by_id[mine.id]["can_revoke"] is True and by_id[other.id]["can_revoke"] is False
+    assert by_id[mine.id]["can_revoke"] is True and by_id[other.id]["can_revoke"] is True
+    by_crew = world.crew.get(url).json()["videos"][0]["sharing"]["links"]
+    assert [link["can_revoke"] for link in by_crew] == [False, False]
     assert by_id[other.id]["creator"] == world.author_user.name and by_id[mine.id]["views"] == 0
     assert world.admin.get(url).json()["videos"][0]["sharing"]["links"][0]["can_revoke"] is True
     assert code not in world.coach.get(url).text  # the code exists only in the answer to the creation

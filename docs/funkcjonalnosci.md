@@ -113,7 +113,7 @@ Priority: **M** = must be in the MVP · **S** = worth having · **P** = later (o
 
 **K-08, details.** Created by: the administrator, the coach and the marker's author (`Clip.author_id`); selection in the clip list
 (`/clips`, the match tab) or a button on the clip page. If the selection contains a clip that is not allowed or not cut, the whole
-form returns an error and nothing is created. A link holds at most 30 clips. Revoked by the link's creator or the administrator.
+form returns an error and nothing is created. A link holds at most 30 clips. Revoked by the link's creator, the workspace's coordinator and coaches, or the administrator; removing its creator from the workspace revokes it too.
 The full address is visible **once**, right after creation (afterwards only a hash of the code is in the database). The public page
 shows only the video, the league and the decision category — without surnames, teams, date, descriptions, ratings, comments and
 app navigation; the file name is `liga_decyzja.mp4` (e.g. `III-liga_blok-szarza.mp4`), and in the ZIP repeats get `_2`, `_3`.

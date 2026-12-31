@@ -7,6 +7,7 @@ import './style.css'
 import App from './App.vue'
 import router from './router'
 import { getThemePreference } from './theme'
+import { reveal } from './utils/reveal'
 
 createApp(App)
   .use(Quasar, {
@@ -15,4 +16,5 @@ createApp(App)
     config: { dark: getThemePreference() },
   })
   .use(router)
+  .directive('reveal', reveal)
   .mount('#app')
