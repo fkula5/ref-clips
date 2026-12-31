@@ -74,6 +74,7 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
     clips, pager = clip_list.select_clip_page(db, filters, workspace_id=workspace_id)
     stats = clip_list.clip_stats(db, clips)
     live = not archive.is_archived(db, workspace_id)
+    member = workspace_id is not None  # without a membership not even the shared dictionaries are shown
     return {
         "items": [{
             **clip_summary(clip), "match": {"id": clip.match_id, "title": clip.match.title},
@@ -87,14 +88,14 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
         "page": pager.page, "pages": pager.pages, "total": pager.total,
         "share_days": config.SHARE_DAYS, "share_limit": config.SHARE_MAX_CLIPS,
         "can_export": config.ENABLE_V2_FEATURES,
-        "tags": [{**tag_data(tag), "description": tag.description} for tag in tags.ordered(db)],
+        "tags": [{**tag_data(tag), "description": tag.description} for tag in tags.ordered(db)] if member else [],
         "options": {
             "match_id": options((match.id, match.title) for match in
                                 db.scalars(select(Match).where(standalone.real_matches(),
                                                                Match.workspace_id == workspace_id)
                                            .order_by(Match.date.desc(), Match.id.desc()))),
             "person": options([*services.people(db, workspace_id), (clip_list.TEAM, "Cały zespół")]),
-            "category_id": options((c.id, c.name) for c in services.all_categories(db)),
+            "category_id": options((c.id, c.name) for c in services.all_categories(db)) if member else [],
             "period": options([*((period, period) for period in PERIODS), (clip_list.NO_PERIOD, "Nieustalona")]),
             "described": options([(clip_list.DESCRIBED_YES, "Opisane"), (clip_list.DESCRIBED_NO, "Nieopisane")]),
             "source": options(clip_list.SOURCE_CHOICES[1:]),

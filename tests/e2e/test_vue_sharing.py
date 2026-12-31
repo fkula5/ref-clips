@@ -117,5 +117,8 @@ def test_several_clips_from_the_library_share_link_and_one_zip(vue_ui, vue_serve
 
 
 def choose_days(page, days: str) -> None:
-    page.get_by_label("Ważność (dni)", exact=True).click()
-    page.get_by_role("option", name=days, exact=True).click()
+    page.get_by_label("Ważny przez", exact=True).click()
+    page.get_by_role("option", name=f"{days} dni", exact=True).click()
+    expect(page.locator(".share-days")).to_contain_text(f"{days} dni")
+    label = page.locator(".share-days .q-field__label")
+    assert label.evaluate("el => el.scrollWidth <= el.clientWidth"), "the validity select cuts its label off"

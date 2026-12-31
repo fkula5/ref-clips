@@ -17,6 +17,7 @@ from app.csp import ContentSecurityPolicyMiddleware
 from app.auth import PROTECTED, PUBLIC, SessionRefreshMiddleware, require
 from app.privacy import SharePrivacyHeadersMiddleware
 from app.db import get_db
+from app.loaders import current_workspace
 from app.initdb import init_db
 from app.models import Job, User
 from app.routers import (admin, auth, clips, clips_v2, describe, feedback, groups, matches, notifications, standalone,
@@ -143,6 +144,9 @@ def health_check():
 
 
 @app.get("/api/status", dependencies=PROTECTED)
-def status(db: Session = Depends(get_db), user: User = require(permissions.can_view)):
-    counts = dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all())
+def status(db: Session = Depends(get_db), user: User = require(permissions.can_view),
+           workspace_id: int | None = Depends(current_workspace)):
+    counts = {}
+    if workspace_id is not None:  # None: an account without a membership
+        counts = dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all())
     return {"ffmpeg": vid.ffmpeg_available(), "jobs": counts}

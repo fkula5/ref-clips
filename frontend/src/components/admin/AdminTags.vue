@@ -10,6 +10,7 @@ interface TagData { items: Tag[]; limits: { code: number; name: number; descript
 const { data, error, loading, saving, refresh, save } = useResource<TagData>(() => '/admin/tags')
 const editing = ref<Tag | null>(null)
 const adding = ref(false)
+const opened = ref(0)
 const draft = ref({ code: '', name: '', description: '' })
 const notice = ref('')
 const deleting = ref<Tag | null>(null)
@@ -17,6 +18,7 @@ const confirmDelete = ref(false)
 
 function edit(tag: Tag | null) {
   editing.value = tag
+  opened.value++
   adding.value = !tag
   draft.value = { code: tag?.code ?? '', name: tag?.name ?? '', description: tag?.description ?? '' }
 }
@@ -59,12 +61,12 @@ function askDelete(tag: Tag) {
       po nich filtrujesz klipy, a ich skróty trafiają do nazw pobieranych plików MP4 (nie dotyczy linków publicznych).
       Zmiana skrótu lub nazwy obowiązuje od razu na wszystkich klipach, a usunięcie tagu zdejmuje go ze wszystkich klipów.</p>
     <LoadingSkeleton v-if="loading && !data" variant="list" label="Ładowanie tagów" />
-    <q-banner v-if="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
-    <q-banner v-if="error" class="error-banner q-my-md" role="alert">
+    <q-banner v-if="notice" v-reveal="notice" class="notice-success q-my-md" role="status">{{ notice }}</q-banner>
+    <q-banner v-if="error" v-reveal="error" class="error-banner q-my-md" role="alert">
       {{ error }}
       <template v-if="!data" #action><q-btn flat label="Ponów" @click="refresh" /></template>
     </q-banner>
-    <q-card v-if="data && (editing || adding)" flat bordered class="q-my-md">
+    <q-card v-if="data && (editing || adding)" v-reveal="opened" flat bordered class="q-my-md">
       <q-card-section>
         <h3 class="text-h6 q-mb-sm">{{ editing ? `Edycja tagu ${editing.code}` : 'Nowy tag' }}</h3>
         <q-form class="q-gutter-sm" @submit="submit">

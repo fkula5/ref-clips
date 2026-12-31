@@ -6,7 +6,7 @@ from datetime import timedelta
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app import config, security, workspaces
+from app import config, revocation, security, workspaces
 from app.models import USER_ROLES, AuthSession, Invite, LoginAttempt, User
 from app.timeutil import utcnow
 
@@ -217,6 +217,7 @@ def update_roles(db: Session, user: User, roles, *, workspace_id: int | None) ->
         raise AccountError("To konto nie należy do tej organizacji, więc nie można nadać mu w niej roli "
                            "szkoleniowca ani sędziego.")
     user.set_admin("admin" in wanted)
+    revocation.invite_links(db, user)
     db.commit()
 
 
@@ -227,6 +228,7 @@ def set_active(db: Session, user: User, active: bool) -> None:
     user.is_active = active
     if not active:
         end_all_sessions(db, user.id)
+        revocation.invite_links(db, user)
     db.commit()
 
 

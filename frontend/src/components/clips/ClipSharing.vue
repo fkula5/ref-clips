@@ -5,6 +5,7 @@ import { useSession } from '../../composables/useSession'
 import ConfirmAction from '../common/ConfirmAction.vue'
 import type { ClipDetail } from '../../types/api'
 import MetaRow from '../common/MetaRow.vue'
+import { dayOption } from '../../utils/plural'
 
 const props = defineProps<{ id: number; sharing: NonNullable<ClipDetail['sharing']> }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -47,7 +48,7 @@ async function change(revoke: number | null = null) {
       <p class="muted">Każdy posiadacz linku może obejrzeć klip bez logowania.</p>
       <q-banner v-if="error" class="error-banner" role="alert">{{ error }}</q-banner>
       <q-form v-if="sharing.can_create" class="row items-center q-gutter-sm" @submit="change()">
-        <q-select v-model="days" :options="sharing.days" dense outlined label="Ważność (dni)" :disable="busy" />
+        <q-select v-model="days" :options="sharing.days.map(dayOption)" emit-value map-options dense outlined label="Ważny przez" :disable="busy" class="share-days" />
         <q-btn type="submit" color="primary" label="Utwórz link" :loading="busy" />
       </q-form>
       <p v-else-if="sharing.archived" class="muted">W zarchiwizowanej organizacji nie można tworzyć nowych linków.</p>

@@ -18,6 +18,8 @@ const values = ref<Record<string, string>>({})
 const clipId = ref<number | null>(null)
 const confirmation = ref(false)
 const notice = ref('')
+// A row action saves too, but the page must stay where the person is working.
+const announce = ref(true)
 const back = computed(() => data.value?.match_id
   ? { name: 'match-detail', params: { id: data.value.match_id } }
   : { name: 'self-assessments' })
@@ -44,6 +46,8 @@ async function persist(action: string) {
   if (!data.value) return
   const payload = new URLSearchParams({ ...values.value, action })
   data.value.rows.forEach(row => payload.append('row', String(row.id)))
+  notice.value = ''
+  announce.value = action === 'save' || action === 'submit'
   const result = await save<{ id: number; editing: boolean }>(`${base.value}/edit`, payload)
   if (!result) return
   markClean()
@@ -52,8 +56,8 @@ async function persist(action: string) {
     notice.value = 'Zapisano szkic.'
     refresh()
   } else {
-    notice.value = 'Wysłano samoocenę.'
     await router.replace({ name: 'self-assessment', params: { id: result.id, mode: '' } })
+    notice.value = 'Wysłano samoocenę.'
   }
 }
 
@@ -89,8 +93,8 @@ function print() { window.print() }
       </div>
     </header>
     <LoadingSkeleton v-if="loading && !data" variant="detail" label="Ładowanie samooceny" />
-    <q-banner v-if="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
-    <q-banner v-if="notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>
+    <q-banner v-if="error" v-reveal="error" class="error-banner q-my-md print-hide" role="alert">{{ error }}</q-banner>
+    <q-banner v-if="notice" v-reveal="announce && notice" class="notice-success q-my-md print-hide" role="status">{{ notice }}</q-banner>
     <template v-if="data">
       <p v-if="!data.form" class="muted print-hide">W tej organizacji arkusz samooceny jest wyłączony: tę samoocenę można tylko przeglądać i pobierać.</p>
       <div class="row q-gutter-sm q-mb-md print-hide">

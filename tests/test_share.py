@@ -283,16 +283,17 @@ def test_revoke_rules_and_clip_page_lists_active_links(world, anon_client):
 
     r, listed = sharing(world.coach)
     assert {(link["id"], link["views"], link["can_revoke"]) for link in listed["links"]} == {
-        (mine.id, 1, True), (by_ref.id, 0, False)}
+        (mine.id, 1, True), (by_ref.id, 0, True)}  # a coach manages the workspace's links
     assert listed["can_create"] is True and code not in r.text and ref_code not in r.text
     assert {(link["id"], link["can_revoke"]) for link in sharing(world.admin)[1]["links"]} == {
         (mine.id, True), (by_ref.id, True)}
-    assert world.other.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 403
+    assert {(link["id"], link["can_revoke"]) for link in sharing(world.ref)[1]["links"]} == {
+        (mine.id, False), (by_ref.id, True)}
     assert world.ref.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 403
     assert anon_client.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 401
     assert anon_client.get(f"/s/{code}", headers=JSON).status_code == 200
     assert world.coach.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 204
-    assert world.admin.post(f"/share-links/{by_ref.id}/revoke", headers=JSON).status_code == 204
+    assert world.other.post(f"/share-links/{by_ref.id}/revoke", headers=JSON).status_code == 204
     assert [anon_client.get(f"/s/{c}", headers=JSON).status_code for c in (code, ref_code)] == [404, 404]
     assert sharing(world.coach)[1]["links"] == []
     assert world.coach.post(f"/share-links/{mine.id}/revoke", headers=JSON).status_code == 204

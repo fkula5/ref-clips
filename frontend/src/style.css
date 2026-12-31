@@ -156,6 +156,7 @@ button, input { font: inherit; }
 }
 
 .surface-panel { background: var(--surface); }
+.q-field.q-select.share-days { min-width: 150px; }  /* over `.matches-page .q-field` */
 .row-highlighted { background: var(--surface-hover); }
 .crew-chip { background: var(--surface-accent); color: var(--text-link); }
 

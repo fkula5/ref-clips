@@ -57,6 +57,8 @@ def usage_counts(db: Session, *, standalone: bool = False, within=None) -> dict[
 
 def filter_levels(db: Session, workspace_id: int | None) -> list[str]:
     """Leagues in admin order (inactive too), then legacy match levels of the workspace not in the list."""
+    if workspace_id is None:  # without a membership not even the shared names are shown
+        return []
     names = [league.name for league in ordered(db)]
     known = set(names)
     legacy = {lv.strip() for lv in db.scalars(select(Match.level).where(

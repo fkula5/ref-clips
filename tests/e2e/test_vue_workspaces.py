@@ -172,8 +172,11 @@ def test_from_a_new_workspace_to_working_in_it(vue_ui, vue_server):
     roman.get_by_role("button", name="Odbierz rolę sędziego").click()
     expect(roman.get_by_role("button", name="Nadaj rolę sędziego")).to_be_visible()
     roman.get_by_role("button", name="Usuń z organizacji").click()
+    expect(coach.get_by_role("dialog")).to_contain_text("Publiczne linki tej osoby")
     coach.get_by_role("dialog").get_by_role("button", name="Usuń", exact=True).click()
-    expect(coach.get_by_role("status").filter(has_text="Usunięto z organizacji: Roman Sędzia.")).to_be_visible()
+    removal = coach.get_by_role("status").filter(has_text="Usunięto z organizacji: Roman Sędzia.")
+    expect(removal).to_be_in_viewport()
+    expect(removal).to_be_focused()  # the closing dialog does not take the focus back
     expect(row(coach, "Roman Sędzia").get_by_role("button")).to_have_count(0)
     assert member_roles(vue_server, workspace_id, "referee") is None
 
@@ -183,6 +186,21 @@ def test_from_a_new_workspace_to_working_in_it(vue_ui, vue_server):
     expect(switcher(removed)).to_have_count(0)
     removed.goto(f"/matches/{there}")
     expect(removed.get_by_role("alert")).to_contain_text("Nie ma takiego meczu")
+
+
+def test_an_empty_organisation_does_not_blame_the_filters(vue_ui, vue_server):
+    name = f"Pusta {next(counter)}"
+    make_workspace(vue_server, name, "coach", coaches=("coach",))
+    page = signed_in(vue_ui, "coach")
+    switch_to(page, name)
+    expect(page.get_by_role("heading", name="Nie ma jeszcze meczów")).to_be_visible()
+    expect(page.get_by_text("Zmień filtry")).to_have_count(0)
+    page.goto("/matches?mine=1")
+    expect(page.get_by_role("heading", name="Brak meczów dla wybranych filtrów")).to_be_visible()
+    page.goto("/clips")
+    expect(page.get_by_text("Nie ma jeszcze klipów.")).to_be_visible()
+    page.goto("/clips?since=2030-01-01")
+    expect(page.get_by_text("Brak klipów dla wybranych filtrów.")).to_be_visible()
 
 
 def test_a_direct_link_opens_the_object_and_selects_its_workspace(vue_ui, vue_server):

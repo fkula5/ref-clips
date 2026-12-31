@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import permissions as p
 from app.models import (Clip, Comment, GroupMember, Match, MatchOfficial, Notification, Rating, SelfAssessment,
-                        ShareLink, Sheet, TrainingGroup, TrainingSet, User, Video, Workspace)
+                        ShareLink, ShareLinkClip, Sheet, TrainingGroup, TrainingSet, User, Video, Workspace)
 from tests.helpers import (JSON, TUS, category_named, give_roles, make_match, make_ready_video, make_user, mark_periods, tus_create,
                            tus_metadata)
 
@@ -212,6 +212,12 @@ ROWS = [
          **{"brak ról": (True, False), "admin": (True, True), "coach": (True, False),
             "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, False)}),
+    _row("unieważnienie cudzego linku do treści organizacji", lambda u, link: p.can_revoke_share(u, link),
+         [ShareLink(created_by=OTHER, video=Video(match=match(owner=OTHER))),
+          ShareLink(created_by=OTHER, items=[ShareLinkClip(clip=clip(author=OTHER))])],
+         **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),
+            "referee": (False, False), "admin+coach": (True, True), "admin+referee": (True, True),
+            "coach+referee": (True, True)}),
     # 8d. scenarios: own / foreign
     _row("edycja oceny", lambda u, r: p.can_edit_rating(u, r),
          [rating(coach=ME), rating()],

@@ -44,6 +44,7 @@ As a coordinator or coach, I create an invite link to my workspace, so that many
 - One link serves many people.
 - A link is valid for 7 days.
 - A link can be revoked.
+- It is revoked automatically when its author can no longer manage links in the workspace (removed, no longer coach or coordinator, account deactivated).
 
 ### WS-04 Join through an invite link
 As an invited person, I join a workspace through the link, so that I can work in it.
@@ -58,6 +59,7 @@ As a coordinator, I appoint coaches and take the role away, so that trusted peop
 - A coach can manage the workspace and add people (through invite links, WS-03).
 - A coach cannot delete or archive the workspace.
 - A coach cannot remove the coordinator or change the coordinator's role.
+- Removing a person revokes their public share links to content of the workspace and their invite links there. The coordinator and coaches can revoke any public share link to the workspace's content.
 
 ### WS-06 See only the current workspace
 As a member, I see only the resources of the current workspace, so that content of other workspaces stays out of my view.
@@ -65,6 +67,7 @@ As a member, I see only the resources of the current workspace, so that content 
 - Lists and search show only the current workspace's resources.
 - Notifications and e-mails cover every workspace I am a member of.
 - A direct link to content of a workspace I am not a member of answers 404.
+- An account without a membership gets no shared dictionary names and no job counts.
 
 ### WS-07 Switch between workspaces
 As a member of several workspaces, I switch between them, so that I can work in each one.
@@ -77,7 +80,7 @@ As an administrator, I archive a workspace, so that it stops being used without 
 
 - An archived workspace is read-only, for the administrator too. Only what takes access away (share and invite links, members, requests) or concerns one person stays possible.
 - Archiving deletes nothing.
-- Public share links keep working until revoked.
+- Public share links keep working until revoked (by hand, or by removing their author).
 - The administrator can restore it, so that a mistake is not permanent.
 
 ## Migration

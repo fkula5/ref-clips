@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { errorMessage } from '../../api/client'
 import { useSession } from '../../composables/useSession'
+import { dayOption } from '../../utils/plural'
 import type { RecordingSharing } from '../../types/api'
 import ConfirmAction from '../common/ConfirmAction.vue'
 import MetaRow from '../common/MetaRow.vue'
@@ -20,7 +21,6 @@ const confirmOpen = computed({
   get: () => revokeId.value !== null,
   set: open => { if (!open) revokeId.value = null },
 })
-const dayLabel = (value: number) => ({ value, label: `${value} ${value === 1 ? 'dzień' : 'dni'}` })
 
 async function create() {
   if (busy.value) return
@@ -69,7 +69,7 @@ async function copy() {
 <template>
   <section class="recording-share" :aria-label="`Udostępnianie nagrania ${id}`">
     <q-form v-if="sharing.can_create" class="row items-center q-gutter-sm" @submit="create">
-      <q-select v-model="days" :options="sharing.days.map(dayLabel)" emit-value map-options dense outlined label="Ważny przez" :disable="busy" class="share-days" />
+      <q-select v-model="days" :options="sharing.days.map(dayOption)" emit-value map-options dense outlined label="Ważny przez" :disable="busy" class="share-days" />
       <q-btn type="submit" outline color="primary" label="Udostępnij nagranie" :loading="busy" />
     </q-form>
     <p v-if="sharing.can_create" class="muted share-note">Link do całego nagrania (wersja robocza 720p): odbiorca obejrzy je i pobierze bez logowania; zobaczy tylko wideo, nazwę meczu (datę i drużyny),
@@ -101,6 +101,5 @@ async function copy() {
 
 <style scoped>
 .recording-share { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--surface-separator); }
-.share-days { min-width: 150px; }
 .share-note { font-size: 0.85rem; margin: 8px 0; }
 </style>
