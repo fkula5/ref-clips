@@ -116,12 +116,16 @@ Exit codes (visible in the run summary): 0 ok · 1 error before changes (no imag
 3 something was running for 2 hours · 4 the new version did not start, previous one restored · 5 did not start and the
 rollback failed · 255 ssh connection error.
 
-**Database migrations and rollback.** Migrations (`init` on start) run when the new version starts and **are not reversed**
-when rolling back to an older image. An older image therefore must run on a newer schema, so migrations must be
-*additive* (new tables and columns that allow `NULL` or have a default value; deleting and renaming columns only in a later
-release, after no working version uses them). A destructive migration or one that changes the meaning of data requires a
-backup (`sudo /opt/ref-clips/deploy/backup.sh`) before merging the release PR, and a deliberate rollback with restoring the
-database (`deploy/restore.md`).
+**Database migrations and rollback.** Migrations (`init` on start) run when the new version starts and **are not
+reversed** when rolling back to an older image. When the database is at a revision the image has no migration file
+for, `app.initdb` logs a warning, skips the upgrade and leaves the schema as it is. This works only in images that
+already contain that check: a rollback to an older one after a release with a migration ends with `Can't locate
+revision`, so the check has to be released on its own before the next migration. The older code then runs on the newer
+schema, so migrations must be *additive* (new tables and columns that allow `NULL` or have a database-side default,
+`server_default`; deleting and renaming columns only in a later release, after no working version uses them). A
+destructive migration or one that changes the meaning of data requires a backup (`sudo
+/opt/ref-clips/deploy/backup.sh`) before merging the release PR, and a deliberate rollback with restoring the database
+(`deploy/restore.md`).
 
 ## One-time steps after the merge (manual)
 
