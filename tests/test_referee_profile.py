@@ -305,9 +305,10 @@ def test_profile_only_shows_what_the_clip_list_and_clip_pages_show_to_that_viewe
 def test_sheets_and_self_assessments_never_appear_on_the_profile(w, db):
     match = w.m["m1"]
     db.add(Sheet(match_id=match.id, coach_id=w.u["coach"].id, status="published", difficulty="normalny",
-                 published_at=utcnow(), crew_note="SEKRET-ARKUSZ"))
+                 published_at=utcnow(), crew_note="SEKRET-ARKUSZ", workspace_id=match.workspace_id))
     db.add(SelfAssessment(match_id=match.id, user_id=w.u["ref"].id, status="submitted", submitted_at=utcnow(),
-                          good="SEKRET-SAMOOCENA", bad="SEKRET-SAMOOCENA", opinion="SEKRET-SAMOOCENA"))
+                          good="SEKRET-SAMOOCENA", bad="SEKRET-SAMOOCENA", opinion="SEKRET-SAMOOCENA",
+                          workspace_id=match.workspace_id))
     db.commit()
     w.clip("m1")
     for viewer in w.c:

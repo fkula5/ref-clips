@@ -272,7 +272,7 @@ def test_content_stays_and_the_removed_member_loses_it(w):
     match = make_match(w.db, officials=(("CC", w.u["ref"]), ("U1", "Gość")), created_by=w.u["ref"])
     match.workspace_id = B
     w.db.add(Notification(recipient_id=w.ids["ref"], kind="match_comment", actor_id=w.ids["coach"],
-                          match_id=match.id))
+                          match_id=match.id, context_workspace_id=B))
     w.db.commit()
     assert w.c["ref"].get("/notifications/bell").json()["unread"] == 1
     assert w.c["ref"].post(SWITCH, data={"workspace_id": str(B)}).status_code == 200

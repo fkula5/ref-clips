@@ -43,7 +43,8 @@ def _deliver(db: Session, recipients: Iterable[int | None], *, actor_id: int, ki
                 recipient_id=user.id, kind=kind, actor_id=actor_id, match_id=match.id if match else None,
                 clip_id=clip.id if clip else None, sheet_id=sheet.id if sheet else None,
                 self_assessment_id=self_assessment.id if self_assessment else None,
-                group_id=group.id if group else None, verdict=verdict, created_at=now))
+                group_id=group.id if group else None, verdict=verdict, context_workspace_id=workspace_id,
+                created_at=now))
     db.flush()
 
 
@@ -96,7 +97,7 @@ def join_requested(db: Session, workspace: Workspace, user: User) -> None:
             or_(User.id.in_(workspaces.role_holder_ids(workspace.id, permissions.COACH)), User.id.in_(admins)))
             .order_by(User.id)):
         db.add(Notification(recipient_id=recipient_id, kind="join_request", actor_id=user.id,
-                            workspace_id=workspace.id, created_at=now))
+                            workspace_id=workspace.id, context_workspace_id=workspace.id, created_at=now))
     db.flush()
 
 

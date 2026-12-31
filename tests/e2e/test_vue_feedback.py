@@ -5,7 +5,7 @@ import shutil
 import pytest
 from playwright.sync_api import expect
 
-from app.models import Comment, Rating, Video
+from app.models import DEFAULT_WORKSPACE_ID, Comment, Rating, Video
 from tests.e2e.support import overflow, wait_until
 
 
@@ -218,7 +218,8 @@ def test_the_match_page_refresh_does_not_wipe_a_comment_being_typed_or_an_edit(v
     video_id = vue_server.make_ready_video(match_id)
     with vue_server.db() as db:
         db.get(Video, video_id).status = "processing"  # a recording in conversion makes the page poll
-        db.add(Comment(match_id=match_id, author_id=vue_server.users["admin"], body="Istniejący komentarz"))
+        db.add(Comment(match_id=match_id, author_id=vue_server.users["admin"], body="Istniejący komentarz",
+                   workspace_id=DEFAULT_WORKSPACE_ID))
         db.commit()
 
     page = vue_ui.page("admin")
@@ -255,7 +256,8 @@ def test_the_rating_filter_on_the_match_clip_tab(vue_ui, vue_server):
                                    description="Przekroczenie linii")
     vue_server.insert_clip(video_id, 60.0, official="U1", category="aut", described=True, file=True, description="Bez oceny")
     with vue_server.db() as db:
-        db.add(Rating(clip_id=rated, coach_id=vue_server.users["coach"], verdict="debatable", comment="Sporne"))
+        db.add(Rating(clip_id=rated, coach_id=vue_server.users["coach"], verdict="debatable", comment="Sporne",
+                  workspace_id=DEFAULT_WORKSPACE_ID))
         db.commit()
 
     page = vue_ui.page("referee")
@@ -285,9 +287,12 @@ def test_the_feedback_screens_fit_a_phone_with_long_words(vue_ui, vue_server):
     with vue_server.db() as db:
         for key in ("admin", "referee", "coach"):
             user_id = vue_server.users[key]
-            db.add(Comment(clip_id=clip_id, author_id=user_id, body=f"{long_word}\nDruga linia komentarza " * 3))
-            db.add(Comment(match_id=match_id, author_id=user_id, body=f"{long_word}\nDruga linia komentarza " * 3))
-        db.add(Rating(clip_id=clip_id, coach_id=vue_server.users["coach"], verdict="debatable", comment=long_word))
+            db.add(Comment(clip_id=clip_id, author_id=user_id, body=f"{long_word}\nDruga linia komentarza " * 3,
+                           workspace_id=DEFAULT_WORKSPACE_ID))
+            db.add(Comment(match_id=match_id, author_id=user_id, body=f"{long_word}\nDruga linia komentarza " * 3,
+                           workspace_id=DEFAULT_WORKSPACE_ID))
+        db.add(Rating(clip_id=clip_id, coach_id=vue_server.users["coach"], verdict="debatable", comment=long_word,
+                      workspace_id=DEFAULT_WORKSPACE_ID))
         db.commit()
 
     page = vue_ui.page("coach", mobile=True, viewport={"width": 375, "height": 740})

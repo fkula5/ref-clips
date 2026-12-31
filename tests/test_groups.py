@@ -7,7 +7,7 @@ from sqlalchemy import event, select
 
 from app import config, groups, match_list, notify
 from app.db import engine
-from app.models import Clip, GroupMember, Notification, Rating, TrainingGroup, User, Video
+from app.models import DEFAULT_WORKSPACE_ID, Clip, GroupMember, Notification, Rating, TrainingGroup, User, Video
 from tests.helpers import JSON, give_roles, make_match, make_ready_video, make_user
 
 NOW = datetime(2026, 11, 11, 12, 0)
@@ -254,8 +254,10 @@ def test_review_queue_lists_described_unrated_clips_of_the_groups_matches_newest
     rated_by_other = add_clip(w, in_group, video, "r1", at=ago(3))
     add_clip(w, in_group, video, "r1", described=False)
     add_clip(w, elsewhere, other_video, "r3")
-    db.add_all([Rating(clip_id=rated_by_me.id, coach_id=w.u["coach"].id, verdict="correct"),
-                Rating(clip_id=rated_by_other.id, coach_id=w.u["lead2"].id, verdict="correct")])
+    db.add_all([Rating(clip_id=rated_by_me.id, coach_id=w.u["coach"].id, verdict="correct",
+                       workspace_id=DEFAULT_WORKSPACE_ID),
+                Rating(clip_id=rated_by_other.id, coach_id=w.u["lead2"].id, verdict="correct",
+                       workspace_id=DEFAULT_WORKSPACE_ID)])
     db.commit()
     queue = lambda who: [c.id for c in groups.review_queue(db, w.g, w.u[who].id)[0]]  # noqa: E731
     assert queue("coach") == [new.id, rated_by_other.id, old.id]

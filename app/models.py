@@ -584,7 +584,7 @@ class Clip(Base):
 class Rating(Base):
     __tablename__ = "ratings"
     __table_args__ = (
-        UniqueConstraint("clip_id", "coach_id"),
+        UniqueConstraint("clip_id", "coach_id", "workspace_id"),
         CheckConstraint(_in("verdict", RATING_VERDICTS), name="verdict_valid"),
     )
 
@@ -595,6 +595,7 @@ class Rating(Base):
     comment: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+    workspace_id: Mapped[int] = _workspace_column()
 
     clip: Mapped[Clip] = relationship(back_populates="ratings")
     coach: Mapped[User] = relationship()
@@ -616,6 +617,7 @@ class Comment(Base):
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     edited_at: Mapped[datetime | None] = mapped_column(DateTime)
+    workspace_id: Mapped[int] = _workspace_column()
 
     match: Mapped[Match | None] = relationship(back_populates="comments")
     clip: Mapped[Clip | None] = relationship(back_populates="comments")
@@ -638,7 +640,7 @@ class Sheet(Base):
     """The header is read from the match; elements and official columns are copies taken at creation."""
     __tablename__ = "sheets"
     __table_args__ = (
-        UniqueConstraint("match_id", "coach_id"),
+        UniqueConstraint("match_id", "coach_id", "workspace_id"),
         CheckConstraint(_in("status", SHEET_STATUSES), name="status_valid"),
         CheckConstraint("difficulty IS NULL OR " + _in("difficulty", SHEET_DIFFICULTIES), name="difficulty_valid"),
         CheckConstraint("status = 'draft' OR difficulty IS NOT NULL", name="published_has_difficulty"),
@@ -654,6 +656,7 @@ class Sheet(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())  # set in code, only on content change
     published_at: Mapped[datetime | None] = mapped_column(DateTime)
+    workspace_id: Mapped[int] = _workspace_column()
 
     match: Mapped[Match] = relationship(back_populates="sheets")
     coach: Mapped[User] = relationship()
@@ -672,7 +675,7 @@ class Sheet(Base):
 
 
 class SelfAssessment(Base):
-    """A referee's own assessment of one match (one per referee and match), or a standalone one (`match_id`
+    """A referee's own assessment of one match (one per referee, match and workspace), or a standalone one (`match_id`
     NULL) for a match that is not in the system: then the author types the header into the `league`...
     `assistant_referees` columns, which stay empty for a linked sheet. Only the author sees a draft;
     a submitted one is read-only for the author and visible to coaches and admins. `submitted_at` is kept
@@ -680,7 +683,7 @@ class SelfAssessment(Base):
     """
     __tablename__ = "self_assessments"
     __table_args__ = (
-        UniqueConstraint("match_id", "user_id"),
+        UniqueConstraint("match_id", "user_id", "workspace_id"),
         CheckConstraint(_in("status", SELF_ASSESSMENT_STATUSES), name="status_valid"),
     )
 
@@ -841,7 +844,7 @@ class Notification(Base):
     notifications (a link to it would lead nowhere); deleting a comment or rating leaves them. `match_id`
     is set for every kind except `group_added` (which sets `group_id`), `join_request` (which sets `workspace_id`; the
     actor is the person asking) and the self-assessment of a match that is not in the system, `clip_id` for clip kinds,
-    `sheet_id` for sheets, `verdict` for ratings.
+    `sheet_id` for sheets, `verdict` for ratings. `context_workspace_id` is where the event happened, for every kind.
     """
     __tablename__ = "notifications"
     __table_args__ = (
@@ -861,6 +864,8 @@ class Notification(Base):
         ForeignKey("self_assessments.id", ondelete="CASCADE"), index=True)
     group_id: Mapped[int | None] = mapped_column(ForeignKey("training_groups.id", ondelete="CASCADE"), index=True)
     workspace_id: Mapped[int | None] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), index=True)
+    context_workspace_id: Mapped[int] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"),
+                                                      server_default=str(DEFAULT_WORKSPACE_ID))
     verdict: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     read_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -868,7 +873,7 @@ class Notification(Base):
     actor: Mapped[User | None] = relationship(foreign_keys=[actor_id])
     match: Mapped[Match | None] = relationship()
     group: Mapped[TrainingGroup | None] = relationship()
-    workspace: Mapped[Workspace | None] = relationship()
+    workspace: Mapped[Workspace | None] = relationship(foreign_keys=[workspace_id])
     clip: Mapped[Clip | None] = relationship()
     sheet: Mapped[Sheet | None] = relationship()
     self_assessment: Mapped[SelfAssessment | None] = relationship()
@@ -1016,6 +1021,20 @@ class EmailPreference(Base):
     self_assessment_submitted: Mapped[bool | None] = mapped_column(Boolean)
     unsubscribe_token: Mapped[str | None] = mapped_column(String(64), unique=True)
     last_digest_until: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+def _require_on_insert(model: type[Base], column: str) -> None:
+    """These columns have a server default only so that an older image can still insert; this code must set them."""
+    def check(_mapper, _connection, target) -> None:
+        if getattr(target, column) is None:
+            raise ValueError(f"{model.__name__}.{column} was not set")
+
+    event.listen(model, "before_insert", check)
+
+
+for _model in (Rating, Comment, Sheet, SelfAssessment):
+    _require_on_insert(_model, "workspace_id")
+_require_on_insert(Notification, "context_workspace_id")
 
 
 # Last, so that every process that maps these tables also has the read-only rule for archived workspaces.

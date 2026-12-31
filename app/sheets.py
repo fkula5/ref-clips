@@ -84,7 +84,7 @@ def _new_cells(db: Session, rows: list[SheetRow], columns: list[SheetColumn]) ->
 
 
 def create(db: Session, match: Match, coach: User) -> tuple[Sheet, bool]:
-    """The unique constraint (match, coach) decides a race of two requests: the loser gets the winner's
+    """The unique constraint (match, coach, workspace) decides a race of two requests: the loser gets the winner's
     sheet.
     """
     existing = _own(db, match.id, coach.id)
@@ -93,7 +93,8 @@ def create(db: Session, match: Match, coach: User) -> tuple[Sheet, bool]:
     if not match.officials:
         raise SheetError("Ten mecz nie ma obsady — najpierw wpisz sędziów (Edytuj mecz).")
     now = utcnow()
-    sheet = Sheet(match_id=match.id, coach_id=coach.id, created_at=now, updated_at=now)
+    sheet = Sheet(match_id=match.id, coach_id=coach.id, workspace_id=match.workspace_id,
+                  created_at=now, updated_at=now)
     sheet.columns = [SheetColumn(position=i, function=function, official_name=name)
                      for i, (function, name) in enumerate(_crew(match))]
     sheet.rows = [SheetRow(position=i, element_id=e.id, name=e.name)

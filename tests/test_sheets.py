@@ -88,7 +88,8 @@ def test_unique_constraint_decides_a_race_and_blocks_duplicates(world, db, monke
     db.commit()
     assert created
     with pytest.raises(IntegrityError):
-        db.add(Sheet(match_id=world["match"].id, coach_id=world["coach_user"].id))
+        db.add(Sheet(match_id=world["match"].id, coach_id=world["coach_user"].id,
+                     workspace_id=world["match"].workspace_id))
         db.flush()
     db.rollback()
     real, lookups = sheets._own, iter([None])  # the first lookup misses: another request created the sheet meanwhile

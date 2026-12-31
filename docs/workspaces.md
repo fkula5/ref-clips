@@ -98,6 +98,16 @@ As an administrator, I archive a workspace, so that it stops being used without 
 - A new season is a new workspace. Referee history does not carry over.
 - An account with no workspace can sign in and sees only a notice.
 
+## Shared matches
+
+Planned: a match is visible in every workspace one of its crew referees belongs to, while ratings, comments, assessment sheets and self-assessments stay separate per workspace.
+
+Stage 1 (done, no visible change) records where each of those rows was made: `workspace_id` on ratings, comments, sheets and self-assessments, `context_workspace_id` on notifications (`notifications.workspace_id` still means the workspace of a join request). So far it is always the workspace of the match (or of the group). A rating, sheet or self-assessment is unique per workspace.
+
+The migration is additive ([ci-cd.md](ci-cd.md)): in the database the columns default to the default organization, so an older image can still insert. The application must set them itself; an ORM insert without one fails. Restarting an older image on this schema is another matter: `app/initdb.py` cannot locate the newer revision and stops, so a rollback still needs `alembic downgrade mvp0023` (run with the newer image) or a restored backup.
+
+Stage 2 must re-derive these columns from the match (for notifications also from the group) before relying on them, because rows written by rolled-back code carry the default. Until then no lookup or access rule reads them. Stage 2 may drop the default.
+
 ## Delivery order
 
 1. Tables and migration into the default workspace "PZK", with no change in behaviour.

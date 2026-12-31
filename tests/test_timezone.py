@@ -62,7 +62,8 @@ def test_match_comments_show_local_time(db, make_client):
 
     client, user = make_client("admin")
     match = make_match(db)
-    db.add(Comment(match_id=match.id, author_id=user.id, body="Test", created_at=datetime(2026, 7, 15, 22, 30)))
+    db.add(Comment(match_id=match.id, author_id=user.id, body="Test", created_at=datetime(2026, 7, 15, 22, 30),
+                   workspace_id=match.workspace_id))
     db.commit()
     (item,) = client.get(f"/matches/{match.id}/comments", headers={"Accept": "application/json"}).json()["items"]
     assert item["date"] == "16.07.2026 00:30"

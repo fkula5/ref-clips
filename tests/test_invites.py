@@ -521,7 +521,7 @@ def test_a_pending_member_is_in_no_list_picker_digest_or_notification(w):
     match = make_match(w.db, officials=(("CC", applicant),))
     match.workspace_id = B
     w.db.commit()
-    w.db.add(Comment(match_id=match.id, author_id=w.ids["coach"], body="tajny komentarz"))
+    w.db.add(Comment(match_id=match.id, author_id=w.ids["coach"], body="tajny komentarz", workspace_id=B))
     w.db.commit()
     notify.comment_added(w.db, w.db.scalars(select(Comment)).one())
     w.db.commit()

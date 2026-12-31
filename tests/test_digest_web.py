@@ -6,7 +6,7 @@ import pytest
 from app import config, digest, mail, notify
 from sqlalchemy import update
 
-from app.models import Comment, EmailPreference, Notification
+from app.models import DEFAULT_WORKSPACE_ID, Comment, EmailPreference, Notification
 from tests.helpers import JSON, make_match, make_user
 
 URL = "/settings/notifications"
@@ -232,7 +232,8 @@ RUN_AT = datetime(2026, 11, 13, 6, 30)  # 07:30 in Warsaw
 def news_for(db, user):
     """A comment on a match the user is in the crew of: the bell (and so the digest) has something for them."""
     match = make_match(db, officials=(("CC", user),))
-    comment = Comment(match_id=match.id, author_id=make_user(db, ("coach",), email="x@example.com").id, body="Hej")
+    comment = Comment(match_id=match.id, author_id=make_user(db, ("coach",), email="x@example.com").id, body="Hej",
+                      workspace_id=DEFAULT_WORKSPACE_ID)
     db.add(comment)
     db.flush()
     notify.comment_added(db, comment)

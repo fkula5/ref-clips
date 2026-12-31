@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app import archive, config, notify, permissions, services, share, tags, workspaces
-from app.models import DEFAULT_WORKSPACE_ID, Clip, Match, SelfAssessment, SelfAssessmentClip, User, Workspace
+from app.models import Clip, Match, SelfAssessment, SelfAssessmentClip, User, Workspace
 from app.pagination import Page, paginate
 from app.textutil import format_clock, slugify
 from app.timeutil import utcnow
@@ -134,7 +134,9 @@ def own_in(match: Match, user: User) -> SelfAssessment | None:
 
 
 def get_or_create(db: Session, match: Match, user: User) -> tuple[SelfAssessment, bool]:
-    """The unique constraint (match, user) decides a race of two requests: the loser gets the winner's sheet."""
+    """The unique constraint (match, user, workspace) decides a race of two requests: the loser gets the winner's
+    sheet.
+    """
     existing = db.scalar(select(SelfAssessment).where(
         SelfAssessment.match_id == match.id, SelfAssessment.user_id == user.id))
     if existing is not None:
@@ -152,7 +154,7 @@ def get_or_create(db: Session, match: Match, user: User) -> tuple[SelfAssessment
     return sa, True
 
 
-def create_standalone(db: Session, user: User, workspace_id: int = DEFAULT_WORKSPACE_ID) -> SelfAssessment:
+def create_standalone(db: Session, user: User, workspace_id: int) -> SelfAssessment:
     now = utcnow()
     sa = SelfAssessment(match_id=None, user_id=user.id, workspace_id=workspace_id, created_at=now, updated_at=now)
     db.add(sa)

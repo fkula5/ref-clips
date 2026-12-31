@@ -3,9 +3,11 @@ import importlib.util
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 from app import config
-from tests.helpers import make_match, make_user
+from app.models import Comment, Notification, Rating, SelfAssessment, Sheet
+from tests.helpers import make_match, make_ready_video, make_user
 
 SPEC = importlib.util.spec_from_file_location("seed_demo", Path(__file__).resolve().parent.parent / "scripts" / "seed_demo.py")
 seed_demo = importlib.util.module_from_spec(SPEC)
@@ -50,3 +52,16 @@ def test_seed_refuses_before_writing_anything_unless_forced(db, monkeypatch):
     monkeypatch.setattr(seed_demo, "render_recording", stop)
     with pytest.raises(RuntimeError, match="past the guard"):
         seed_demo.seed_demo("prawdziwy@gmail.com", allow_non_empty=True)
+
+
+def test_the_demo_rows_record_the_workspace_of_their_match(db):
+    referee = make_user(db, ["referee"], email="sedzia@example.test")
+    coach = seed_demo.coach_account(db)
+    match = seed_demo.make_matches(db, referee)
+    recording = make_ready_video(db, match)
+    clips = seed_demo.make_clips(db, match, referee, recording)
+    seed_demo.add_training_and_feedback(db, match, referee, coach, clips)
+    db.commit()
+    for column in (Rating.workspace_id, Comment.workspace_id, Sheet.workspace_id, SelfAssessment.workspace_id,
+                   Notification.context_workspace_id):
+        assert set(db.scalars(select(column))) == {match.workspace_id}, column

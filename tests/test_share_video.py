@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app import audit, config, logfilter, permissions, share
-from app.models import Clip, Comment, ShareLink, User, Video
+from app.models import DEFAULT_WORKSPACE_ID, Clip, Comment, ShareLink, User, Video
 from app.storage import storage
 from app.timeutil import local, utcnow
 from tests.helpers import JSON, give_roles, make_match, make_ready_video
@@ -124,7 +124,8 @@ def test_public_page_shows_only_video_match_title_and_expiry(world, anon_client)
                 description="SEKRET-OPIS", status="new")
     world.db.add(clip)
     world.db.flush()
-    world.db.add(Comment(match_id=world.match.id, author_id=world.coach_user.id, body="SEKRET-KOMENTARZ"))
+    world.db.add(Comment(match_id=world.match.id, author_id=world.coach_user.id, body="SEKRET-KOMENTARZ",
+                         workspace_id=DEFAULT_WORKSPACE_ID))
     world.db.commit()
     link, code = make_code(world)
     page = anon_client.get(f"/s/{code}", headers=JSON)

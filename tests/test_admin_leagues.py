@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import select
 
 from app import leagues
-from app.models import League, Match, SelfAssessment
+from app.models import DEFAULT_WORKSPACE_ID, League, Match, SelfAssessment
 from tests.helpers import JSON, make_league, make_match, make_user
 
 
@@ -93,8 +93,8 @@ def test_rename_propagates_to_matches_and_standalone_self_assessments(client, db
     first, second = make_match(db), make_match(db)
     other = make_match(db)
     other.level = "III liga"
-    db.add_all([SelfAssessment(match_id=None, user_id=user.id, league="II liga"),
-                SelfAssessment(match_id=None, user_id=user.id, league="Inna")])
+    db.add_all([SelfAssessment(match_id=None, user_id=user.id, league=name, workspace_id=DEFAULT_WORKSPACE_ID)
+                for name in ("II liga", "Inna")])
     db.commit()
     r = post(client, f"/admin/leagues/{league.id}/update", name="  Druga   liga ")
     assert "Zapisano ligę „Druga liga” (zmieniono mecze: 2)" in notice(r)
@@ -143,7 +143,7 @@ def test_merge_moves_matches_and_standalone_sheets_and_deletes_the_renamed_leagu
         match.level = "2 liga"
     stays = make_match(db)
     stays.level = "III liga"
-    db.add(SelfAssessment(match_id=None, user_id=user.id, league="2 liga"))
+    db.add(SelfAssessment(match_id=None, user_id=user.id, league="2 liga", workspace_id=DEFAULT_WORKSPACE_ID))
     db.commit()
     r = post(client, f"/admin/leagues/{old.id}/update", name="ii liga", merge="1")
     assert "Połączono z ligą „II liga” — przeniesiono mecze: 2." in notice(r)

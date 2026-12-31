@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app import config, notify
-from app.models import RATING_VERDICTS, Clip, Comment, Rating
+from app.models import RATING_VERDICTS, Clip, Comment, Match, Rating
 from app.timeutil import utcnow
 
 
@@ -57,7 +57,8 @@ def has_comments(db: Session, **scope: int) -> bool:
 
 def create_comment(db: Session, author_id: int, body: str, *, clip_id: int | None = None,
                    match_id: int | None = None) -> Comment:
-    comment = Comment(clip_id=clip_id, match_id=match_id, author_id=author_id,
+    match = db.get(Clip, clip_id).match if clip_id is not None else db.get(Match, match_id)
+    comment = Comment(clip_id=clip_id, match_id=match_id, author_id=author_id, workspace_id=match.workspace_id,
                       body=clean_text(body, label="Komentarz", required=True))
     db.add(comment)
     db.flush()
@@ -106,7 +107,7 @@ def save_own_rating(db: Session, clip: Clip, coach_id: int, verdict: str, commen
     if rating is None:
         now = utcnow()
         rating = Rating(clip_id=clip.id, coach_id=coach_id, verdict=verdict, comment=comment,
-                        created_at=now, updated_at=now)
+                        workspace_id=clip.match.workspace_id, created_at=now, updated_at=now)
         db.add(rating)
         try:
             db.flush()

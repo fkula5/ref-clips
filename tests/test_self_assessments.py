@@ -922,7 +922,7 @@ def test_one_user_may_have_several_standalone_sheets_but_one_per_match(w):
     assert len({first, second, third}) == 3
     open_sheet(w)
     assert w.db.query(SelfAssessment).filter_by(user_id=w.u["ref"].id).count() == 4
-    w.db.add(SelfAssessment(match_id=w.match.id, user_id=w.u["ref"].id))
+    w.db.add(SelfAssessment(match_id=w.match.id, user_id=w.u["ref"].id, workspace_id=w.match.workspace_id))
     with pytest.raises(IntegrityError):
         w.db.flush()
     w.db.rollback()

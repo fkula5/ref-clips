@@ -1,4 +1,4 @@
-from app.models import Clip, Comment, Rating
+from app.models import DEFAULT_WORKSPACE_ID, Clip, Comment, Rating
 from app.storage import storage
 from tests.helpers import PASSWORD, make_match, make_ready_video, make_standalone_clip, make_user, mark_periods
 
@@ -90,8 +90,10 @@ def test_clip_detail_exposes_feedback_and_only_available_media(db, make_client):
     db.add(clip)
     db.flush()
     db.add_all([
-        Rating(clip_id=clip.id, coach_id=user.id, verdict="correct", comment="Dobra decyzja."),
-        Comment(clip_id=clip.id, author_id=user.id, body="Sprawdź ustawienie.\nDruga linia."),
+        Rating(clip_id=clip.id, coach_id=user.id, verdict="correct", comment="Dobra decyzja.",
+               workspace_id=DEFAULT_WORKSPACE_ID),
+        Comment(clip_id=clip.id, author_id=user.id, body="Sprawdź ustawienie.\nDruga linia.",
+                workspace_id=DEFAULT_WORKSPACE_ID),
     ])
     db.commit()
     url = f"{BASE}/clips/{clip.id}"
