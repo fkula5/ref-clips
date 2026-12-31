@@ -49,12 +49,22 @@ def world(vue_server):
 @pytest.mark.parametrize("width", WIDTHS)
 def test_the_screens_fit_a_phone(vue_ui, world, width):
     page = vue_ui.page("admin", mobile=True, viewport={"width": width, "height": 844})
-    paths = ["/clips/new", "/clips", f"/clips/{world.clip_id}", f"/clips/{world.own_id}", f"/matches/{world.match_id}",
-             "/admin/tags", "/admin/audit", "/admin/activity", "/admin/retention"]
-    for path in paths:
+    rated = page.get_by_role("heading", name="Oceny szkoleniowców")
+    # wait for data rather than "networkidle", which once timed out on a clip page (probably the video)
+    screens = [
+        ("/clips/new", page.get_by_label("Plik wideo")),
+        ("/clips", page.locator(".clip-result").first),
+        (f"/clips/{world.clip_id}", rated),
+        (f"/clips/{world.own_id}", rated),
+        (f"/matches/{world.match_id}", page.get_by_label("Dodaj komentarz")),
+        ("/admin/tags", page.get_by_role("button", name="Usuń tag DW")),
+        ("/admin/audit", page.get_by_role("list", name="Wpisy dziennika")),
+        ("/admin/activity", page.get_by_role("list", name="Wgrywane pliki")),
+        ("/admin/retention", page.get_by_role("list", name="Odrzucone uploady")),
+    ]
+    for path, ready in screens:
         page.goto(path)
-        page.wait_for_load_state("networkidle")
-        expect(page.locator("main, .q-page").first).to_be_visible()
+        expect(ready).to_be_visible()
         result = overflow(page)
         assert result["scroll"] <= result["client"] and not result["bad"], (path, result)
         assert page.evaluate(TARGETS_JS) == [], path
