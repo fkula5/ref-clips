@@ -84,7 +84,7 @@ def test_open_creates_snapshot_once_and_reopens_the_same_sheet(world, db):
 
 
 def test_unique_constraint_decides_a_race_and_blocks_duplicates(world, db, monkeypatch):
-    sheet, created = sheets.create(db, world["match"], world["coach_user"])
+    sheet, created = sheets.create(db, world["match"], world["coach_user"], world["match"].workspace_id)
     db.commit()
     assert created
     with pytest.raises(IntegrityError):
@@ -94,7 +94,7 @@ def test_unique_constraint_decides_a_race_and_blocks_duplicates(world, db, monke
     db.rollback()
     real, lookups = sheets._own, iter([None])  # the first lookup misses: another request created the sheet meanwhile
     monkeypatch.setattr(sheets, "_own", lambda *a: next(lookups, 1) or real(*a))
-    again, created = sheets.create(db, world["match"], world["coach_user"])
+    again, created = sheets.create(db, world["match"], world["coach_user"], world["match"].workspace_id)
     assert again.id == sheet.id and not created
     assert db.scalar(select(func.count()).select_from(Sheet)) == 1
 

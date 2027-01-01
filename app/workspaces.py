@@ -4,6 +4,9 @@ refusal into the same response they give for an unknown id.
 
 Collections are narrower than access: they show one workspace (the current one of the request), for administrators
 too. The filters below take that id; None (an account without a membership) matches nothing.
+
+Ratings, comments, sheets and self-assessments (`ORG_ROWS`) are narrower still: each belongs to the workspace in its
+own column, and is read or written only while that one is viewed, by id too and for administrators too.
 """
 from __future__ import annotations
 
@@ -11,11 +14,15 @@ from sqlalchemy import exists, false, func, or_, select
 from sqlalchemy.orm import Session
 
 from app import permissions
-from app.models import (DEFAULT_WORKSPACE_ID, AuthSession, Clip, Comment, Match, MatchScoresheet, Notification,
-                        PeriodMark, Rating, SelfAssessment, ShareLink, Sheet, TrainingGroup, TrainingSet,
-                        UploadSession, User, UserRole, Video, Workspace, WorkspaceMember, WorkspaceMemberRole)
+from app.models import (DEFAULT_WORKSPACE_ID, AuthSession, Clip, Comment, Match, MatchScoresheet, PeriodMark, Rating,
+                        SelfAssessment, ShareLink, Sheet, TrainingGroup, TrainingSet, UploadSession, User, UserRole,
+                        Video, Workspace, WorkspaceMember, WorkspaceMemberRole)
 
 NO_WORKSPACE_MESSAGE = "Nie należysz do żadnej organizacji, więc nie możesz dodawać treści."
+STALE_TAB_MESSAGE = ("Ta karta nie pokazuje wybranej teraz organizacji (mogła się zmienić w innej karcie albo "
+                     "aplikacja została zaktualizowana). Skopiuj niezapisany tekst, odśwież stronę i spróbuj ponownie.")
+
+ORG_ROWS = (Rating, Comment, Sheet, SelfAssessment)
 
 
 def memberships(user_id: int):
@@ -70,15 +77,40 @@ def match_ids(workspace_id: int | None):
     return select(Match.id).where(Match.workspace_id == workspace_id)
 
 
-def belongs(model: type[SelfAssessment] | type[UploadSession], workspace_ids):
-    """SQL twin of `workspaces_of` for the rows that have their own column only while there is no match.
+def viewing(match: Match, context: int | None) -> int | None:
+    """Whose ratings, comments, sheets and self-assessments of the match are read and written while `context` is
+    viewed: that workspace's if the match shows there, otherwise nobody's. A match shows only in its own so far.
+    """
+    return context if match.workspace_id == context else None
+
+
+def shows(row: Rating | Comment | Sheet | SelfAssessment, context: int | None) -> bool:
+    """Whether an org-owned row exists for a viewer of `context`."""
+    match row:
+        case Rating():
+            parent = row.clip.match
+        case Comment():
+            parent = row.clip.match if row.clip else row.match
+        case _:
+            parent = row.match
+    return row.workspace_id == context and (parent is None or viewing(parent, context) is not None)
+
+
+def self_assessments_in(context: int | None):
+    """SQL twin of `shows` for self-assessments."""
+    return (SelfAssessment.workspace_id == context) & or_(
+        SelfAssessment.match_id.is_(None), SelfAssessment.match_id.in_(match_ids(context)))
+
+
+def belongs(model: type[UploadSession], workspace_ids):
+    """SQL twin of `workspaces_of` for uploads, which have their own column only while there is no match.
     `workspace_ids` is a list or a subquery.
     """
     return or_(model.match_id.is_(None) & model.workspace_id.in_(workspace_ids),
                model.match_id.in_(select(Match.id).where(Match.workspace_id.in_(workspace_ids))))
 
 
-def outside(model: type[SelfAssessment] | type[UploadSession], workspace_ids):
+def outside(model: type[UploadSession], workspace_ids):
     """The negation of `belongs`; `match_id` is NULL for some rows, hence the coalesce."""
     return ~func.coalesce(belongs(model, workspace_ids), false())
 
@@ -122,17 +154,13 @@ def workspaces_of(db: Session, obj) -> set[int]:
     match obj:
         case Match() | TrainingSet() | TrainingGroup():
             return {obj.workspace_id}
-        case Video() | Clip() | Sheet() | MatchScoresheet():
+        case Video() | Clip() | MatchScoresheet():
             return {obj.match.workspace_id}
         case PeriodMark():
             return workspaces_of(db, obj.video)
-        case Rating():
-            return workspaces_of(db, obj.clip)
-        case Comment():
-            return workspaces_of(db, obj.clip or obj.match)
-        # Their own column only counts while there is no match.
-        case SelfAssessment():
-            return {obj.match.workspace_id if obj.match else obj.workspace_id}
+        case Rating() | Comment() | Sheet() | SelfAssessment():
+            return {obj.workspace_id}
+        # Its own column only counts while there is no match.
         case UploadSession():
             parent = db.get(Match, obj.match_id) if obj.match_id else None
             return {parent.workspace_id if parent else obj.workspace_id}
@@ -140,16 +168,11 @@ def workspaces_of(db: Session, obj) -> set[int]:
             if obj.video is not None:
                 return workspaces_of(db, obj.video)
             return {item.clip.match.workspace_id for item in obj.items}
-        case Notification():
-            if obj.workspace_id is not None:
-                return {obj.workspace_id}
-            target = obj.group or obj.self_assessment or obj.match or obj.clip or obj.sheet
-            return workspaces_of(db, target) if target else set()
     raise TypeError(f"No workspace rule for {type(obj).__name__}")
 
 
 def workspace_of(db: Session, obj) -> int:
-    """The single workspace of anything but a share link or a notification."""
+    """The single workspace of anything but a share link."""
     (workspace_id,) = workspaces_of(db, obj)
     return workspace_id
 

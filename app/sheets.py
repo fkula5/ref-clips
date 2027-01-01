@@ -36,8 +36,8 @@ def recommendation_key(column: SheetColumn) -> str:
     return f"recommendation_{column.id}"
 
 
-def visible_to(user: User, match: Match) -> list[Sheet]:
-    found = [s for s in match.sheets if permissions.can_view_sheet(user, s)]
+def visible_to(user: User, match: Match, workspace_id: int | None) -> list[Sheet]:
+    found = [s for s in match.sheets if s.workspace_id == workspace_id and permissions.can_view_sheet(user, s)]
     return sorted(found, key=lambda s: (s.coach_id != user.id, s.published_at or s.created_at, s.id))
 
 
@@ -75,25 +75,26 @@ def crew_changes(sheet: Sheet) -> list[str]:
     return changes
 
 
-def _own(db: Session, match_id: int, coach_id: int) -> Sheet | None:
-    return db.scalar(select(Sheet).where(Sheet.match_id == match_id, Sheet.coach_id == coach_id))
+def _own(db: Session, match_id: int, coach_id: int, workspace_id: int) -> Sheet | None:
+    return db.scalar(select(Sheet).where(Sheet.match_id == match_id, Sheet.coach_id == coach_id,
+                                         Sheet.workspace_id == workspace_id))
 
 
 def _new_cells(db: Session, rows: list[SheetRow], columns: list[SheetColumn]) -> None:
     db.add_all(SheetCell(row_id=row.id, column_id=column.id, text="") for row in rows for column in columns)
 
 
-def create(db: Session, match: Match, coach: User) -> tuple[Sheet, bool]:
+def create(db: Session, match: Match, coach: User, workspace_id: int) -> tuple[Sheet, bool]:
     """The unique constraint (match, coach, workspace) decides a race of two requests: the loser gets the winner's
     sheet.
     """
-    existing = _own(db, match.id, coach.id)
+    existing = _own(db, match.id, coach.id, workspace_id)
     if existing is not None:
         return existing, False
     if not match.officials:
         raise SheetError("Ten mecz nie ma obsady — najpierw wpisz sędziów (Edytuj mecz).")
     now = utcnow()
-    sheet = Sheet(match_id=match.id, coach_id=coach.id, workspace_id=match.workspace_id,
+    sheet = Sheet(match_id=match.id, coach_id=coach.id, workspace_id=workspace_id,
                   created_at=now, updated_at=now)
     sheet.columns = [SheetColumn(position=i, function=function, official_name=name)
                      for i, (function, name) in enumerate(_crew(match))]
@@ -104,7 +105,7 @@ def create(db: Session, match: Match, coach: User) -> tuple[Sheet, bool]:
         db.flush()
     except IntegrityError:
         db.rollback()
-        winner = _own(db, match.id, coach.id)
+        winner = _own(db, match.id, coach.id, workspace_id)
         if winner is None:
             raise
         return winner, False

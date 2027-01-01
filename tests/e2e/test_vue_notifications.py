@@ -81,10 +81,12 @@ def test_a_comment_notification_opens_the_clip_at_the_comments(vue_ui, vue_serve
 
 def test_a_match_comment_notification_opens_the_match_at_the_comments(vue_ui, vue_server):
     from app import feedback
+    from app.models import Match
     match_id = vue_server.make_match(team_a="Komentarz", team_b="Meczowy")
     mark_everything_read(vue_server, "referee")
     with vue_server.db() as db:
-        feedback.create_comment(db, vue_server.users["coach"], "Uwaga do całego meczu", match_id=match_id)
+        feedback.create_comment(db, vue_server.users["coach"], "Uwaga do całego meczu", match_id=match_id,
+                                workspace_id=db.get(Match, match_id).workspace_id)
         db.commit()
     referee = vue_ui.page("referee")
     referee.goto("/notifications")

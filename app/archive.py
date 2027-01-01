@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import Select, event, false, func, inspect, select, update
+from sqlalchemy import Select, event, false, inspect, select, update
 from sqlalchemy.orm import Session, object_session
 
 from app import permissions, workspaces
@@ -100,11 +100,11 @@ def _video(column: str = "video_id") -> Resolver:
 
 
 def _sheet(row: Mapping) -> Select:
-    return select(Match.workspace_id).join(Sheet, Sheet.match_id == Match.id).where(Sheet.id == row["sheet_id"])
+    return select(Sheet.workspace_id).where(Sheet.id == row["sheet_id"])
 
 
 def _match_or_own(row: Mapping):
-    """Their own column only counts while there is no match."""
+    """Its own column only counts while there is no match."""
     return _match()(row) if row["match_id"] else _own("workspace_id")(row)
 
 
@@ -128,18 +128,17 @@ GUARDED: dict[str, Resolver] = {
     "upload_sessions": _match_or_own,
     "clips": _match(),
     "clip_tags": _clip(),
-    "ratings": _clip(),
-    "comments": lambda row: _clip()(row) if row["clip_id"] else _match()(row),
-    "sheets": _match(),
+    # Ratings, comments, sheets and self-assessments follow their own workspace, not their match's.
+    "ratings": _own("workspace_id"),
+    "comments": _own("workspace_id"),
+    "sheets": _own("workspace_id"),
     "sheet_columns": _sheet,
     "sheet_rows": _sheet,
-    "sheet_cells": lambda row: (select(Match.workspace_id).join(Sheet, Sheet.match_id == Match.id)
-                                .join(SheetRow, SheetRow.sheet_id == Sheet.id).where(SheetRow.id == row["row_id"])),
-    "self_assessments": _match_or_own,
-    "self_assessment_clips": lambda row: (
-        select(func.coalesce(Match.workspace_id, SelfAssessment.workspace_id))
-        .select_from(SelfAssessment).outerjoin(Match, Match.id == SelfAssessment.match_id)
-        .where(SelfAssessment.id == row["self_assessment_id"])),
+    "sheet_cells": lambda row: (select(Sheet.workspace_id).join(SheetRow, SheetRow.sheet_id == Sheet.id)
+                                .where(SheetRow.id == row["row_id"])),
+    "self_assessments": _own("workspace_id"),
+    "self_assessment_clips": lambda row: select(SelfAssessment.workspace_id).where(
+        SelfAssessment.id == row["self_assessment_id"]),
     "training_groups": _own("workspace_id"),
     "group_members": lambda row: select(TrainingGroup.workspace_id).where(TrainingGroup.id == row["group_id"]),
     "training_sets": _own("workspace_id"),
@@ -242,6 +241,7 @@ def _workspaces_seen(db: Session, user, obj) -> set[int]:
         return {obj.id} if workspaces.is_member(db, user, obj.id) else set()
     hidden = (
         not workspaces.can_access(db, user, obj)
+        or isinstance(obj, workspaces.ORG_ROWS) and not workspaces.shows(obj, obj.workspace_id)
         or isinstance(obj, UploadSession) and obj.user_id != user.id
         or isinstance(obj, Sheet) and not permissions.can_view_sheet(user, obj)
         or isinstance(obj, SelfAssessment) and not permissions.can_view_self_assessment(user, obj)

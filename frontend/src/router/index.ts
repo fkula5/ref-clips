@@ -124,7 +124,7 @@ router.beforeEach(async (to, from) => {
     return loginLocation(to)
   }
   if (to.name === 'login' && session.user.value) return { name: 'matches' }
-  const opened = to.name !== from.name || to.params.id !== from.params.id
+  const opened = to.name !== from.name || to.params.id !== from.params.id || to.params.mode !== from.params.mode
   if (opened && to.meta.object && (session.user.value?.workspaces.length ?? 0) > 1) {
     await selectWorkspaceOf(String(to.meta.object), String(to.params.id))
   }
@@ -132,6 +132,7 @@ router.beforeEach(async (to, from) => {
 
 router.afterEach((to, from, failure) => {
   document.title = `${String(to.meta.title || 'Analiza meczu')}, Ref Clips`
+  if (!failure && to.path !== from.path) useSession().showCurrent()
   if (!failure && from.matched.length && to.path !== from.path) focusPageHeading()
 })
 

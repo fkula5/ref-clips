@@ -8,6 +8,17 @@ export class ApiError extends Error {
 // The session endpoints answer 401 as part of normal use (no session yet, wrong password).
 const SESSION_PATHS = ['/api/frontend/session', '/api/frontend/csrf', '/api/frontend/login', '/api/frontend/logout']
 let onUnauthorized: (() => void) | undefined
+// The workspace the tab shows. The session's selection is shared by all tabs, so the server refuses to write
+// ratings, comments, sheets and self-assessments from a tab that shows another one.
+let shownWorkspace: number | null = null
+
+export function showWorkspace(id: number | null): void {
+  shownWorkspace = id
+}
+
+export function shownWorkspaceId(): number | null {
+  return shownWorkspace
+}
 
 export function setUnauthorizedHandler(handler: () => void): void {
   onUnauthorized = handler
@@ -24,6 +35,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers)
   headers.set('Accept', 'application/json')
+  if (shownWorkspace !== null) headers.set('X-Workspace', String(shownWorkspace))
   let response: Response
   try {
     response = await fetch(path, {

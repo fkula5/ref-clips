@@ -6,7 +6,7 @@ from fastapi import Request
 from fastapi.responses import FileResponse
 from fastapi.templating import Jinja2Templates
 
-from app import config, notify, services, uploads
+from app import config, notify, services, uploads, workspaces
 from app.db import SessionLocal
 from app import models as m
 from app.textutil import format_clock, normalize
@@ -65,7 +65,8 @@ def mark_seen(request: Request, db, **target) -> None:
     """Looking at a page counts as reading the notifications about it. Prefetches are not looking."""
     if is_prefetch(request):
         return
-    if notify.mark_target_read(db, request.state.user.id, **target):
+    context = workspaces.current(db, request.state.user, request.state.session)
+    if notify.mark_target_read(db, request.state.user.id, context=context, **target):
         db.commit()
 
 

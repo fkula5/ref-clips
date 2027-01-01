@@ -15,7 +15,7 @@ os.environ["REFCLIPS_FRONTEND_DIST"] = _DIST
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import accounts, config  # noqa: E402
+from app import accounts, config, workspaces  # noqa: E402
 from app import video as vid  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
@@ -73,7 +73,22 @@ def login_client(db, user) -> TestClient:
     client = TestClient(app)
     client.cookies.set(config.SESSION_COOKIE, token)
     client.headers["X-CSRF-Token"] = accounts.get_session(db, token).csrf_token
+    client.event_hooks = {"request": [show_selected_workspace(token)]}
     return client
+
+
+def show_selected_workspace(token):
+    """What the Vue app does: name the workspace the tab shows, here always the selected one. A test of a stale tab
+    sets the header itself.
+    """
+    def hook(request):
+        if "x-workspace" not in request.headers:
+            with SessionLocal() as db:
+                session = accounts.get_session(db, token)
+                current = session and workspaces.current(db, session.user, session)
+            if current is not None:
+                request.headers["X-Workspace"] = str(current)
+    return hook
 
 
 @pytest.fixture()

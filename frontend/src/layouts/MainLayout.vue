@@ -55,7 +55,7 @@ async function onStorage(event: StorageEvent) {
   }
   if (user.value?.workspace?.id === before) return
   if (route.meta.list) session.rebuildViews()
-  else if (route.meta.creates) changedElsewhere.value = true
+  else if (route.meta.creates || route.meta.object) changedElsewhere.value = !session.showsCurrent()
 }
 
 function reload() {
@@ -97,7 +97,7 @@ async function logout() {
       <!-- Not <main>: each page's q-page already renders the main landmark. -->
       <div id="main-content" tabindex="-1">
         <q-banner v-if="changedElsewhere" class="notice-warning q-ma-md" role="alert">
-          Wybrana organizacja zmieniła się w innej karcie na „{{ user?.workspace?.name }}”. Ten formularz dotyczy poprzedniej.
+          Wybrana organizacja zmieniła się w innej karcie na „{{ user?.workspace?.name }}”. Ta strona dotyczy poprzedniej.
           <template #action><q-btn flat label="Odśwież stronę" @click="reload" /></template>
         </q-banner>
         <p v-if="$q.screen.lt.md && (user?.workspaces.length ?? 0) > 1" class="current-workspace muted">

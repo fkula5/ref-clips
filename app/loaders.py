@@ -2,14 +2,25 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app import archive, workspaces
-from app.auth import current_user
+from app.auth import SAFE_METHODS, current_user
 from app.db import get_db
-from app.models import Clip, Comment, Match, MatchScoresheet, PeriodMark, ShareLink, TrainingSet, User, Video
+from app.models import Clip, Match, MatchScoresheet, PeriodMark, ShareLink, TrainingSet, User, Video
 
 
 def current_workspace(request: Request, db: Session = Depends(get_db),
                       user: User = Depends(current_user)) -> int | None:
     return workspaces.current(db, user, request.state.session)
+
+
+def row_workspace(request: Request, context: int | None = Depends(current_workspace)) -> int | None:
+    """The workspace whose ratings, comments, sheets and self-assessments the request may reach. The selection is
+    shared by all browser tabs, so a write must also name the workspace its tab shows; one that does not, such as
+    from a tab loaded before this check existed, is refused.
+    """
+    if (request.method not in SAFE_METHODS and context is not None
+            and request.headers.get("x-workspace") != str(context)):
+        raise HTTPException(409, workspaces.STALE_TAB_MESSAGE)
+    return context
 
 
 def creation_workspace(workspace_id: int | None = Depends(current_workspace), db: Session = Depends(get_db)) -> int:
@@ -41,18 +52,26 @@ def get_clip(clip_id: int, db: Session = Depends(get_db), user: User = Depends(c
     return clip
 
 
+def _stamp(match: Match, context: int | None) -> int:
+    if workspaces.viewing(match, context) is None:
+        raise HTTPException(409, workspaces.STALE_TAB_MESSAGE)
+    return context
+
+
+def writing_to_match(match: Match = Depends(get_match), context: int | None = Depends(row_workspace)) -> int:
+    """The workspace a new row about the match is stamped with: the viewed one."""
+    return _stamp(match, context)
+
+
+def writing_to_clip(clip: Clip = Depends(get_clip), context: int | None = Depends(row_workspace)) -> int:
+    return _stamp(clip.match, context)
+
+
 def get_mark(mark_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)) -> PeriodMark:
     mark = workspaces.get(db, user, PeriodMark, mark_id)
     if mark is None:
         raise HTTPException(404, "Nie ma takiego znacznika")
     return mark
-
-
-def get_comment(comment_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)) -> Comment:
-    comment = workspaces.get(db, user, Comment, comment_id)
-    if comment is None:
-        raise HTTPException(404, "Nie ma takiego komentarza")
-    return comment
 
 
 def get_share_link(link_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)) -> ShareLink:

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app import archive, workspaces
+from app import archive
 from app.models import League, Match, SelfAssessment
 from app.textutil import normalize
 
@@ -140,7 +140,7 @@ def rename(db: Session, league: League, name: str, *, merge: bool = False, withi
         moved = db.scalar(shown.where(Match.id.in_(within)) if within is not None else shown)
         db.execute(update(Match).where(renamed).values(level=target))
         db.execute(update(SelfAssessment).where(
-            SelfAssessment.league == old, workspaces.outside(SelfAssessment, archive.ids())).values(league=target))
+            SelfAssessment.league == old, SelfAssessment.workspace_id.not_in(archive.ids())).values(league=target))
     if other is not None:
         db.delete(league)
         db.flush()

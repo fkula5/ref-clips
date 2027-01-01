@@ -356,9 +356,9 @@ def test_the_workspace_lookup_hides_what_the_page_hides(w, kind):
     if kind == "groups":
         ident = _group(w, "Cudza", coaches=["coach2"])
     elif kind == "sheets":
-        ident = sheets.create(w.db, match, w.u["coach2"])[0].id
+        ident = sheets.create(w.db, match, w.u["coach2"], B)[0].id
     else:
-        ident = self_assessments.get_or_create(w.db, match, w.u["ref"])[0].id
+        ident = self_assessments.get_or_create(w.db, match, w.u["ref"], B)[0].id
     w.db.commit()
     assert w.c["coach"].get(f"/api/frontend/{kind}/{ident}/workspace").status_code == 404
 

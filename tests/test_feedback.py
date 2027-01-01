@@ -128,9 +128,9 @@ def test_rating_race_on_unique_pair_updates_instead_of_failing(world, db, monkey
     real = feedback._own_rating
     calls = []
 
-    def stale(db_, clip_id, coach_id):
+    def stale(*args):
         calls.append(1)
-        return None if len(calls) == 1 else real(db_, clip_id, coach_id)
+        return None if len(calls) == 1 else real(*args)
 
     monkeypatch.setattr(feedback, "_own_rating", stale)
     r = rate(world["clients"]["coach"], clip, "incorrect", "Z drugiego żądania")
@@ -261,7 +261,7 @@ def test_lists_show_rating_summary_and_filter_by_rating(world, db):
     add_rating(db, clip2, world["users"]["coach"], "incorrect")
     client = world["clients"]["referee"]
 
-    stats = clip_list.clip_stats(db, [clip, clip2, clip3])
+    stats = clip_list.clip_stats(db, [clip, clip2, clip3], m.workspace_id)
     assert stats[clip.id].ratings == [("correct", 2), ("debatable", 1)] and stats[clip2.id].ratings == [("incorrect", 1)]
     assert stats[clip3.id].ratings == []
     library = {item["id"]: item["ratings"] for item in client.get("/api/frontend/clips", params={"match_id": m.id}).json()["items"]}
