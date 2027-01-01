@@ -289,7 +289,7 @@ def test_maintenance_prunes_read_after_30_days_and_unread_after_90(w):
 
 def test_inactive_user_is_not_a_recipient_even_when_directly_addressed(w):
     notify._deliver(w.db, [w.u["crew_off"].id, w.u["crew"].id], actor_id=w.u["coach"].id, kind="match_comment",
-                    match=w.match)
+                    match=w.match, workspace_id=w.match.workspace_id)
     assert [n.recipient_id for n in w.db.scalars(select(Notification))] == [w.u["crew"].id]
 
 

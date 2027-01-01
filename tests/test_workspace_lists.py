@@ -576,7 +576,8 @@ def test_only_members_are_notified(w):
     db.execute(delete(Notification))
     mate = user_named(db, w.a, "mate")
     join(db, mate, B)  # still in the crew of the match
-    feedback.create_comment(db, w.dual.id, "x", match_id=w.a.ids["match"])
+    feedback.create_comment(db, w.dual.id, "x", match_id=w.a.ids["match"],
+                            workspace_id=db.get(Match, w.a.ids["match"]).workspace_id)
     db.commit()
     assert _recipients(db, match_id=w.a.ids["match"]) == {w.a.ids["owner"]}
 
@@ -734,6 +735,9 @@ def test_content_made_from_a_parent_keeps_the_parents_workspace(w):
     show(w, w.a)
     made = w.client.post(f"/clips/{w.b.ids['clip']}/sets", data={"new_name": "Z klipu"}).json()["id"]
     assert w.db.get(TrainingSet, made).workspace_id == B
+    # Not a self-assessment: that one is written where the tab looks, so the match's workspace has to be selected.
+    assert w.client.post(f"/matches/{w.b.ids['match']}/self-assessments").status_code == 409
+    show(w, w.b)
     made = w.client.post(f"/matches/{w.b.ids['match']}/self-assessments").json()["id"]
     assert w.db.get(SelfAssessment, made).workspace_id == B
 

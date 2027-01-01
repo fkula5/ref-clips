@@ -215,9 +215,9 @@ def build_world(db, workspace_id: int, tag: str) -> SimpleNamespace:
     db.add_all([*comments, rating, scoresheet])
     db.commit()
 
-    sheet, _ = sheets.create(db, match, owner)
+    sheet, _ = sheets.create(db, match, owner, workspace_id)
     db.commit()
-    assessment, _ = self_assessments.get_or_create(db, match, owner)
+    assessment, _ = self_assessments.get_or_create(db, match, owner, workspace_id)
     db.commit()
     submitted = SelfAssessment(user_id=owner.id, workspace_id=workspace_id, status="submitted",
                                submitted_at=utcnow(), match_date=date(2026, 10, 1), league="II liga")

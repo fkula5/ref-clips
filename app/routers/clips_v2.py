@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
-from app import config, permissions, services
+from app import config, feedback, permissions, services
 from app.auth import require, via_match
 from app.clip_list import query_clips
 from app.db import get_db
@@ -27,7 +27,7 @@ from app.textutil import format_clock
 router = APIRouter()
 
 
-def _csv_text(clips: list[Clip], names: dict[int, str]) -> str:
+def _csv_text(clips: list[Clip], names: dict[int, str], comments: dict[int, list[str]]) -> str:
     out = io.StringIO()
     writer = csv.writer(out, delimiter=";")
     writer.writerow(["plik", "data_meczu", "mecz", "sedzia", "czas_w_nagraniu", "kwarta",
@@ -36,7 +36,7 @@ def _csv_text(clips: list[Clip], names: dict[int, str]) -> str:
         writer.writerow([
             names[c.id], c.match.date.isoformat(), c.match.export_title, c.official_label,
             format_clock(c.time_sec), services.period_for(c.video.marks, c.time_sec) or "",
-            c.category_label, c.description, " | ".join(cm.body for cm in c.comments),
+            c.category_label, c.description, " | ".join(comments.get(c.id, [])),
         ])
     return out.getvalue()
 
@@ -47,9 +47,8 @@ def export_zip(db: Session = Depends(get_db), user: User = require(permissions.c
                match_id: int | None = None, video_id: int | None = None, person: str = "",
                category_id: int | None = None, period: str = "",
                ids: list[int] = Query(default=[])):
-    clips = query_clips(db, workspace_id=workspace_id, match_id=match_id, video_id=video_id, person=person or None,
-                        category_id=category_id, period=period or None, ids=ids or None,
-                        with_comments=True)
+    clips = query_clips(db, workspace_id=workspace_id, rows_of=workspace_id, match_id=match_id, video_id=video_id,
+                        person=person or None, category_id=category_id, period=period or None, ids=ids or None)
     clips = [c for c in clips if c.clip_path and storage.exists(c.clip_path)]
     if not clips:
         raise HTTPException(404, "Brak wyciętych klipów do wyeksportowania")
@@ -58,7 +57,8 @@ def export_zip(db: Session = Depends(get_db), user: User = require(permissions.c
     with os.fdopen(fd, "wb") as fh, zipfile.ZipFile(fh, "w", zipfile.ZIP_STORED) as zf:
         for c in clips:
             zf.write(storage.local_path(c.clip_path), names[c.id])
-        zf.writestr("opisy.csv", "﻿" + _csv_text(clips, names))
+        comments = feedback.comment_bodies(db, [c.id for c in clips], workspace_id)
+        zf.writestr("opisy.csv", "﻿" + _csv_text(clips, names, comments))
     return FileResponse(tmp_path, media_type="application/zip", filename="klipy.zip",
                         background=BackgroundTask(os.unlink, tmp_path))
 

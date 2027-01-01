@@ -167,14 +167,14 @@ def add_training_and_feedback(db: Session, match: Match, referee: User, coach: U
     notify.comment_added(db, comment)
     notify.comment_added(db, match_comment)
 
-    sheet, _ = sheets.create(db, match, coach)
+    sheet, _ = sheets.create(db, match, coach, match.workspace_id)
     values = {"result": "24 : 22", "difficulty": "normalny", "crew_note": "Dobra komunikacja po zmianie strony."}
     if sheet.rows:
         values[sheets.cell_key(sheet.rows[0], sheet.columns[0])] = "Czytelny kąt obserwacji i spokojna reakcja."
     sheets.save(db, sheet, values, publish=True)
 
     db.get(Workspace, DEFAULT_WORKSPACE_ID).self_assessment_form = True  # the demo shows a filled-in sheet
-    assessment, _ = self_assessments.get_or_create(db, match, referee)
+    assessment, _ = self_assessments.get_or_create(db, match, referee, match.workspace_id)
     for clip in clips:
         self_assessments.save(db, assessment, {}, [], action=f"add:{clip.id}")
     self_assessments.save(db, assessment, {

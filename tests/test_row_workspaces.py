@@ -42,13 +42,13 @@ def _noted(db) -> dict[str, set[int]]:
 
 def test_every_writer_records_the_workspace_of_the_match(w):
     db = w.db
-    rating = feedback.save_own_rating(db, w.clip, w.coach.id, "correct", "")
+    rating = feedback.save_own_rating(db, w.clip, w.coach.id, "correct", "", workspace_id=B)
     feedback.edit_rating(db, rating, "incorrect", "", w.coach.id)
-    on_clip = feedback.create_comment(db, w.coach.id, "Klip", clip_id=w.clip.id)
-    on_match = feedback.create_comment(db, w.coach.id, "Mecz", match_id=w.match.id)
-    sheet, _ = sheets.create(db, w.match, w.coach)
+    on_clip = feedback.create_comment(db, w.coach.id, "Klip", clip_id=w.clip.id, workspace_id=B)
+    on_match = feedback.create_comment(db, w.coach.id, "Mecz", match_id=w.match.id, workspace_id=B)
+    sheet, _ = sheets.create(db, w.match, w.coach, B)
     sheets.save(db, sheet, {"difficulty": "normalny"}, publish=True)
-    linked, _ = self_assessments.get_or_create(db, w.match, w.ref)
+    linked, _ = self_assessments.get_or_create(db, w.match, w.ref, B)
     loose = self_assessments.create_standalone(db, w.ref, B)
     group = TrainingGroup(name="G", workspace_id=B)
     db.add(group)
@@ -81,15 +81,18 @@ def test_a_write_without_a_workspace_fails(w, make):
         w.db.flush()
 
 
-def test_a_row_carrying_the_database_default_is_still_the_own_one(w):
-    """What a rolled-back image writes on the second workspace's match: nothing may rely on the column yet."""
+def test_a_row_of_another_workspace_is_not_the_own_one(w):
+    """The column decides, whatever match the row hangs on: such a row is neither found nor changed."""
     db = w.db
     rating = Rating(clip_id=w.clip.id, coach_id=w.coach.id, verdict="correct", workspace_id=DEFAULT_WORKSPACE_ID)
     sheet = Sheet(match_id=w.match.id, coach_id=w.coach.id, workspace_id=DEFAULT_WORKSPACE_ID)
     assessment = SelfAssessment(match_id=w.match.id, user_id=w.ref.id, workspace_id=DEFAULT_WORKSPACE_ID)
     db.add_all([rating, sheet, assessment])
     db.commit()
-    assert feedback.save_own_rating(db, w.clip, w.coach.id, "incorrect", "").id == rating.id
-    assert sheets.create(db, w.match, w.coach) == (sheet, False)
-    assert self_assessments.get_or_create(db, w.match, w.ref) == (assessment, False)
-    assert self_assessments.own_in(w.match, w.ref) == assessment
+    assert self_assessments.own_in(w.match, w.ref, B) is None
+    assert feedback.save_own_rating(db, w.clip, w.coach.id, "incorrect", "", workspace_id=B).id != rating.id
+    assert sheets.create(db, w.match, w.coach, B)[0].id != sheet.id
+    assert self_assessments.get_or_create(db, w.match, w.ref, B)[0].id != assessment.id
+    db.commit()
+    db.refresh(rating)
+    assert rating.verdict == "correct"

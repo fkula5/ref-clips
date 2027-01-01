@@ -171,7 +171,8 @@ def _first_words(text: str) -> str:
 
 def _comment_texts(db: Session, notes: list[Notification]) -> dict[int, str]:
     """Notification id -> text of the comment it announced. A notification does not point at its comment,
-    so the comment is the nearest one by the same author on the same target; a deleted comment has no text.
+    so the comment is the nearest one by the same author on the same target in the same workspace; a deleted comment
+    has no text.
     """
     if not notes:
         return {}
@@ -186,6 +187,7 @@ def _comment_texts(db: Session, notes: list[Notification]) -> dict[int, str]:
     used: set[int] = set()
     for note in notes:
         near = [c for c in candidates if c.id not in used and c.author_id == note.actor_id
+                and c.workspace_id == note.context_workspace_id
                 and (c.clip_id == note.clip_id if note.kind == "clip_comment" else c.match_id == note.match_id)
                 and abs(c.created_at - note.created_at) <= slack]
         if near:

@@ -10,7 +10,7 @@ from app import (accounts, activity, archive, audit, audit_log, categories, conf
 from app.auth import require
 from app.db import get_db
 from app.loaders import current_workspace
-from app.models import (USER_ROLES, VIDEO_STATUSES, Category, League, SheetElement, Tag, User, Video, Workspace,
+from app.models import (USER_ROLES, VIDEO_STATUSES, Category, League, Sheet, SheetElement, Tag, User, Video, Workspace,
                         WorkspaceMember)
 from app.pagination import parse_page
 from app.textutil import format_clock
@@ -44,6 +44,12 @@ def options(choices) -> list[dict[str, str]]:
 def shown_matches(workspace_id: int | None = Depends(current_workspace)):
     """The matches whose content the usage counts of the shared dictionaries are about."""
     return workspaces.match_ids(workspace_id)
+
+
+def shown_sheets(workspace_id: int | None = Depends(current_workspace)):
+    """The same for sheet elements: sheets follow their own workspace."""
+    return select(Sheet.id).where(Sheet.workspace_id == workspace_id,
+                                  Sheet.match_id.in_(workspaces.match_ids(workspace_id)))
 
 
 def _dictionary_row(item, used: dict, everywhere: dict) -> dict:
@@ -294,7 +300,7 @@ def _element_action(db: Session, action, notice: str):
 
 @router.get("/sheet-elements")
 def sheet_elements_page(db: Session = Depends(get_db), _admin: User = sheet_elements_admin,
-                        within=Depends(shown_matches)):
+                        within=Depends(shown_sheets)):
     used, everywhere = sheet_elements.usage_counts(db, within=within), sheet_elements.usage_counts(db)
     return _json({"items": [_dictionary_row(item, used, everywhere) for item in sheet_elements.ordered(db)]})
 
@@ -329,7 +335,7 @@ def move_sheet_element(element_id: int, db: Session = Depends(get_db), _admin: U
 
 @router.post("/sheet-elements/{element_id}/delete")
 def delete_sheet_element(element_id: int, db: Session = Depends(get_db), _admin: User = sheet_elements_admin,
-                         within=Depends(shown_matches)):
+                         within=Depends(shown_sheets)):
     element = _get_element(db, element_id)
     name = element.name
     return _element_action(db, lambda: sheet_elements.delete(db, element, within=within), f"Usunięto element „{name}”.")

@@ -5,9 +5,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import notify, permissions, services, workspaces
+from app import notify, permissions, services
 from app.auth import current_user, require
 from app.db import get_db
 from app.models import NOTIFICATION_KINDS, RATING_VERDICTS, Notification, User
@@ -19,7 +20,8 @@ router = APIRouter()
 
 def own_notification(notification_id: int, db: Session = Depends(get_db),
                      user: User = Depends(current_user)) -> Notification:
-    notification = workspaces.get(db, user, Notification, notification_id)
+    notification = db.scalar(select(Notification).where(Notification.id == notification_id,
+                                                        notify.addressed_to(user.id)))
     if notification is None or not permissions.can_view_notification(user, notification):
         raise HTTPException(404, "Nie ma takiego powiadomienia")
     return notification
@@ -66,6 +68,7 @@ def read_one(db: Session = Depends(get_db), notification: Notification = Depends
 @router.post("/notifications/{notification_id}/open")
 def open_target(db: Session = Depends(get_db), notification: Notification = Depends(own_notification)):
     notify.mark_read(notification)
-    notify.mark_target_read(db, notification.recipient_id, **notify.target_of(notification))
+    notify.mark_target_read(db, notification.recipient_id, context=notification.context_workspace_id,
+                            **notify.target_of(notification))
     db.commit()
     return JSONResponse({"target": notify.target_url(notification)}, headers={"Cache-Control": "no-store"})

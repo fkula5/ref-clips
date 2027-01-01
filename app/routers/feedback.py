@@ -8,20 +8,21 @@ from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import archive, feedback, permissions
+from app import archive, feedback, permissions, workspaces
 from app.auth import require
 from app.db import get_db
 from app.feedback import FeedbackError
-from app.loaders import get_clip, get_match
+from app.loaders import get_clip, get_match, row_workspace, writing_to_clip, writing_to_match
 from app.models import Clip, Comment, Match, Rating, User
 from app.timeutil import local
 
 router = APIRouter()
 
 
-def get_clip_rating(rating_id: int, clip: Clip = Depends(get_clip), db: Session = Depends(get_db)) -> Rating:
+def get_clip_rating(rating_id: int, clip: Clip = Depends(get_clip), db: Session = Depends(get_db),
+                    context: int | None = Depends(row_workspace)) -> Rating:
     rating = db.get(Rating, rating_id)
-    if rating is None or rating.clip_id != clip.id:
+    if rating is None or rating.clip_id != clip.id or not workspaces.shows(rating, context):
         raise HTTPException(404, "Nie ma takiej oceny")
     return rating
 
@@ -38,9 +39,11 @@ def _save_rating(db: Session, action: Callable[[], object]):
 
 @router.post("/clips/{clip_id}/rating")
 def save_rating(db: Session = Depends(get_db), clip: Clip = Depends(get_clip),
-                user: User = require(permissions.can_rate, get_clip),
+                user: User = require(permissions.can_rate, writing_to_clip),
+                workspace_id: int = Depends(writing_to_clip),
                 verdict: str = Form(""), comment: str = Form("")):
-    return _save_rating(db, lambda: feedback.save_own_rating(db, clip, user.id, verdict, comment))
+    return _save_rating(db, lambda: feedback.save_own_rating(db, clip, user.id, verdict, comment,
+                                                             workspace_id=workspace_id))
 
 
 @router.post("/clips/{clip_id}/ratings/{rating_id}/edit")
@@ -66,29 +69,33 @@ class CommentScope:
     id_name: str
     column: str
     loader: Callable
+    writing: Callable
 
     def base(self, parent: Clip | Match) -> str:
         return f"{self.prefix}/{parent.id}"
 
 
-CLIP_SCOPE = CommentScope("/clips", "clip_id", "clip_id", get_clip)
-MATCH_SCOPE = CommentScope("/matches", "match_id", "match_id", get_match)
+CLIP_SCOPE = CommentScope("/clips", "clip_id", "clip_id", get_clip, writing_to_clip)
+MATCH_SCOPE = CommentScope("/matches", "match_id", "match_id", get_match, writing_to_match)
 
 
 def register_comment_routes(scope: CommentScope) -> None:
     prefix, id_name = scope.prefix, scope.id_name
 
-    def get_scoped_comment(comment_id: int, parent=Depends(scope.loader),
-                           db: Session = Depends(get_db)) -> Comment:
+    def get_scoped_comment(comment_id: int, parent=Depends(scope.loader), db: Session = Depends(get_db),
+                           context: int | None = Depends(row_workspace)) -> Comment:
         comment = db.get(Comment, comment_id)
-        if comment is None or getattr(comment, scope.column) != parent.id:
+        if comment is None or getattr(comment, scope.column) != parent.id or not workspaces.shows(comment, context):
             raise HTTPException(404, "Nie ma takiego komentarza")
         return comment
 
     @router.get(f"{prefix}/{{{id_name}}}/comments")
     def older_comments(db: Session = Depends(get_db), parent=Depends(scope.loader),
-                       user: User = require(permissions.can_view), before: int | None = None):
-        comments, older_before = feedback.comments_of(db, before=before, **{scope.column: parent.id})
+                       user: User = require(permissions.can_view), before: int | None = None,
+                       context: int | None = Depends(row_workspace)):
+        match = parent if isinstance(parent, Match) else parent.match
+        comments, older_before = feedback.comments_of(
+            db, workspace_id=workspaces.viewing(match, context), before=before, **{scope.column: parent.id})
         writable = archive.writable(db, parent)
         return JSONResponse({
             "items": [{"id": comment.id, "author": comment.author.name, "date": local(comment.created_at),
@@ -101,9 +108,10 @@ def register_comment_routes(scope: CommentScope) -> None:
 
     @router.post(f"{prefix}/{{{id_name}}}/comments")
     def add_comment(db: Session = Depends(get_db), parent=Depends(scope.loader),
-                    user: User = require(permissions.can_comment), body: str = Form("")):
+                    user: User = require(permissions.can_comment), workspace_id: int = Depends(scope.writing),
+                    body: str = Form("")):
         try:
-            feedback.create_comment(db, user.id, body, **{scope.column: parent.id})
+            feedback.create_comment(db, user.id, body, workspace_id=workspace_id, **{scope.column: parent.id})
         except FeedbackError as exc:
             db.rollback()
             raise HTTPException(exc.status_code, str(exc)) from exc

@@ -51,11 +51,12 @@ def alone(*, in_clip=False, owner=OTHER) -> Match:
 
 
 def sheet(*, author=OTHER, published=False, in_crew=False) -> Sheet:
-    return Sheet(match=match(in_crew=in_crew), coach_id=author, status="published" if published else "draft")
+    return Sheet(match=match(in_crew=in_crew), coach_id=author, status="published" if published else "draft",
+                 workspace_id=WS)
 
 
 def rating(*, coach=OTHER) -> Rating:
-    return Rating(clip=clip(), coach_id=coach)
+    return Rating(clip=clip(), coach_id=coach, workspace_id=WS)
 
 
 def workspace(*, coordinator=OTHER) -> Workspace:
@@ -69,7 +70,8 @@ def member(*roles, ident=OTHER) -> User:
 
 
 def self_assessment(*, author=OTHER, submitted=False) -> SelfAssessment:
-    return SelfAssessment(match=match(), user_id=author, status="submitted" if submitted else "draft")
+    return SelfAssessment(match=match(), user_id=author, status="submitted" if submitted else "draft",
+                          workspace_id=WS)
 
 
 def group(role=None) -> TrainingGroup:
@@ -165,7 +167,7 @@ ROWS = [
          **{"brak ról": (False, False), "admin": (True, True), "coach": (True, True),
             "referee": (True, False), "admin+coach": (True, True), "admin+referee": (True, True),
             "coach+referee": (True, True)}),
-    _row("ocena klipu", lambda u, c: p.can_rate(u, c), [clip()],
+    _row("ocena klipu", lambda u, c: p.can_rate(u, c.match.workspace_id), [clip()],
          **{"brak ról": (False,), "admin": (False,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (False,), "coach+referee": (True,)}),
     _row("komentowanie", lambda u, _: p.can_comment(u), [None],
@@ -241,7 +243,7 @@ ROWS = [
             "coach+referee": (True, False)}),
     # 9. Qualifier assessment sheet: coach role only (the admin role alone is not enough, as with clip
     # ratings)
-    _row("zakładanie arkusza", lambda u, m: p.can_create_sheet(u, m), [match()],
+    _row("zakładanie arkusza", lambda u, m: p.can_create_sheet(u, m.workspace_id), [match()],
          **{"brak ról": (False,), "admin": (False,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (False,), "coach+referee": (True,)}),
     _row("edycja arkusza", lambda u, s: p.can_edit_sheet(u, s), [sheet(author=ME), sheet(author=OTHER)],
@@ -275,7 +277,7 @@ ROWS = [
          **{"brak ról": (False,), "admin": (True,), "coach": (True,), "referee": (False,),
             "admin+coach": (True,), "admin+referee": (True,), "coach+referee": (True,)}),
     # in the crew / not in the crew
-    _row("zakładanie samooceny", lambda u, m: p.can_fill_self_assessment(u, m),
+    _row("zakładanie samooceny", lambda u, m: p.can_fill_self_assessment(u, m, m.workspace_id),
          [match(in_crew=True), match()],
          **{"brak ról": (False, False), "admin": (False, False), "coach": (False, False),
             "referee": (True, False), "admin+coach": (False, False), "admin+referee": (True, False),
@@ -404,11 +406,13 @@ def test_inactive_user_and_anonymous_have_no_access():
     assert not p.can_revoke_share(inactive, ShareLink(created_by=ME)) and not p.can_revoke_share(None, ShareLink())
     own = sheet(author=ME, published=True, in_crew=True)
     assert not any(f(inactive, own) for f in (p.can_view_sheet, p.can_edit_sheet, p.can_delete_sheet))
-    assert not p.can_view_sheet(None, own) and not p.can_create_sheet(None, match()) and not p.can_manage_sheet_elements(None)
+    assert not p.can_view_sheet(None, own) and not p.can_create_sheet(None, WS)
+    assert not p.can_manage_sheet_elements(None)
     mine = self_assessment(author=ME, submitted=True)
     assert not any(f(inactive, mine) for f in (p.can_view_self_assessment, p.can_edit_self_assessment,
                                                p.can_delete_self_assessment, p.can_reopen_self_assessment))
-    assert not p.can_fill_self_assessment(inactive, match(in_crew=True)) and not p.can_see_self_assessments(inactive, WS)
+    assert not p.can_fill_self_assessment(inactive, match(in_crew=True), WS)
+    assert not p.can_see_self_assessments(inactive, WS)
     assert not p.can_create_standalone_self_assessment(inactive, WS)
     assert not p.can_create_standalone_self_assessment(None, WS)
     assert not p.can_view_self_assessment(None, mine) and not p.can_view_submitted_self_assessments(None, WS)

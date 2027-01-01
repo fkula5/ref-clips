@@ -57,8 +57,8 @@ def test_roles_are_those_of_the_asked_workspace(both):
 def test_object_rules_ignore_the_current_workspace(both):
     u, a, b = both.dual, both.coaching, both.refereeing
     for rule, coaching_only in (
-        (lambda w: permissions.can_rate(u, w.clip), True),
-        (lambda w: permissions.can_create_sheet(u, w.match), True),
+        (lambda w: permissions.can_rate(u, w.clip.match.workspace_id), True),
+        (lambda w: permissions.can_create_sheet(u, w.match.workspace_id), True),
         (lambda w: permissions.can_edit_set(u, w.set), True),
         (lambda w: permissions.can_add_clip_to_set(u, w.clip), True),
         (lambda w: permissions.can_describe_clip(u, w.clip), True),
@@ -72,7 +72,9 @@ def test_object_actions_take_the_roles_of_the_objects_workspace(both, current):
     both.look_at(current)
     client, a, b = both.client, both.coaching, both.refereeing
 
+    # Ratings and sheets are written only where the object is being viewed.
     def offers_a_sheet(world):
+        both.look_at(world.workspace_id)
         return client.get(f"/api/frontend/matches/{world.match.id}").json()["documents"]["can_start_sheet"]
 
     assert offers_a_sheet(a) is True and offers_a_sheet(b) is False
@@ -89,10 +91,20 @@ def test_object_actions_take_the_roles_of_the_objects_workspace(both, current):
     def add_to_set(world):
         return client.post(f"/clips/{world.clip.id}/sets", data={"set_id": str(world.set.id)}).status_code
 
-    for action in (rate, sheet, rename, add_to_set):
+    for action in (rate, sheet):
+        both.look_at(current)
+        elsewhere = a if current == REFEREEING else b
+        assert action(elsewhere) == 409, action.__name__
+        both.look_at(a.workspace_id)
+        assert action(a) < 400, action.__name__
+        both.look_at(b.workspace_id)
+        assert action(b) == 403, action.__name__
+    both.look_at(current)
+    for action in (rename, add_to_set):
         assert action(a) < 400, action.__name__
         assert action(b) == 403, action.__name__
     for world, coach in ((a, True), (b, False)):
+        both.look_at(world.workspace_id)
         clip = client.get(f"/api/frontend/clips/{world.clip.id}").json()
         assert clip["can_rate"] is coach and bool(clip["set_choices"]) is coach
         assert client.get(f"/sets/{world.set.id}").json()["can_edit"] is coach
@@ -151,7 +163,7 @@ def test_the_coordinator_counts_as_a_coach_in_their_workspace_only(both):
     db.commit()
     db.expire_all()
     assert both.dual.roles_in(REFEREEING) == {"coach", "referee"}
-    assert permissions.can_rate(both.dual, db.get(Clip, b.clip.id))
+    assert permissions.can_rate(both.dual, db.get(Clip, b.clip.id).match.workspace_id)
     candidates = db.scalars(workspaces.role_holder_ids(REFEREEING, "coach")).all()
     assert both.dual.id in candidates
     assert both.dual.id not in db.scalars(workspaces.role_holder_ids(COACHING, "referee")).all()
@@ -164,7 +176,7 @@ def test_a_pending_membership_grants_no_role(both):
     db.commit()
     db.expire_all()
     assert both.dual.roles_in(COACHING) == set() and both.dual.roles_anywhere() == {"referee"}
-    assert not permissions.can_rate(both.dual, db.get(Clip, a.clip.id))
+    assert not permissions.can_rate(both.dual, db.get(Clip, a.clip.id).match.workspace_id)
     assert both.dual.id not in db.scalars(workspaces.role_holder_ids(COACHING, "coach")).all()
 
 

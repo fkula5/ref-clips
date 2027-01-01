@@ -71,8 +71,8 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
                 workspace_id: int | None = Depends(current_workspace)):
     response.headers["Cache-Control"] = "no-store"
     filters = clip_list.parse_filters(request.query_params)
-    clips, pager = clip_list.select_clip_page(db, filters, workspace_id=workspace_id)
-    stats = clip_list.clip_stats(db, clips)
+    clips, pager = clip_list.select_clip_page(db, filters, workspace_id=workspace_id, rows_of=workspace_id)
+    stats = clip_list.clip_stats(db, clips, workspace_id)
     live = not archive.is_archived(db, workspace_id)
     member = workspace_id is not None  # without a membership not even the shared dictionaries are shown
     return {
@@ -107,12 +107,15 @@ def clips_index(request: Request, response: Response, db: Session = Depends(get_
 
 @router.get("/clips/{clip_id}")
 def clip_detail(request: Request, response: Response, db: Session = Depends(get_db),
-                clip: Clip = Depends(get_clip), user: User = auth.require(permissions.can_view)):
+                clip: Clip = Depends(get_clip), user: User = auth.require(permissions.can_view),
+                context: int | None = Depends(current_workspace)):
     response.headers["Cache-Control"] = "no-store"
     mark_seen(request, db, clip_id=clip.id)
-    comments, older = feedback.comments_of(db, clip_id=clip.id)
+    viewing = workspaces.viewing(clip.match, context)
+    comments, older = feedback.comments_of(db, workspace_id=viewing, clip_id=clip.id)
     navigation = clip_list.parse_filters(request.query_params)
-    siblings = clip_list.select_clips(db, navigation, workspace_id=clip.match.workspace_id, match_id=clip.match_id)
+    siblings = clip_list.select_clips(db, navigation, workspace_id=clip.match.workspace_id, rows_of=viewing,
+                                      match_id=clip.match_id)
     previous, following = services.neighbours(siblings, clip)
     video = clip.video
     playable = clip.status == "cut" and clip.clip_path and storage.exists(clip.clip_path)
@@ -157,8 +160,8 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
         "adjust": {"start": start, "end": end, "time": clip.time_sec, "video_id": video.id, "fps": video.fps or 25}
         if live and config.ENABLE_V2_FEATURES and full_recording and permissions.can_manage_clips(user, clip.match)
         else None,
-        "can_rate": live and permissions.can_rate(user, clip),
-        "can_comment": live,
+        "can_rate": live and viewing is not None and permissions.can_rate(user, viewing),
+        "can_comment": live and viewing is not None,
         "verdicts": [{"value": key, "label": label} for key, label in RATING_VERDICTS.items()],
         "unavailable": clip.status == "cut" and not playable,
         "stream_url": f"/clips/{clip.id}/file?v={clip.clip_version}" if playable else None,
@@ -169,7 +172,7 @@ def clip_detail(request: Request, response: Response, db: Session = Depends(get_
             "mine": rating.coach_id == user.id,
             "can_edit": live and permissions.can_edit_rating(user, rating),
             "can_delete": live and permissions.can_delete_rating(user, rating),
-        } for rating in feedback.ratings_of(db, clip)],
+        } for rating in feedback.ratings_of(db, clip, viewing)],
         "comments": [{
             "id": comment.id, "author": comment.author.name, "date": local(comment.created_at),
             "text": comment.body,
@@ -248,7 +251,9 @@ def _workspace_of(db: Session, obj) -> dict:
 
 def _visible(db: Session, user: User, model: type, ident: int, check, message: str):
     obj = workspaces.get(db, user, model, ident)
-    if obj is None or not check(user, obj):
+    # An org-owned row is asked about from another workspace: this answer is how the tab selects its own.
+    if (obj is None or isinstance(obj, workspaces.ORG_ROWS) and not workspaces.shows(obj, obj.workspace_id)
+            or not check(user, obj)):
         raise HTTPException(404, message)
     return obj
 
@@ -341,18 +346,21 @@ def video_facts(video: Video, user: User, match: Match, *, archived: bool = Fals
 
 @router.get("/matches/{match_id}")
 def match_detail(request: Request, response: Response, db: Session = Depends(get_db),
-                 match: Match = Depends(get_match), user: User = auth.require(permissions.can_view)):
+                 match: Match = Depends(get_match), user: User = auth.require(permissions.can_view),
+                 context: int | None = Depends(current_workspace)):
     response.headers["Cache-Control"] = "no-store"
     mark_seen(request, db, match_id=match.id)
+    viewing = workspaces.viewing(match, context)
     filters = clip_list.parse_filters(request.query_params)
-    clips, pager = clip_list.select_clip_page(db, filters, workspace_id=match.workspace_id, match_id=match.id)
+    clips, pager = clip_list.select_clip_page(db, filters, workspace_id=match.workspace_id, rows_of=viewing,
+                                              match_id=match.id)
     all_clips, undescribed = db.execute(
         select(func.count(), func.coalesce(func.sum(case((Clip.described_at.is_(None), 1), else_=0)), 0))
         .where(Clip.match_id == match.id)).one()
     state = services.match_state(match.videos, services.transcode_queue(db))
     shares = share.video_shares(db, user, match.videos)
     writable = archive.writable(db, match)
-    assessing = writable and self_assessments.has_form(db, match.workspace_id)
+    assessing = writable and self_assessments.has_form(db, viewing)
     can_upload = writable and permissions.can_upload_to_match(user, match)
     return {
         **match_data(match, state),
@@ -366,20 +374,20 @@ def match_detail(request: Request, response: Response, db: Session = Depends(get
         "can_delete": writable and permissions.can_delete_match(user, match),
         "can_upload": can_upload,
         "can_describe": writable and permissions.can_manage_clips(user, match),
-        "can_comment": writable,
+        "can_comment": writable and viewing is not None,
         "pending": writable and (any(v.status in ("uploading", "queued", "processing") for v in match.videos)
                                  or any(clip.status in ("new", "queued") for clip in clips)),
         "documents": {
-            "can_start_sheet": writable and permissions.can_create_sheet(user, match)
-                               and not any(s.coach_id == user.id for s in match.sheets),
-            "can_start_assessment": assessing and permissions.can_fill_self_assessment(user, match)
-                                    and not self_assessments.own_in(match, user),
+            "can_start_sheet": writable and viewing is not None and permissions.can_create_sheet(user, viewing)
+                               and not any(s.coach_id == user.id and s.workspace_id == viewing for s in match.sheets),
+            "can_start_assessment": assessing and permissions.can_fill_self_assessment(user, match, viewing)
+                                    and not self_assessments.own_in(match, user, viewing),
             "sheets": [{"id": s.id, "author": s.coach.name, "published": s.is_published,
                         "can_edit": writable and permissions.can_edit_sheet(user, s)}
-                       for s in sheets.visible_to(user, match)],
+                       for s in sheets.visible_to(user, match, viewing)],
             "assessments": [{"id": s.id, "author": s.author.name, "published": s.is_submitted,
                              "can_edit": assessing and permissions.can_edit_self_assessment(user, s)}
-                            for s in self_assessments.visible_to(user, match)],
+                            for s in self_assessments.visible_to(user, match, viewing)],
             "protocol": {
                 "can_manage": writable and permissions.can_manage_scoresheet(user, match),
                 "accept": scoresheets.ACCEPT, "max_files": config.SCORESHEET_MAX_FILES,

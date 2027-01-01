@@ -56,12 +56,14 @@ def w(db, make_client):
         return row
 
     def rate(clip_row, who, verdict, comment=""):
-        rating = feedback.save_own_rating(db, clip_row, users[who].id, verdict, comment)
+        rating = feedback.save_own_rating(db, clip_row, users[who].id, verdict, comment,
+                                          workspace_id=clip_row.match.workspace_id)
         db.commit()
         return rating
 
     def comment(clip_row, who, body):
-        row = feedback.create_comment(db, users[who].id, body, clip_id=clip_row.id)
+        row = feedback.create_comment(db, users[who].id, body, clip_id=clip_row.id,
+                                      workspace_id=clip_row.match.workspace_id)
         db.commit()
         return row
 

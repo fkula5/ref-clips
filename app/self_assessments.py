@@ -83,7 +83,7 @@ def has_form(db: Session, workspace_id: int | None) -> bool:
 
 def writable(db: Session, sa: SelfAssessment) -> bool:
     """Without the form in its workspace a sheet can still be read and downloaded, but not changed."""
-    return archive.writable(db, sa) and has_form(db, workspaces.workspace_of(db, sa))
+    return archive.writable(db, sa) and has_form(db, sa.workspace_id)
 
 
 def offered(db: Session, user: User, workspace_id: int | None) -> bool:
@@ -95,7 +95,7 @@ def offered(db: Session, user: User, workspace_id: int | None) -> bool:
     seen = SelfAssessment.user_id == user.id
     if permissions.can_view_submitted_self_assessments(user, workspace_id):
         seen = or_(seen, SelfAssessment.status == "submitted")
-    return db.scalar(select(SelfAssessment.id).where(seen, workspaces.belongs(SelfAssessment, [workspace_id]))
+    return db.scalar(select(SelfAssessment.id).where(seen, workspaces.self_assessments_in(workspace_id))
                      .limit(1)) is not None
 
 
@@ -124,33 +124,35 @@ def available_clips(db: Session, sa: SelfAssessment) -> list[tuple[Clip, str, st
     return [(clip, *clip_labels(clip)) for clip in match_clips(db, sa.match) if clip.id not in used]
 
 
-def visible_to(user: User, match: Match) -> list[SelfAssessment]:
-    found = [s for s in match.self_assessments if permissions.can_view_self_assessment(user, s)]
+def visible_to(user: User, match: Match, workspace_id: int | None) -> list[SelfAssessment]:
+    found = [s for s in match.self_assessments
+             if s.workspace_id == workspace_id and permissions.can_view_self_assessment(user, s)]
     return sorted(found, key=lambda s: (s.user_id != user.id, s.submitted_at or s.created_at, s.id))
 
 
-def own_in(match: Match, user: User) -> SelfAssessment | None:
-    return next((s for s in match.self_assessments if s.user_id == user.id), None)
+def own_in(match: Match, user: User, workspace_id: int | None) -> SelfAssessment | None:
+    return next((s for s in match.self_assessments
+                 if s.user_id == user.id and s.workspace_id == workspace_id), None)
 
 
-def get_or_create(db: Session, match: Match, user: User) -> tuple[SelfAssessment, bool]:
+def get_or_create(db: Session, match: Match, user: User, workspace_id: int) -> tuple[SelfAssessment, bool]:
     """The unique constraint (match, user, workspace) decides a race of two requests: the loser gets the winner's
     sheet.
     """
-    existing = db.scalar(select(SelfAssessment).where(
-        SelfAssessment.match_id == match.id, SelfAssessment.user_id == user.id))
+    own = select(SelfAssessment).where(SelfAssessment.match_id == match.id, SelfAssessment.user_id == user.id,
+                                       SelfAssessment.workspace_id == workspace_id)
+    existing = db.scalar(own)
     if existing is not None:
         return existing, False
     now = utcnow()
-    sa = SelfAssessment(match_id=match.id, user_id=user.id, workspace_id=match.workspace_id,
+    sa = SelfAssessment(match_id=match.id, user_id=user.id, workspace_id=workspace_id,
                         created_at=now, updated_at=now)
     db.add(sa)
     try:
         db.flush()
     except IntegrityError:
         db.rollback()
-        return db.scalars(select(SelfAssessment).where(
-            SelfAssessment.match_id == match.id, SelfAssessment.user_id == user.id)).one(), False
+        return db.scalars(own).one(), False
     return sa, True
 
 
@@ -393,7 +395,7 @@ def listing(db: Session, user: User, requested: int,
             workspace_id: int | None) -> tuple[list[SelfAssessment], Page, list[SelfAssessment]]:
     """(submitted sheets the user may see, their pager, the user's own sheets with drafts)."""
     load = (selectinload(SelfAssessment.match), selectinload(SelfAssessment.author))
-    here = workspaces.belongs(SelfAssessment, [workspace_id])
+    here = workspaces.self_assessments_in(workspace_id)
     mine = list(db.scalars(select(SelfAssessment).where(SelfAssessment.user_id == user.id, here).options(*load)
                            .order_by(SelfAssessment.updated_at.desc(), SelfAssessment.id.desc())))
     submitted: list[SelfAssessment] = []

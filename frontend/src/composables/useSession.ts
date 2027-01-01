@@ -1,6 +1,6 @@
 import { readonly, ref } from 'vue'
 import { fetchCsrf, fetchSession, loginRequest, logoutRequest } from '../api/auth'
-import { ApiError, request } from '../api/client'
+import { ApiError, request, showWorkspace, shownWorkspaceId } from '../api/client'
 import type { LoginCredentials, User } from '../types/api'
 
 // Written on every switch so that the other tabs of this browser learn about it.
@@ -13,6 +13,15 @@ let csrf = ''
 let initialized = false
 let pending: Promise<void> | null = null
 
+/** The tab now renders the selected workspace. A refresh alone does not: what is on screen stays. */
+function showCurrent(): void {
+  showWorkspace(user.value?.workspace?.id ?? null)
+}
+
+function showsCurrent(): boolean {
+  return shownWorkspaceId() === (user.value?.workspace?.id ?? null)
+}
+
 async function initialize(): Promise<void> {
   if (initialized) return
   if (pending) return pending
@@ -21,6 +30,7 @@ async function initialize(): Promise<void> {
       const session = await fetchSession()
       user.value = session.user
       csrf = session.csrf_token
+      showCurrent()
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 401) throw error
       user.value = null
@@ -38,6 +48,7 @@ async function login(credentials: LoginCredentials): Promise<void> {
   const session = await loginRequest(credentials, csrf)
   user.value = session.user
   csrf = session.csrf_token
+  showCurrent()
   initialized = true
 }
 
@@ -45,6 +56,7 @@ async function refresh(): Promise<void> {
   const session = await fetchSession()
   user.value = session.user
   csrf = session.csrf_token
+  if (shownWorkspaceId() === null) showCurrent()
 }
 
 async function switchWorkspace(id: number): Promise<void> {
@@ -53,6 +65,7 @@ async function switchWorkspace(id: number): Promise<void> {
     method: 'POST', headers: { 'X-CSRF-Token': csrf }, body: new URLSearchParams({ workspace_id: String(id) }),
   })
   user.value = result.user
+  showCurrent()
   try {
     localStorage.setItem(WORKSPACE_KEY, `${id} ${Date.now()}`)
   } catch { /* storage may be blocked: other tabs then notice on their next reload */ }
@@ -60,6 +73,7 @@ async function switchWorkspace(id: number): Promise<void> {
 
 /** Throws the current view away, so that nothing loaded for another workspace stays on screen. */
 function rebuildViews(): void {
+  showCurrent()
   viewEpoch.value++
 }
 
@@ -67,6 +81,7 @@ function clear(): void {
   user.value = null
   csrf = ''
   initialized = false
+  showWorkspace(null)
 }
 
 async function logout(): Promise<void> {
@@ -91,6 +106,6 @@ export function useSession() {
   }
   return {
     user: readonly(user), viewEpoch: readonly(viewEpoch), initialize, refresh, login, logout, clear, submit,
-    csrfHeaders, switchWorkspace, rebuildViews,
+    csrfHeaders, switchWorkspace, rebuildViews, showCurrent, showsCurrent,
   }
 }

@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import config
-from app.models import Sheet, SheetElement, SheetRow
+from app.models import SheetElement, SheetRow
 from app.textutil import normalize
 
 
@@ -27,11 +27,11 @@ def ordered(db: Session, *, active_only: bool = False) -> list[SheetElement]:
 
 
 def usage_counts(db: Session, *, within=None) -> dict[int, int]:
-    """`within` (match ids of one workspace) is for showing; the delete guard counts everywhere."""
+    """`within` (sheet ids of one workspace) is for showing; the delete guard counts everywhere."""
     query = (select(SheetRow.element_id, func.count()).where(SheetRow.element_id.is_not(None))
              .group_by(SheetRow.element_id))
     if within is not None:
-        query = query.join(Sheet, Sheet.id == SheetRow.sheet_id).where(Sheet.match_id.in_(within))
+        query = query.where(SheetRow.sheet_id.in_(within))
     return {eid: n for eid, n in db.execute(query)}
 
 

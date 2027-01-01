@@ -16,7 +16,7 @@ from starlette.background import BackgroundTask
 from app import archive, leagues, permissions, self_assessment_pdf, self_assessments, share, workspaces
 from app.auth import current_user, require
 from app.db import get_db
-from app.loaders import creation_workspace, current_workspace, get_match
+from app.loaders import creation_workspace, current_workspace, get_match, row_workspace, writing_to_match
 from app.models import Match, SelfAssessment, User
 from app.pagination import parse_page
 from app.timeutil import local
@@ -35,15 +35,15 @@ def require_form(db: Session, workspace_id: int) -> None:
 
 
 def sa_for(check: Callable[[User, SelfAssessment], bool], *, changes: bool = False):
-    def dependency(self_assessment_id: int, db: Session = Depends(get_db),
-                   user: User = Depends(current_user)) -> SelfAssessment:
-        sa = workspaces.get(db, user, SelfAssessment, self_assessment_id)
-        if sa is None or not permissions.can_view_self_assessment(user, sa):
+    def dependency(self_assessment_id: int, db: Session = Depends(get_db), user: User = Depends(current_user),
+                   context: int | None = Depends(row_workspace)) -> SelfAssessment:
+        sa = db.get(SelfAssessment, self_assessment_id)
+        if sa is None or not workspaces.shows(sa, context) or not permissions.can_view_self_assessment(user, sa):
             raise HTTPException(404, NOT_FOUND)
         if not check(user, sa):
             raise HTTPException(403, "Brak uprawnień do tej operacji")
         if changes:
-            require_form(db, workspaces.workspace_of(db, sa))
+            require_form(db, sa.workspace_id)
         return sa
     return Depends(dependency)
 
@@ -76,7 +76,7 @@ def _data(db: Session, sa: SelfAssessment, user: User) -> JSONResponse:
     hints = self_assessments.clip_hint(sa) if editing else {}
     return JSONResponse({
         **summary(sa), "header": asdict(self_assessments.header(sa)),
-        "form": self_assessments.has_form(db, workspaces.workspace_of(db, sa)),
+        "form": self_assessments.has_form(db, sa.workspace_id),
         "mine": sa.user_id == user.id, "submitted_at": local(sa.submitted_at, "%d.%m.%Y %H:%M"),
         "can_edit": editing, "can_delete": writable and permissions.can_delete_self_assessment(user, sa),
         "can_reopen": writable and permissions.can_reopen_self_assessment(user, sa),
@@ -125,7 +125,7 @@ def new_standalone(db: Session = Depends(get_db),
 
 
 @router.post("/self-assessments/new")
-def open_standalone(db: Session = Depends(get_db),
+def open_standalone(db: Session = Depends(get_db), _tab: int | None = Depends(row_workspace),
                     user: User = require(permissions.can_create_standalone_self_assessment, creation_workspace),
                     workspace_id: int = Depends(creation_workspace)):
     require_form(db, workspace_id)
@@ -136,9 +136,11 @@ def open_standalone(db: Session = Depends(get_db),
 
 @router.post("/matches/{match_id}/self-assessments")
 def open_sa(db: Session = Depends(get_db), match: Match = Depends(get_match),
-            user: User = require(permissions.can_fill_self_assessment, get_match)):
-    require_form(db, match.workspace_id)
-    sa, _ = self_assessments.get_or_create(db, match, user)
+            workspace_id: int = Depends(writing_to_match), user: User = Depends(current_user)):
+    if not permissions.can_fill_self_assessment(user, match, workspace_id):
+        raise HTTPException(403, "Brak uprawnień do tej operacji")
+    require_form(db, workspace_id)
+    sa, _ = self_assessments.get_or_create(db, match, user, workspace_id)
     db.commit()
     return JSONResponse({"id": sa.id, "editing": not sa.is_submitted})
 

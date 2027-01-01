@@ -127,7 +127,7 @@ def build(db: Session, viewer: User, person: User, period: str, requested_page: 
           workspace_id: int | None) -> Profile:
     key = person_key(person)
     since = period_start(period)
-    filters = dict(person=key, since=since, workspace_id=workspace_id)
+    filters = dict(person=key, since=since, workspace_id=workspace_id, rows_of=workspace_id)
     slots = services.person_officials(db, key, workspace_id)
     function_of = {match_id: function for _, match_id, function in slots}
 
@@ -135,7 +135,8 @@ def build(db: Session, viewer: User, person: User, period: str, requested_page: 
     clip_ids = base.with_only_columns(Clip.id)
     clip_rows = list(db.execute(base.with_only_columns(Clip.id, Clip.match_id, Clip.category_id)))
     verdicts: dict[int, set[str]] = {}
-    for clip_id, verdict in db.execute(select(Rating.clip_id, Rating.verdict).where(Rating.clip_id.in_(clip_ids))):
+    for clip_id, verdict in db.execute(select(Rating.clip_id, Rating.verdict).where(
+            Rating.clip_id.in_(clip_ids), Rating.workspace_id == workspace_id)):
         verdicts.setdefault(clip_id, set()).add(verdict)
     total, categorised, per_match, per_category = Tally(), Tally(), {}, {}
     for clip_id, match_id, category_id in clip_rows:
@@ -158,14 +159,15 @@ def build(db: Session, viewer: User, person: User, period: str, requested_page: 
 
     recent = clip_list.recent_clips(db, RECENT_LIMIT, **filters)
     ratings = list(db.scalars(
-        select(Rating).where(Rating.clip_id.in_(clip_ids))
+        select(Rating).where(Rating.clip_id.in_(clip_ids), Rating.workspace_id == workspace_id)
         .options(selectinload(Rating.coach), selectinload(Rating.clip).selectinload(Clip.match),
                  selectinload(Rating.clip).selectinload(Clip.official))
         .order_by(Rating.created_at.desc(), Rating.id.desc()).limit(RECENT_LIMIT)))
     comments = list(db.scalars(
-        select(Comment).where(Comment.clip_id.in_(clip_ids))
+        select(Comment).where(Comment.clip_id.in_(clip_ids), Comment.workspace_id == workspace_id)
         .options(selectinload(Comment.author), selectinload(Comment.clip).selectinload(Clip.match),
                  selectinload(Comment.clip).selectinload(Clip.official))
         .order_by(Comment.id.desc()).limit(RECENT_LIMIT)))
     return Profile(person, period, since, visible_groups(db, viewer, person, workspace_id), count, total, categorised,
-                   total.clips - categorised.clips, categories, rows, pager, recent, clip_list.clip_stats(db, recent), ratings, comments)
+                   total.clips - categorised.clips, categories, rows, pager, recent,
+                   clip_list.clip_stats(db, recent, workspace_id), ratings, comments)

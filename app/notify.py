@@ -1,14 +1,14 @@
 """In-app notifications. The creating functions never commit: they run in the transaction of the event, so a
 notification exists exactly when the event does. Nobody is notified about their own action, and only
-active members of the target's workspace who may see it get one (a set, so a person who is both crew and author
-gets one). A member who leaves stops seeing that workspace's notifications.
+active members of the workspace it happened in who may see the target get one (a set, so a person who is both crew
+and author gets one). A member who leaves stops seeing that workspace's notifications.
 """
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from datetime import timedelta
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app import config, permissions, workspaces
@@ -22,11 +22,12 @@ def _crew(match: Match) -> set[int]:
     return {o.user_id for o in match.officials if o.user_id is not None}
 
 
-def _commenters(db: Session, scope) -> set[int]:
-    return set(db.scalars(select(Comment.author_id).where(scope).distinct()))
+def _commenters(db: Session, scope, workspace_id: int) -> set[int]:
+    return set(db.scalars(select(Comment.author_id).where(scope, Comment.workspace_id == workspace_id).distinct()))
 
 
-def _deliver(db: Session, recipients: Iterable[int | None], *, actor_id: int, kind: str, match: Match | None,
+def _deliver(db: Session, recipients: Iterable[int | None], *, workspace_id: int, actor_id: int, kind: str,
+             match: Match | None,
              clip: Clip | None = None, sheet: Sheet | None = None, group: TrainingGroup | None = None,
              self_assessment: SelfAssessment | None = None,
              verdict: str | None = None,
@@ -35,7 +36,6 @@ def _deliver(db: Session, recipients: Iterable[int | None], *, actor_id: int, ki
     if not wanted:
         return
     now = utcnow()
-    workspace_id = workspaces.workspace_of(db, group or self_assessment or match)
     for user in db.scalars(select(User).where(User.id.in_(wanted), User.id.in_(workspaces.member_ids(workspace_id)))
                            .order_by(User.id)):
         if may_see(user):
@@ -49,26 +49,27 @@ def _deliver(db: Session, recipients: Iterable[int | None], *, actor_id: int, ki
 
 
 def rating_saved(db: Session, rating: Rating, actor_id: int, *, changed: bool) -> None:
-    clip = rating.clip
-    _deliver(db, [*_crew(clip.match), clip.author_id, *_commenters(db, Comment.clip_id == clip.id)],
-             actor_id=actor_id, kind="rating_changed" if changed else "rating", match=clip.match, clip=clip,
-             verdict=rating.verdict)
+    clip, here = rating.clip, rating.workspace_id
+    _deliver(db, [*_crew(clip.match), clip.author_id, *_commenters(db, Comment.clip_id == clip.id, here)],
+             workspace_id=here, actor_id=actor_id, kind="rating_changed" if changed else "rating", match=clip.match,
+             clip=clip, verdict=rating.verdict)
 
 
 def comment_added(db: Session, comment: Comment) -> None:
+    here = comment.workspace_id
     if comment.clip_id is not None:
         clip = comment.clip
-        _deliver(db, [*_crew(clip.match), clip.author_id, *_commenters(db, Comment.clip_id == clip.id)],
-                 actor_id=comment.author_id, kind="clip_comment", match=clip.match, clip=clip)
+        _deliver(db, [*_crew(clip.match), clip.author_id, *_commenters(db, Comment.clip_id == clip.id, here)],
+                 workspace_id=here, actor_id=comment.author_id, kind="clip_comment", match=clip.match, clip=clip)
     else:
         match = comment.match
-        _deliver(db, [*_crew(match), match.created_by, *_commenters(db, Comment.match_id == match.id)],
-                 actor_id=comment.author_id, kind="match_comment", match=match)
+        _deliver(db, [*_crew(match), match.created_by, *_commenters(db, Comment.match_id == match.id, here)],
+                 workspace_id=here, actor_id=comment.author_id, kind="match_comment", match=match)
 
 
 def sheet_published(db: Session, sheet: Sheet) -> None:
-    _deliver(db, _crew(sheet.match), actor_id=sheet.coach_id, kind="sheet_published", match=sheet.match,
-             sheet=sheet, may_see=lambda user: permissions.can_view_sheet(user, sheet))
+    _deliver(db, _crew(sheet.match), workspace_id=sheet.workspace_id, actor_id=sheet.coach_id, kind="sheet_published",
+             match=sheet.match, sheet=sheet, may_see=lambda user: permissions.can_view_sheet(user, sheet))
 
 
 def self_assessment_submitted(db: Session, sa: SelfAssessment) -> None:
@@ -77,15 +78,16 @@ def self_assessment_submitted(db: Session, sa: SelfAssessment) -> None:
     """
     groups = (select(GroupMember.group_id).join(TrainingGroup, TrainingGroup.id == GroupMember.group_id)
               .where(GroupMember.user_id == sa.user_id, GroupMember.role == "referee",
-                     TrainingGroup.workspace_id == workspaces.workspace_of(db, sa)))
+                     TrainingGroup.workspace_id == sa.workspace_id))
     coaches = db.scalars(select(GroupMember.user_id).where(GroupMember.group_id.in_(groups),
                                                            GroupMember.role == "coach"))
-    _deliver(db, coaches, actor_id=sa.user_id, kind="self_assessment", match=sa.match, self_assessment=sa,
-             may_see=lambda user: permissions.can_view_self_assessment(user, sa))
+    _deliver(db, coaches, workspace_id=sa.workspace_id, actor_id=sa.user_id, kind="self_assessment", match=sa.match,
+             self_assessment=sa, may_see=lambda user: permissions.can_view_self_assessment(user, sa))
 
 
 def group_added(db: Session, group: TrainingGroup, user_id: int, actor_id: int) -> None:
-    _deliver(db, [user_id], actor_id=actor_id, kind="group_added", match=None, group=group)
+    _deliver(db, [user_id], workspace_id=group.workspace_id, actor_id=actor_id, kind="group_added", match=None,
+             group=group)
 
 
 def join_requested(db: Session, workspace: Workspace, user: User) -> None:
@@ -106,17 +108,25 @@ def join_request_closed(db: Session, workspace_id: int, user_id: int) -> None:
                                           Notification.workspace_id == workspace_id, Notification.actor_id == user_id))
 
 
-def addressed_to(user_id: int):
-    """The account's notifications about workspaces it still belongs to (all of them, not only the current one), and
-    the join requests it can still decide.
+def _made_there(column, model):
+    """The notification has no such target, or the target belongs to the workspace the event happened in. A match
+    shows there only if it is its own so far (see `workspaces.viewing`).
     """
-    mine = workspaces.memberships(user_id)
+    return or_(column.is_(None), select(model.id).where(
+        model.id == column, model.workspace_id == Notification.context_workspace_id).correlate(Notification).exists())
+
+
+def addressed_to(user_id: int):
+    """The account's notifications about what happened in workspaces it still belongs to (all of them, not only the
+    current one), and the join requests it can still decide.
+    """
     return (Notification.recipient_id == user_id) & or_(
-        Notification.match_id.in_(select(Match.id).where(Match.workspace_id.in_(mine))),
-        Notification.group_id.in_(select(TrainingGroup.id).where(TrainingGroup.workspace_id.in_(mine))),
         Notification.workspace_id.in_(workspaces.managed_by(user_id)),
-        Notification.match_id.is_(None) & Notification.self_assessment_id.in_(
-            select(SelfAssessment.id).where(SelfAssessment.workspace_id.in_(mine))))
+        and_(Notification.workspace_id.is_(None),
+             Notification.context_workspace_id.in_(workspaces.memberships(user_id)),
+             _made_there(Notification.match_id, Match), _made_there(Notification.group_id, TrainingGroup),
+             _made_there(Notification.sheet_id, Sheet),
+             _made_there(Notification.self_assessment_id, SelfAssessment)))
 
 
 def unread_count(db: Session, user_id: int) -> int:
@@ -172,11 +182,12 @@ def target_of(notification: Notification) -> dict[str, int | None]:
             return {"sheet_id": notification.sheet_id}
 
 
-def mark_target_read(db: Session, user_id: int, *, clip_id: int | None = None, match_id: int | None = None,
-                     sheet_id: int | None = None, self_assessment_id: int | None = None,
+def mark_target_read(db: Session, user_id: int, *, context: int | None = None, clip_id: int | None = None,
+                     match_id: int | None = None, sheet_id: int | None = None, self_assessment_id: int | None = None,
                      workspace_id: int | None = None, group_ids: Iterable[int] = ()) -> int:
     """One UPDATE; never commits. `match_id` means the match's own comments, not its clips' events. With no
-    target nothing is marked.
+    target nothing is marked. Only what happened in the `context` workspace is read, except for `workspace_id`, which
+    names its own.
     """
     if clip_id is not None:
         target = Notification.clip_id == clip_id
@@ -192,6 +203,8 @@ def mark_target_read(db: Session, user_id: int, *, clip_id: int | None = None, m
         target = Notification.group_id.in_(ids)
     else:
         return 0
+    if workspace_id is None:
+        target &= Notification.context_workspace_id == context
     return db.execute(update(Notification).where(
         Notification.recipient_id == user_id, Notification.read_at.is_(None), target)
         .values(read_at=utcnow())).rowcount

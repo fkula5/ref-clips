@@ -189,10 +189,10 @@ def activity(db: Session, group: TrainingGroup, days: int, now: datetime | None 
 
 def _unrated_clips(group: TrainingGroup, coach_id: int):
     """Described clips from the group's matches that `coach_id` has not rated; ratings by other coaches
-    do not count.
+    and in other workspaces do not count.
     """
     return (Clip.match_id.in_(match_ids(group.id)), Clip.described_at.is_not(None),
-            ~Clip.ratings.any(Rating.coach_id == coach_id))
+            ~Clip.ratings.any((Rating.coach_id == coach_id) & (Rating.workspace_id == group.workspace_id)))
 
 
 def review_count(db: Session, group: TrainingGroup, coach_id: int) -> int:

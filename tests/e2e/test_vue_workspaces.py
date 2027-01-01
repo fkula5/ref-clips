@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 from playwright.sync_api import Page, expect
+from sqlalchemy import select
 
-from app.models import DEFAULT_WORKSPACE_ID, AuthSession, Match, User, Workspace, WorkspaceMember
+from app.models import DEFAULT_WORKSPACE_ID, AuthSession, Comment, Match, User, Workspace, WorkspaceMember
 from tests.e2e.conftest import UI, VUE_DIST, vue_login
 from tests.e2e.support import USERS, Server, overflow
 
@@ -413,3 +414,34 @@ def test_the_self_assessment_sheet_is_a_switch_per_workspace(vue_ui, vue_server)
     menu.get_by_role("link", name="Samooceny").click()  # still there: the draft can be read
     expect(referee.get_by_role("list", name="Moje samooceny").locator(".q-item")).to_have_count(1)
     expect(referee.get_by_role("link", name="Nowa samoocena: mecz spoza systemu")).to_have_count(0)
+
+
+def test_a_tab_left_on_another_organisation_cannot_write_there(vue_ui, vue_server):
+    name = f"Karty {next(counter)}"
+    make_workspace(vue_server, name, "coach", coaches=("coach",))
+    match_id = match_in(vue_server, DEFAULT_WORKSPACE_ID, "Karty")
+
+    def written():
+        with vue_server.db() as db:
+            return [(c.body, c.workspace_id) for c in db.scalars(select(Comment).where(Comment.match_id == match_id))]
+
+    page = signed_in(vue_ui, "coach")
+    page.goto(f"/matches/{match_id}")
+    box = page.get_by_label("Dodaj komentarz")
+    box.fill("Niezapisany tekst")
+    other_tab = page.context.new_page()
+    other_tab.goto("/matches")
+    switch_to(other_tab, name)
+    expect(page.get_by_text("Ta strona dotyczy poprzedniej.")).to_be_visible()
+
+    vue_ui.allow("status of 409")
+    page.get_by_role("button", name="Zapisz komentarz").click()
+    expect(page.get_by_role("alert").filter(has_text="Ta karta nie pokazuje")).to_be_visible()
+    expect(box).to_have_value("Niezapisany tekst")
+    assert written() == []
+
+    switch_to(other_tab, "PZK")
+    expect(page.get_by_text("Ta strona dotyczy poprzedniej.")).to_have_count(0)
+    page.get_by_role("button", name="Zapisz komentarz").click()
+    expect(box).to_have_value("")
+    assert written() == [("Niezapisany tekst", DEFAULT_WORKSPACE_ID)]

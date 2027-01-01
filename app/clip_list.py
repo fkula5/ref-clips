@@ -112,9 +112,12 @@ def _period_of_clip():
             .order_by(PeriodMark.time_sec.desc(), PeriodMark.id.desc()).limit(1).scalar_subquery())
 
 
-def _filtered(db: Session, *, workspace_id: int | None, match_id=None, video_id=None, person=None, category_id=None, period=None,
-              described=None, rating=None, group_id=None, ids=None, since: date | None = None,
-              tag_ids=(), source=None):
+def _filtered(db: Session, *, workspace_id: int | None, rows_of: int | None, match_id=None, video_id=None, person=None,
+              category_id=None, period=None, described=None, rating=None, group_id=None, ids=None,
+              since: date | None = None, tag_ids=(), source=None):
+    """`workspace_id` says whose matches are listed, `rows_of` whose ratings the rating filter looks at (see
+    `workspaces.viewing`).
+    """
     stmt = select(Clip).where(Clip.match_id.in_(workspaces.match_ids(workspace_id)))
     if source:
         stmt = stmt.where(standalone.filter_clause(source))
@@ -137,12 +140,13 @@ def _filtered(db: Session, *, workspace_id: int | None, match_id=None, video_id=
         stmt = stmt.where(Clip.described_at.is_not(None))
     elif described == DESCRIBED_NO:
         stmt = stmt.where(Clip.described_at.is_(None))
+    rated_here = Rating.workspace_id == rows_of
     if rating == RATING_NONE:
-        stmt = stmt.where(~Clip.ratings.any())
+        stmt = stmt.where(~Clip.ratings.any(rated_here))
     elif rating == RATING_ANY:
-        stmt = stmt.where(Clip.ratings.any())
+        stmt = stmt.where(Clip.ratings.any(rated_here))
     elif rating:
-        stmt = stmt.where(Clip.ratings.any(Rating.verdict == rating))
+        stmt = stmt.where(Clip.ratings.any(rated_here & (Rating.verdict == rating)))
     if period == NO_PERIOD:  # a clip without a match has no quarters: it is not "unknown", it is not applicable
         stmt = stmt.where(_period_of_clip().is_(None), standalone.filter_clause(SOURCE_MATCH))
     elif period:
@@ -154,15 +158,14 @@ def _filtered(db: Session, *, workspace_id: int | None, match_id=None, video_id=
     return stmt
 
 
-def _listing(stmt, *, with_comments: bool = False):
-    stmt = (stmt.options(selectinload(Clip.video).selectinload(Video.marks),
+def _listing(stmt):
+    return (stmt.options(selectinload(Clip.video).selectinload(Video.marks),
                          selectinload(Clip.official).selectinload(MatchOfficial.user), selectinload(Clip.tags))
             .order_by(Clip.match_id.desc(), Clip.video_id, Clip.time_sec, Clip.id))
-    return stmt.options(selectinload(Clip.comments)) if with_comments else stmt
 
 
-def query_clips(db: Session, *, with_comments=False, **filters) -> list[Clip]:
-    return list(db.scalars(_listing(_filtered(db, **filters), with_comments=with_comments)))
+def query_clips(db: Session, **filters) -> list[Clip]:
+    return list(db.scalars(_listing(_filtered(db, **filters))))
 
 
 def recent_clips(db: Session, limit: int, **filters) -> list[Clip]:
@@ -175,23 +178,24 @@ def recent_clips(db: Session, limit: int, **filters) -> list[Clip]:
     return list(db.scalars(stmt))
 
 
-def _arguments(filters: ClipFilters, workspace_id: int | None, match_id: int | None) -> dict:
-    return dict(workspace_id=workspace_id, match_id=match_id or filters.match_id, video_id=filters.video_id,
+def _arguments(filters: ClipFilters, workspace_id: int | None, rows_of: int | None, match_id: int | None) -> dict:
+    return dict(workspace_id=workspace_id, rows_of=rows_of, match_id=match_id or filters.match_id,
+                video_id=filters.video_id,
                 person=filters.person or None, category_id=filters.category_id,
                 period=filters.period or None, described=filters.described or None,
                 rating=filters.rating or None, group_id=filters.group_id, since=filters.since,
                 tag_ids=filters.tag_ids, source=filters.source or None)
 
 
-def select_clips(db: Session, filters: ClipFilters, *, workspace_id: int | None,
+def select_clips(db: Session, filters: ClipFilters, *, workspace_id: int | None, rows_of: int | None,
                  match_id: int | None = None) -> list[Clip]:
-    return query_clips(db, **_arguments(filters, workspace_id, match_id))
+    return query_clips(db, **_arguments(filters, workspace_id, rows_of, match_id))
 
 
-def select_clip_page(db: Session, filters: ClipFilters, *, workspace_id: int | None,
+def select_clip_page(db: Session, filters: ClipFilters, *, workspace_id: int | None, rows_of: int | None,
                      match_id: int | None = None) -> tuple[list[Clip], Page]:
     size = config.CLIP_PAGE_SIZE
-    stmt = _filtered(db, **_arguments(filters, workspace_id, match_id))
+    stmt = _filtered(db, **_arguments(filters, workspace_id, rows_of, match_id))
     pager = paginate(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0, filters.page, size)
     clips = list(db.scalars(_listing(stmt).limit(size).offset(pager.offset)))
     return clips, pager
@@ -203,9 +207,10 @@ class ClipStats:
     comments: int
 
 
-def clip_stats(db: Session, clips: list[Clip]) -> dict[int, ClipStats]:
+def clip_stats(db: Session, clips: list[Clip], workspace_id: int | None) -> dict[int, ClipStats]:
     ids = [c.id for c in clips]
-    ratings, comments = feedback.rating_counts(db, ids), feedback.comment_counts(db, ids)
+    ratings = feedback.rating_counts(db, ids, workspace_id)
+    comments = feedback.comment_counts(db, ids, workspace_id)
     return {i: ClipStats(ratings.get(i, []), comments.get(i, 0)) for i in ids}
 
 

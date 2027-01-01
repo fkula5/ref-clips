@@ -104,9 +104,15 @@ Planned: a match is visible in every workspace one of its crew referees belongs 
 
 Stage 1 (done, no visible change) records where each of those rows was made: `workspace_id` on ratings, comments, sheets and self-assessments, `context_workspace_id` on notifications (`notifications.workspace_id` still means the workspace of a join request). So far it is always the workspace of the match (or of the group). A rating, sheet or self-assessment is unique per workspace.
 
-The migration is additive ([ci-cd.md](ci-cd.md)): in the database the columns default to the default organization, so an older image can still insert. The application must set them itself; an ORM insert without one fails. Restarting an older image on this schema is another matter: `app/initdb.py` cannot locate the newer revision and stops, so a rollback still needs `alembic downgrade mvp0023` (run with the newer image) or a restored backup.
+The migration is additive ([ci-cd.md](ci-cd.md)): in the database the columns default to the default organization, so an older image can still insert. The application must set them itself; an ORM insert without one fails.
 
-Stage 2 must re-derive these columns from the match (for notifications also from the group) before relying on them, because rows written by rolled-back code carry the default. Until then no lookup or access rule reads them. Stage 2 may drop the default.
+Stage 2 (no visible change, no migration) reads those columns: a rating, comment, sheet or self-assessment is listed, counted, e-mailed and changed only where its own `workspace_id` is the one being viewed, for admins too, and it is archived with that workspace, not with its match.
+
+- A match still shows in its own workspace only. `workspaces.viewing` and `notify._made_there` are the places that say so, and sharing changes them.
+- A write to those four has to name the workspace the tab shows, in the `X-Workspace` header, and it must be the session's current one: otherwise 409. The selection is shared by all tabs, so a tab left behind would write into the wrong workspace. A missing header is refused the same way, which covers tabs opened before a deploy. Reads ignore the header.
+- Rows written by an image from before stage 1 carry the default organization. There were none outside their match's workspace when stage 2 was made, so nothing was re-derived. After a rollback to such an image (v1.34 or older), re-derive the columns from the match (for notifications also from the group) before going forward again; until then those rows stay hidden.
+- Deleting a match or clip still deletes the rows of every workspace; published or submitted sheets of any of them keep everybody but admins from deleting a match. Sharing has to settle this.
+- Opening a notification selects the workspace of its target. With sharing it has to select `context_workspace_id`.
 
 ## Delivery order
 

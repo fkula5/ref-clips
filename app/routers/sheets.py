@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, object_session
 from app import archive, permissions, sheets, workspaces
 from app.auth import current_user, require
 from app.db import get_db
-from app.loaders import get_match
+from app.loaders import get_match, row_workspace, writing_to_match
 from app.models import SHEET_DIFFICULTIES, Match, Sheet, User
 from app.sheets import SheetError
 from app.web import mark_seen
@@ -23,12 +23,13 @@ NOT_FOUND = "Nie ma takiego arkusza"
 
 
 def sheet_for(check: Callable[[User, Sheet], bool], *, gate: Callable[[User, Sheet], bool] = permissions.can_view_sheet):
-    """404 when the user fails `gate` or the sheet does not exist, so both look the same; 403 only when
-    `check` fails for someone who passed the gate.
+    """404 when the user fails `gate` or the sheet does not exist in the viewed workspace, so both look the same;
+    403 only when `check` fails for someone who passed the gate.
     """
-    def dependency(sheet_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)) -> Sheet:
-        sheet = workspaces.get(db, user, Sheet, sheet_id)
-        if sheet is None or not gate(user, sheet):
+    def dependency(sheet_id: int, db: Session = Depends(get_db), user: User = Depends(current_user),
+                   context: int | None = Depends(row_workspace)) -> Sheet:
+        sheet = db.get(Sheet, sheet_id)
+        if sheet is None or not workspaces.shows(sheet, context) or not gate(user, sheet):
             raise HTTPException(404, NOT_FOUND)
         if not check(user, sheet):
             raise HTTPException(403, "Brak uprawnień do tej operacji")
@@ -70,9 +71,10 @@ def _data(sheet: Sheet, user: User) -> JSONResponse:
 
 @router.post("/matches/{match_id}/sheets")
 def open_sheet(db: Session = Depends(get_db), match: Match = Depends(get_match),
-               user: User = require(permissions.can_create_sheet, get_match)):
+               user: User = require(permissions.can_create_sheet, writing_to_match),
+               workspace_id: int = Depends(writing_to_match)):
     try:
-        sheet, _ = sheets.create(db, match, user)
+        sheet, _ = sheets.create(db, match, user, workspace_id)
     except SheetError as exc:
         raise HTTPException(exc.status_code, str(exc)) from None
     db.commit()

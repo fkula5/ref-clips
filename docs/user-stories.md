@@ -868,7 +868,8 @@ As a member of several workspaces, I switch between them, so that I can work in 
 - The choice is kept with the sign-in session. Without a choice the first workspace of the account that is not archived is used; an archived one only when the account has no other (WS-08).
 - Switching reloads the list on screen; from the page of one object it goes to „Mecze”. A form with unsaved text can refuse the switch.
 - Opening a link to something in another of my workspaces opens it and selects that workspace.
-- Other open tabs of the same browser follow: lists reload, and a form for new content warns that the workspace changed.
+- Other open tabs of the same browser follow: lists reload, and a form for new content or the page of one object warns that the workspace changed.
+- A rating, comment, assessment sheet or self-assessment sent from a tab that still shows another workspace is refused with a message to copy the text and reload.
 
 ### WS-08 Archive a workspace
 As an admin, I archive a workspace, so that it stops being used without losing data.

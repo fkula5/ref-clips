@@ -236,7 +236,7 @@ def test_one_section_per_match_newest_match_first(w):
 # ---------- events 3-5: from notifications ----------
 
 def comment_on_clip(w, who, body, clip):
-    comment = feedback.create_comment(w.db, w.u[who].id, body, clip_id=clip.id)
+    comment = feedback.create_comment(w.db, w.u[who].id, body, clip_id=clip.id, workspace_id=clip.match.workspace_id)
     w.db.commit()
     return comment
 

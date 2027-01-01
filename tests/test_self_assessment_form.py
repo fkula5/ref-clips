@@ -127,14 +127,15 @@ def test_a_match_sheet_follows_the_match_and_a_standalone_one_the_current_organi
         assert client.post("/api/frontend/session/workspace",
                            data={"workspace_id": str(workspace_id)}).status_code == 200
 
-    select_workspace(A)
+    select_workspace(B)
     refused(client.post(f"/matches/{there.id}/self-assessments", headers=JSON))
     set_form(db, False, A)
     set_form(db, True, B)
-    refused(client.post("/self-assessments/new", headers=JSON))
-    refused(client.post(f"/matches/{w.match.id}/self-assessments", headers=JSON))
     made = client.post(f"/matches/{there.id}/self-assessments", headers=JSON)
     assert made.status_code == 200 and db.get(SelfAssessment, made.json()["id"]).workspace_id == B
+    select_workspace(A)
+    refused(client.post("/self-assessments/new", headers=JSON))
+    refused(client.post(f"/matches/{w.match.id}/self-assessments", headers=JSON))
     select_workspace(B)
     loose = client.post("/self-assessments/new", headers=JSON).json()["id"]
     assert db.get(SelfAssessment, loose).workspace_id == B

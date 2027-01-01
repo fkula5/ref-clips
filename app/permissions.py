@@ -19,11 +19,6 @@ def _is_admin(user) -> bool:
     return user is not None and user.is_admin
 
 
-def _workspace_of_assessment(sa) -> int | None:
-    """Its own column only counts while there is no match."""
-    return sa.match.workspace_id if sa.match else sa.workspace_id
-
-
 def is_official(user, match) -> bool:
     """Only a slot linked to an account counts."""
     return user is not None and any(o.user_id == user.id for o in match.officials)
@@ -254,25 +249,25 @@ def can_revoke_share(user, link) -> bool:
     return bool(found) and all(_has(user, workspace_id, COACH) for workspace_id in found)
 
 
-def can_rate(user, clip) -> bool:
-    """Coach role only (the admin role alone is not enough)."""
-    return _has(user, clip.match.workspace_id, COACH)
+def can_rate(user, workspace_id: int) -> bool:
+    """Coach role only (the admin role alone is not enough), in the workspace the rating is made in."""
+    return _has(user, workspace_id, COACH)
 
 
 def can_edit_rating(user, rating) -> bool:
-    return _is_admin(user) or (_has(user, rating.clip.match.workspace_id, COACH) and rating.coach_id == user.id)
+    return _is_admin(user) or (_has(user, rating.workspace_id, COACH) and rating.coach_id == user.id)
 
 
 def can_delete_rating(user, rating) -> bool:
     return can_edit_rating(user, rating)
 
 
-def can_create_sheet(user, match) -> bool:
-    """Coach role only (the admin role alone is not enough, as with ratings).
-    One sheet per (match, coach) is enforced by the database; opening it again edits the existing
+def can_create_sheet(user, workspace_id: int) -> bool:
+    """Coach role only (the admin role alone is not enough, as with ratings), in the workspace the sheet is made in.
+    One sheet per (match, coach, workspace) is enforced by the database; opening it again edits the existing
     one.
     """
-    return _has(user, match.workspace_id, COACH)
+    return _has(user, workspace_id, COACH)
 
 
 def can_edit_sheet(user, sheet) -> bool:
@@ -294,7 +289,7 @@ def can_view_sheet(user, sheet) -> bool:
     if sheet.coach_id == user.id:
         return True
     return sheet.status == "published" and (
-        _has(user, sheet.match.workspace_id, ADMIN, COACH) or is_official(user, sheet.match))
+        _has(user, sheet.workspace_id, ADMIN, COACH) or is_official(user, sheet.match))
 
 
 def can_see_self_assessments(user, workspace_id: int | None) -> bool:
@@ -307,9 +302,9 @@ def can_view_submitted_self_assessments(user, workspace_id: int | None) -> bool:
     return can_view(user) and _has(user, workspace_id, ADMIN, COACH)
 
 
-def can_fill_self_assessment(user, match) -> bool:
+def can_fill_self_assessment(user, match, workspace_id: int) -> bool:
     """Only a referee of the match's crew (an account-linked slot) starts a self-assessment of that match."""
-    return can_view(user) and _has(user, match.workspace_id, REFEREE) and is_official(user, match)
+    return can_view(user) and _has(user, workspace_id, REFEREE) and is_official(user, match)
 
 
 def can_create_standalone_self_assessment(user, workspace_id: int | None) -> bool:
@@ -334,7 +329,7 @@ def can_view_self_assessment(user, sa) -> bool:
         return False
     if sa.user_id == user.id:
         return True
-    return sa.status == "submitted" and can_view_submitted_self_assessments(user, _workspace_of_assessment(sa))
+    return sa.status == "submitted" and can_view_submitted_self_assessments(user, sa.workspace_id)
 
 
 def can_reopen_self_assessment(user, sa) -> bool:
