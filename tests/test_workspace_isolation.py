@@ -206,9 +206,9 @@ def build_world(db, workspace_id: int, tag: str) -> SimpleNamespace:
     standalone.match.workspace_id = workspace_id
     db.commit()
 
-    comments = [Comment(clip_id=clip.id, author_id=owner.id, body="c"),
-                Comment(match_id=match.id, author_id=owner.id, body="m")]
-    rating = Rating(clip_id=clip.id, coach_id=owner.id, verdict="correct")
+    comments = [Comment(clip_id=clip.id, author_id=owner.id, body="c", workspace_id=workspace_id),
+                Comment(match_id=match.id, author_id=owner.id, body="m", workspace_id=workspace_id)]
+    rating = Rating(clip_id=clip.id, coach_id=owner.id, verdict="correct", workspace_id=workspace_id)
     scoresheet = MatchScoresheet(match_id=match.id, path=_file(f"scoresheets/{tag}.pdf", b"%PDF-1.4 x"),
                                  original_filename="p.pdf", content_type="application/pdf", size_bytes=10,
                                  uploaded_by=owner.id)
@@ -244,6 +244,8 @@ def build_world(db, workspace_id: int, tag: str) -> SimpleNamespace:
         Notification(recipient_id=owner.id, kind="self_assessment", actor_id=mate.id,
                      self_assessment_id=submitted.id),
     ]
+    for note in notes:
+        note.context_workspace_id = workspace_id
     db.add_all(notes)
     db.commit()
 

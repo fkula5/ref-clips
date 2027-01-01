@@ -6,7 +6,8 @@ import pytest
 from sqlalchemy import update
 
 from app import config, digest, feedback, groups, mail, notify, worker
-from app.models import (Clip, Comment, EmailPreference, GroupMember, Match, Notification, Sheet, TrainingGroup)
+from app.models import (DEFAULT_WORKSPACE_ID, Clip, Comment, EmailPreference, GroupMember, Match, Notification,
+                        Sheet, TrainingGroup)
 from tests.helpers import category_named, give_roles, make_match, make_ready_video, make_user, mark_periods
 
 NOW = datetime(2026, 11, 13, 6, 30)  # 07:30 in Warsaw (CET)
@@ -247,11 +248,13 @@ def test_comments_and_ratings_are_summarised_per_match_with_the_first_words(w):
     comment_on_clip(w, "coach2", "Jeden dwa trzy cztery pięć sześć siedem osiem dziewięć dziesięć jedenaście "
                                  "dwanaście trzynaście czternaście", clip)
     comment_on_clip(w, "coach2", "Krótki", clip)
-    w.db.add(Comment(match_id=w.match.id, author_id=w.u["coach2"].id, body="O meczu"))
+    w.db.add(Comment(match_id=w.match.id, author_id=w.u["coach2"].id, body="O meczu",
+                     workspace_id=DEFAULT_WORKSPACE_ID))
     w.db.flush()
     notify.comment_added(w.db, w.db.query(Comment).filter(Comment.match_id == w.match.id).one())
     from app.models import Rating
-    rating = Rating(clip_id=clip.id, coach_id=w.u["coach2"].id, verdict="incorrect", comment="")
+    rating = Rating(clip_id=clip.id, coach_id=w.u["coach2"].id, verdict="incorrect", comment="",
+                    workspace_id=DEFAULT_WORKSPACE_ID)
     w.db.add(rating)
     w.db.flush()
     notify.rating_saved(w.db, rating, w.u["coach2"].id, changed=False)
@@ -311,7 +314,7 @@ def test_a_comment_is_paired_with_its_notification_despite_whole_second_timestam
 
 def publish_sheet_for(w):
     sheet = Sheet(match_id=w.match.id, coach_id=w.u["coach"].id, status="published", difficulty="normalny",
-                  published_at=hours_ago(1))
+                  published_at=hours_ago(1), workspace_id=DEFAULT_WORKSPACE_ID)
     w.db.add(sheet)
     w.db.flush()
     notify.sheet_published(w.db, sheet)
@@ -393,7 +396,7 @@ def test_a_switch_turned_on_beyond_the_role_defaults_takes_effect(w):
     other = make_match(w.db, officials=(("CC", w.u["coach"]),))
     other.created_at = hours_ago(100)
     sheet = Sheet(match_id=other.id, coach_id=w.u["coach2"].id, status="published", difficulty="normalny",
-                  published_at=hours_ago(1))
+                  published_at=hours_ago(1), workspace_id=DEFAULT_WORKSPACE_ID)
     w.db.add(sheet)
     w.db.flush()
     notify.sheet_published(w.db, sheet)

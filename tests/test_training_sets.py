@@ -5,8 +5,8 @@ import pytest
 from sqlalchemy import func, select
 
 from app import config, groups, services, training_sets
-from app.models import (Clip, Comment, GroupMember, Match, Rating, TrainingGroup, TrainingSet, TrainingSetClip,
-                        TrainingSetGroup)
+from app.models import (DEFAULT_WORKSPACE_ID, Clip, Comment, GroupMember, Match, Rating, TrainingGroup, TrainingSet,
+                        TrainingSetClip, TrainingSetGroup)
 from app.storage import storage
 from tests.helpers import JSON, category_named, make_match, make_ready_video, mark_periods
 
@@ -248,8 +248,10 @@ def test_names_are_hidden_until_the_set_shows_them(w):
     training_set = make_set(w)
     cc, u1, team, nobody = w.clip(official="CC"), w.clip(official="U1"), w.clip(whole_team=True, official=None), w.clip(official=None)
     fill(w, training_set, cc, u1, team, nobody)
-    w.db.add(Rating(clip_id=cc.id, coach_id=w.u["coach"].id, verdict="correct", comment="SEKRET-OCENA"))
-    w.db.add(Comment(clip_id=cc.id, author_id=w.u["coach"].id, body="SEKRET-KOMENTARZ"))
+    w.db.add(Rating(clip_id=cc.id, coach_id=w.u["coach"].id, verdict="correct", comment="SEKRET-OCENA",
+                    workspace_id=DEFAULT_WORKSPACE_ID))
+    w.db.add(Comment(clip_id=cc.id, author_id=w.u["coach"].id, body="SEKRET-KOMENTARZ",
+                     workspace_id=DEFAULT_WORKSPACE_ID))
     w.db.commit()
     overview = f"/sets/{training_set.id}"
     urls = [overview] + [f"{overview}/clips/{c.id}" for c in (cc, u1, team, nobody)]

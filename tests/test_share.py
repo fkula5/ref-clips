@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app import config, retention, share
-from app.models import Clip, Comment, Rating, ShareLink
+from app.models import DEFAULT_WORKSPACE_ID, Clip, Comment, Rating, ShareLink
 from app.security import hash_token
 from app.storage import storage
 from app.timeutil import utcnow
@@ -115,8 +115,10 @@ def test_other_requests_under_s_get_the_same_plain_404_without_cookies(world, an
 
 def test_public_page_and_filenames_hide_names_teams_description_comments(world, anon_client):
     clip = world.clip(author=world.ref_user, t=10)
-    world.db.add_all([Comment(clip_id=clip.id, author_id=world.coach_user.id, body="SEKRET-KOMENTARZ"),
-                      Rating(clip_id=clip.id, coach_id=world.coach_user.id, verdict="correct", comment="SEKRET-OCENA")])
+    world.db.add_all([Comment(clip_id=clip.id, author_id=world.coach_user.id, body="SEKRET-KOMENTARZ",
+                              workspace_id=DEFAULT_WORKSPACE_ID),
+                      Rating(clip_id=clip.id, coach_id=world.coach_user.id, verdict="correct", comment="SEKRET-OCENA",
+                             workspace_id=DEFAULT_WORKSPACE_ID)])
     world.db.commit()
     second = world.clip(t=20)
     _, one = link_to(world, clip)

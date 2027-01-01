@@ -154,11 +154,11 @@ def add_training_and_feedback(db: Session, match: Match, referee: User, coach: U
         items=[TrainingSetClip(clip=clip, position=index, note="Zatrzymaj obraz i zaproponuj ustawienie.")
                for index, clip in enumerate(clips, 1)],
     )
-    rating = Rating(clip=clips[0], coach=coach, verdict="correct",
+    rating = Rating(clip=clips[0], coach=coach, verdict="correct", workspace_id=match.workspace_id,
                     comment="Dobry kąt obserwacji przy linii bocznej.")
-    comment = Comment(clip=clips[0], author=coach,
+    comment = Comment(clip=clips[0], author=coach, workspace_id=match.workspace_id,
                       body="Po podaniu warto utrzymać w polu widzenia obrońcę.")
-    match_comment = Comment(match=match, author=coach,
+    match_comment = Comment(match=match, author=coach, workspace_id=match.workspace_id,
                             body="Na omówieniu porównamy ustawienie w obu kwartach.")
     db.add_all([training_set, rating, comment, match_comment])
     db.flush()

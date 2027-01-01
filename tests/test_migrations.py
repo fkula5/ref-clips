@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
@@ -5,6 +7,7 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 from app import config
 from app.db import Base
@@ -910,3 +913,144 @@ def test_self_assessment_form_migration_moves_the_members_standalone_sheets(tmp_
     with engine.connect() as conn:
         assert conn.execute(text("SELECT workspace_id FROM self_assessments WHERE id = 1")).scalar() == moved
         assert conn.execute(text("SELECT count(*) FROM workspace_members")).scalar() == 4
+
+
+# On top of BEFORE_WORKSPACES at mvp0023: content of a second workspace, a sheet whose own column disagrees with its
+# match, every kind of notification target and one notification pointing at nothing. Orphans are added apart.
+BEFORE_ROW_WORKSPACES = [
+    "INSERT INTO workspaces (id, name) VALUES (2, 'RC')",
+    "INSERT INTO matches (id, date, level, team_a_name, team_a_color, team_b_name, team_b_color, workspace_id) "
+    "VALUES (3, '2026-11-02', '', '', '', '', '', 2)",
+    "INSERT INTO videos (id, match_id, size_bytes, content, status, label, original_filename) "
+    "VALUES (3, 3, 1, 'full', 'ready', '', '')",
+    "INSERT INTO clips (id, match_id, video_id, whole_team, time_sec, margin_before, margin_after, description, "
+    "status, clip_version) VALUES (3, 3, 3, 0, 10, 15, 15, '', 'cut', 1)",
+    "INSERT INTO ratings (clip_id, coach_id, verdict, comment) VALUES (3, 2, 'incorrect', 'no')",
+    "INSERT INTO comments (clip_id, author_id, body) VALUES (3, 2, 'Klip 3')",
+    "INSERT INTO comments (match_id, author_id, body) VALUES (3, 2, 'Mecz 3')",
+    "INSERT INTO sheets (id, match_id, coach_id, crew_note) VALUES (3, 3, 2, 'Uwaga')",
+    "INSERT INTO sheet_columns (id, sheet_id, position, function, official_name) VALUES (3, 3, 0, 'CC', 'Ref')",
+    "INSERT INTO sheet_rows (id, sheet_id, position, name) VALUES (3, 3, 0, 'Mechanika')",
+    "INSERT INTO sheet_cells (row_id, column_id, text) VALUES (3, 3, 'ok 3')",
+    "INSERT INTO training_groups (id, name, workspace_id) VALUES (3, 'G3', 2)",
+    # 3 is linked to a match of workspace 2 but says 1; 4 has no match and keeps its own
+    "INSERT INTO self_assessments (id, match_id, user_id, workspace_id) VALUES (3, 3, 3, 1), (4, NULL, 3, 2)",
+    "INSERT INTO self_assessment_clips (self_assessment_id, clip_id, position) VALUES (3, 3, 0)",
+    "INSERT INTO notifications (id, recipient_id, kind, match_id, clip_id, sheet_id, self_assessment_id, group_id, "
+    "workspace_id) VALUES "
+    "(11, 3, 'clip_comment', 3, 3, NULL, NULL, NULL, NULL), "
+    "(12, 3, 'match_comment', 3, NULL, NULL, NULL, NULL, NULL), "
+    "(13, 3, 'sheet_published', 3, NULL, 3, NULL, NULL, NULL), "
+    "(14, 3, 'self_assessment', 3, NULL, NULL, 3, NULL, NULL), "
+    "(15, 3, 'self_assessment', NULL, NULL, NULL, 4, NULL, NULL), "
+    "(16, 3, 'group_added', NULL, NULL, NULL, NULL, 3, NULL), "
+    "(17, 3, 'join_request', NULL, NULL, NULL, NULL, NULL, 2), "
+    "(18, 3, 'match_comment', NULL, NULL, NULL, NULL, NULL, NULL)",
+]
+
+# Rows whose clip or match is gone; only possible with foreign keys off.
+ORPHANS = [
+    "INSERT INTO ratings (clip_id, coach_id, verdict, comment) VALUES (99, 2, 'correct', '')",
+    "INSERT INTO comments (clip_id, author_id, body) VALUES (99, 2, 'Bez klipu')",
+    "INSERT INTO comments (match_id, author_id, body) VALUES (99, 2, 'Bez meczu')",
+    "INSERT INTO sheets (id, match_id, coach_id) VALUES (99, 99, 2)",
+    "INSERT INTO self_assessments (id, match_id, user_id, workspace_id) VALUES (99, 99, 3, 2)",
+]
+
+# The inserts of the previous image, which knows nothing about the new columns.
+OLD_IMAGE_INSERTS = [
+    "INSERT INTO ratings (clip_id, coach_id, verdict, comment) VALUES (3, 1, 'correct', 'stary')",
+    "INSERT INTO comments (match_id, author_id, body) VALUES (3, 1, 'stary')",
+    "INSERT INTO sheets (id, match_id, coach_id) VALUES (50, 3, 1)",
+    "INSERT INTO notifications (id, recipient_id, kind, match_id) VALUES (50, 3, 'match_comment', 3)",
+]
+
+
+def test_row_workspaces_migration_fills_the_columns_keeps_the_data_and_downgrades(tmp_path, foreign_keys_on):
+    from sqlalchemy import text
+
+    url = f"sqlite:///{tmp_path / 'm.db'}"
+    cfg = _config(url)
+    command.upgrade(cfg, "mvp0019")
+    with create_engine(url).begin() as conn:
+        for statement in BEFORE_WORKSPACES:
+            conn.exec_driver_sql(statement)
+    command.upgrade(cfg, "mvp0023")
+    with create_engine(url).begin() as conn:
+        for statement in BEFORE_ROW_WORKSPACES:
+            conn.exec_driver_sql(statement)
+    with sqlite3.connect(tmp_path / "m.db") as raw:  # foreign keys are off here
+        for statement in ORPHANS:
+            raw.execute(statement)
+    raw.close()
+    old_schema, old_rows = _schema_and_rows(create_engine(url))
+    columns = {table: [c[0] for c in sorted(info["columns"])] for table, info in old_schema.items()}
+    old_schema, old_rows = _schema_and_rows(create_engine(url), columns)
+    def orphans():  # (table, rowid, missing parent); the key's number changes when a table gains one
+        with create_engine(url).connect() as conn:
+            return sorted(tuple(row[:3]) for row in conn.exec_driver_sql("PRAGMA foreign_key_check"))
+
+    broken = orphans()
+    assert len(broken) == len(ORPHANS)
+
+    command.upgrade(cfg, "mvp0024")
+    engine = create_engine(url)
+    schema, rows = _schema_and_rows(engine, columns)
+    rebuilt = {"ratings", "comments", "sheets", "self_assessments", "notifications"}
+    for table in old_rows:
+        if table != "self_assessments":
+            assert rows[table] == old_rows[table], table
+        if table not in rebuilt:
+            assert schema[table] == old_schema[table], table
+        else:
+            assert schema[table]["checks"] == old_schema[table]["checks"], table
+            assert old_schema[table]["foreign_keys"] <= schema[table]["foreign_keys"], table
+
+    def by_id(sql):
+        with engine.connect() as conn:
+            return dict(conn.execute(text(sql)).all())
+
+    # an orphan keeps the default, or its own column
+    assert by_id("SELECT clip_id, workspace_id FROM ratings") == {1: 1, 3: 2, 99: 1}
+    assert by_id("SELECT body, workspace_id FROM comments") == {
+        "Klip": 1, "Mecz": 1, "Klip 3": 2, "Mecz 3": 2, "Bez klipu": 1, "Bez meczu": 1}
+    assert by_id("SELECT id, workspace_id FROM sheets") == {1: 1, 3: 2, 99: 1}
+    assert by_id("SELECT id, workspace_id FROM self_assessments") == {1: 1, 2: 1, 3: 2, 4: 2, 99: 2}
+    context = by_id("SELECT id, context_workspace_id FROM notifications")
+    assert context == {1: 1, 2: 1, 3: 1, 11: 2, 12: 2, 13: 2, 14: 2, 15: 2, 16: 2, 17: 2, 18: 1}
+    assert orphans() == broken
+    with engine.connect() as conn:
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []
+
+    insert = {
+        "ratings": "INSERT INTO ratings (clip_id, coach_id, verdict, comment{}) VALUES (1, 2, 'correct', ''{})",
+        "sheets": "INSERT INTO sheets (match_id, coach_id{}) VALUES (1, 2{})",
+        "self_assessments": "INSERT INTO self_assessments (match_id, user_id{}) VALUES (1, 3{})",
+    }
+    for statement in insert.values():  # once per workspace
+        with create_engine(url).connect() as conn, pytest.raises(IntegrityError):
+            conn.exec_driver_sql(statement.format(", workspace_id", ", 1"))
+    with create_engine(url).connect() as conn:  # the same clip, match and account in another workspace; rolled back
+        for statement in insert.values():
+            conn.exec_driver_sql(statement.format(", workspace_id", ", 2"))
+    with create_engine(url).connect() as conn:  # rolled back
+        for statement in OLD_IMAGE_INSERTS:
+            conn.exec_driver_sql(statement)
+        for sql in ("SELECT workspace_id FROM ratings WHERE comment = 'stary'",
+                    "SELECT workspace_id FROM comments WHERE body = 'stary'",
+                    "SELECT workspace_id FROM sheets WHERE id = 50",
+                    "SELECT context_workspace_id FROM notifications WHERE id = 50"):
+            assert conn.exec_driver_sql(sql).scalar() == 1, sql
+
+    command.downgrade(cfg, "mvp0023")
+    schema, rows = _schema_and_rows(create_engine(url), columns)
+    assert schema == old_schema
+    changed = {table for table in rows if rows[table] != old_rows[table]}
+    assert changed == {"self_assessments"}  # sheet 3 keeps following its match
+    assert orphans() == broken
+    with create_engine(url).connect() as conn:
+        assert dict(conn.execute(text("SELECT id, workspace_id FROM self_assessments")).all()) == {
+            1: 1, 2: 1, 3: 2, 4: 2, 99: 2}
+    command.upgrade(cfg, "head")
+    with create_engine(url).connect() as conn:
+        assert compare_metadata(MigrationContext.configure(conn), Base.metadata) == []

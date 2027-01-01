@@ -4,7 +4,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import clip_list, config, feedback
 from app.db import engine
-from app.models import Clip, Comment, Match, Rating, User
+from app.models import DEFAULT_WORKSPACE_ID, Clip, Comment, Match, Rating, User
 from tests.conftest import login_client
 from tests.helpers import make_match, make_ready_video, make_user
 
@@ -47,7 +47,8 @@ def clip_json(client, clip):
 
 
 def add_rating(db, clip, coach, verdict="correct", comment=""):
-    rating = Rating(clip_id=clip.id, coach_id=coach.id, verdict=verdict, comment=comment)
+    rating = Rating(clip_id=clip.id, coach_id=coach.id, verdict=verdict, comment=comment,
+                    workspace_id=DEFAULT_WORKSPACE_ID)
     db.add(rating)
     db.commit()
     return rating
@@ -55,7 +56,7 @@ def add_rating(db, clip, coach, verdict="correct", comment=""):
 
 def add_comment(db, author, body="Komentarz", *, clip=None, match=None):
     comment = Comment(clip_id=clip.id if clip else None, match_id=match.id if match else None,
-                      author_id=author.id, body=body)
+                      author_id=author.id, body=body, workspace_id=DEFAULT_WORKSPACE_ID)
     db.add(comment)
     db.commit()
     return comment

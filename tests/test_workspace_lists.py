@@ -619,6 +619,8 @@ def _notify(w) -> dict[int, set[int]]:
         notes = [Notification(recipient_id=w.dual.id, kind="match_comment", match_id=world.ids["match"]),
                  Notification(recipient_id=w.dual.id, kind="group_added", group_id=world.ids["group"]),
                  Notification(recipient_id=w.dual.id, kind="self_assessment", self_assessment_id=loose.id)]
+        for note in notes:
+            note.context_workspace_id = world.workspace_id
         db.add_all(notes)
         db.commit()
         made[world.workspace_id] = {n.id for n in notes}
