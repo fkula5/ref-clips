@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.35.0](https://github.com/fkula5/ref-clips/compare/v1.34.1...v1.35.0) (2027-01-01)
+
+
+### Features
+
+* record the organization of ratings, comments, sheets and notifications ([#140](https://github.com/fkula5/ref-clips/issues/140)) ([47ac073](https://github.com/fkula5/ref-clips/commit/47ac073d9016ca2f876fd60b7097d9f567e5c311))
+
 ## [1.34.1](https://github.com/fkula5/ref-clips/compare/v1.34.0...v1.34.1) (2026-12-31)
 
 
