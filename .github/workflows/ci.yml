@@ -91,7 +91,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       contents: read
       statuses: write
@@ -126,7 +126,10 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npx vite build
       - name: Testy interfejsu w przeglądarce
-        run: scripts/e2e.sh -q -rf
+        # Ends a hang outside any test, with the job still able to upload the artifacts.
+        timeout-minutes: 12
+        # -v prints each test's name before it runs, so a hang shows which one it was.
+        run: scripts/e2e.sh -v -rf
       - name: Zrzuty ekranu i logi (przy porażce)
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

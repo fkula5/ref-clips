@@ -25,12 +25,16 @@ ARTIFACTS_ROOT = Path(tempfile.gettempdir()) / "refclips-e2e-artifacts"
 RUN_ID = time.strftime("%Y%m%d-%H%M%S")
 DESKTOP = {"width": 1280, "height": 800}
 MOBILE = {"width": 390, "height": 844}
+TEST_TIMEOUT = 120  # seconds, including fixtures
 
 
 def pytest_collection_modifyitems(items):
     for item in items:
         if "tests/e2e/" in item.nodeid.replace("\\", "/"):
             item.add_marker(pytest.mark.e2e)
+            # "thread" dumps all stacks and kills the process. The default "signal" method raises inside
+            # Playwright's event loop, after which the teardown can hang again with no timer left.
+            item.add_marker(pytest.mark.timeout(TEST_TIMEOUT, method="thread"))
 
 
 @pytest.fixture(scope="session")

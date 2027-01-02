@@ -1,5 +1,7 @@
 -r requirements.txt
 pytest==9.2.0
+# Per-test time limit for the browser tests (tests/e2e/conftest.py)
+pytest-timeout==2.4.0
 httpx==0.28.1
 # Reads the text back from generated PDFs in tests
 pypdf==7.1.1
