@@ -98,7 +98,7 @@ def list_matches(db: Session, filters: MatchFilters, user_id: int, *, workspace_
     if filters.person:
         stmt = stmt.where(Match.id.in_(_person_match_ids(db, filters.person, workspace_id)))
     if filters.group:
-        stmt = stmt.where(Match.id.in_(groups.match_ids(filters.group)))
+        stmt = stmt.where(Match.id.in_(groups.match_ids(filters.group, workspace_id)))
     if filters.mine:
         own_crew = select(MatchOfficial.match_id).where(MatchOfficial.user_id == user_id)
         stmt = stmt.where(or_(Match.created_by == user_id, Match.id.in_(own_crew)))

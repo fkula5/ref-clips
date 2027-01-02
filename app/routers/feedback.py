@@ -94,9 +94,10 @@ def register_comment_routes(scope: CommentScope) -> None:
                        user: User = require(permissions.can_view), before: int | None = None,
                        context: int | None = Depends(row_workspace)):
         match = parent if isinstance(parent, Match) else parent.match
+        viewing = workspaces.viewing(match, context)
         comments, older_before = feedback.comments_of(
-            db, workspace_id=workspaces.viewing(match, context), before=before, **{scope.column: parent.id})
-        writable = archive.writable(db, parent)
+            db, workspace_id=viewing, before=before, **{scope.column: parent.id})
+        writable = viewing is not None and not archive.is_archived(db, viewing)
         return JSONResponse({
             "items": [{"id": comment.id, "author": comment.author.name, "date": local(comment.created_at),
                        "text": comment.body,

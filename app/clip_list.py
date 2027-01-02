@@ -130,7 +130,7 @@ def _filtered(db: Session, *, workspace_id: int | None, rows_of: int | None, mat
     if category_id:
         stmt = stmt.where(Clip.category_id == category_id)
     if group_id:
-        stmt = stmt.where(Clip.match_id.in_(groups.match_ids(group_id)))
+        stmt = stmt.where(Clip.match_id.in_(groups.match_ids(group_id, workspace_id)))
     if ids:
         stmt = stmt.where(Clip.id.in_(ids))
     if tag_ids:  # ids that no longer exist (a deleted tag in an old link) are ignored, not matched
@@ -214,6 +214,6 @@ def clip_stats(db: Session, clips: list[Clip], workspace_id: int | None) -> dict
     return {i: ClipStats(ratings.get(i, []), comments.get(i, 0)) for i in ids}
 
 
-def match_people(db: Session, match) -> list[tuple[str, str]]:
-    accounts = services.account_names(db, match.workspace_id)
+def match_people(db: Session, match, workspace_id: int | None) -> list[tuple[str, str]]:
+    accounts = services.shown_names(db, workspace_id)
     return [(services.person_key(o.user_id, o.name, accounts), o.label) for o in match.officials]

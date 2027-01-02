@@ -6,7 +6,7 @@ from collections.abc import Callable
 from fastapi import Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from app import accounts, archive, config, security
+from app import accounts, archive, config, security, shared_guard
 from app.db import get_db
 from app.models import User
 
@@ -110,7 +110,7 @@ async def csrf_anonymous(request: Request) -> None:
         raise HTTPException(403, "Nieprawidłowy token CSRF — odśwież stronę i spróbuj ponownie")
 
 
-PROTECTED = [Depends(csrf_protect), Depends(archive.guard_request)]
+PROTECTED = [Depends(csrf_protect), Depends(shared_guard.guard_request), Depends(archive.guard_request)]
 PUBLIC = [Depends(csrf_anonymous)]
 
 

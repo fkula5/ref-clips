@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, config, invites, members, permissions, workspaces
+from app import audit, config, invites, members, permissions, sharing, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.models import User, Workspace, WorkspaceMember
@@ -114,6 +114,7 @@ def workspace_page(request: Request, db: Session = Depends(get_db), workspace: W
                      "creator": invite.creator.name if invite.creator else None}
                     for invite in invites.live_links(db, workspace)],
         "invite_days": config.WORKSPACE_INVITE_DAYS,
+        **sharing.history_notice(),
         # Accounts outside the workspace are shown to administrators only.
         "accounts": {
             "coordinator": _account_options(db, select(User).where(

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryNotice from '../components/common/HistoryNotice.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchCsrf } from '../api/auth'
@@ -7,7 +8,7 @@ import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { useResource } from '../composables/useResource'
 import { useSession } from '../composables/useSession'
 
-interface Invite { workspace: string; membership: 'pending' | 'active' | null }
+interface Invite { workspace: string; membership: 'pending' | 'active' | null; shares_history?: boolean }
 
 const route = useRoute()
 const session = useSession()
@@ -76,6 +77,7 @@ onMounted(() => run('session', async () => {
       <q-banner v-if="error || formError" class="error-banner q-my-md" role="alert">{{ error || formError }}</q-banner>
       <template v-if="data && ready">
         <p class="invite-workspace">Organizacja <strong>{{ data.workspace }}</strong></p>
+        <HistoryNotice v-if="data.shares_history && data.membership !== 'active'" audience="joining" />
         <template v-if="user">
           <p class="muted">Zalogowano jako {{ user.name }} ({{ user.email }}).</p>
           <template v-if="data.membership === 'active'">

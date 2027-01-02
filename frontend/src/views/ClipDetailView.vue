@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SharedBadge from '../components/common/SharedBadge.vue'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -119,6 +120,7 @@ watch(() => clip.value?.pending, (pending, _, onCleanup) => {
             <h1>Klip <span class="clip-heading-time">{{ clip.time }}</span></h1>
           </template>
           <q-badge class="state-badge" :data-status="clip.status_key" :label="clip.status" />
+          <SharedBadge v-if="clip.shared" class="q-ml-sm" />
         </div>
         <div class="row items-center q-gutter-sm">
           <q-btn flat round icon="refresh" aria-label="Odśwież klip" :disable="loading" @click="refresh++" />

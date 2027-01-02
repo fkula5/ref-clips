@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app import permissions, share
 from app.auth import require
 from app.db import get_db
-from app.loaders import get_share_link, get_video
+from app.loaders import current_workspace, get_share_link, get_video
 from app.models import ShareLink, User, Video
 
 router = APIRouter(prefix="/share-links")
@@ -15,10 +15,11 @@ router = APIRouter(prefix="/share-links")
 
 @router.post("")
 def create_link(request: Request, db: Session = Depends(get_db), user: User = require(permissions.can_view),
-                clip_ids: list[str] = Form(default=[]), days: str = Form("")):
+                clip_ids: list[str] = Form(default=[]), days: str = Form(""),
+                context: int | None = Depends(current_workspace)):
     """A failure on any clip rejects the whole form (no partial link)."""
     try:
-        _, code = share.create_link(db, user, clip_ids, days)
+        _, code = share.create_link(db, user, clip_ids, days, context)
     except share.ShareError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from None

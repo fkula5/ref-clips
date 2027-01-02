@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SharedBadge from '../components/common/SharedBadge.vue'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
@@ -205,7 +206,7 @@ async function removeMarker() {
     </q-banner>
     <template v-if="recording">
       <header class="page-heading recording-heading">
-        <div><p class="muted">{{ recording.match_title }}</p><h1>{{ recording.name }}</h1><p class="muted">{{ recording.content_label }}</p></div>
+        <div><p class="muted">{{ recording.match_title }}</p><h1>{{ recording.name }}</h1><p class="muted">{{ recording.content_label }}</p><SharedBadge v-if="recording.shared" /></div>
         <q-btn class="recording-back" flat color="primary" icon="arrow_back" label="Wróć do meczu"
           :to="{ name: 'match-detail', params: { id: recording.match_id } }" />
       </header>

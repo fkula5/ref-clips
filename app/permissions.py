@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from app import sharing
+
 ADMIN, COACH, REFEREE = "admin", "coach", "referee"
 
 
@@ -164,19 +166,24 @@ def can_edit_match(user, match) -> bool:
 def can_delete_match(user, match) -> bool:
     """A published sheet or a submitted self-assessment goes with the match, so only an admin may remove such a
     match; otherwise a referee who created it could erase the assessment of their own work or a colleague's
-    self-assessment.
+    self-assessment. Rows of another workspace fall under `sharing.may_delete` instead.
     """
     if _is_admin(user):
         return True
-    return (can_edit_match(user, match) and not any(sheet.is_published for sheet in match.sheets)
-            and not any(sa.is_submitted for sa in match.self_assessments))
+
+    def own(rows):
+        return [r for r in rows if not sharing.enabled() or r.workspace_id == match.workspace_id]
+
+    return (can_edit_match(user, match) and not any(sheet.is_published for sheet in own(match.sheets))
+            and not any(sa.is_submitted for sa in own(match.self_assessments))
+            and sharing.may_delete(user, match))
 
 
 def can_delete_video(user, video) -> bool:
     if _is_admin(user):
         return True
     return (_has(user, video.match.workspace_id, COACH, REFEREE)
-            and user.id in (video.created_by, video.match.created_by))
+            and user.id in (video.created_by, video.match.created_by) and sharing.may_delete(user, video))
 
 
 def can_manage_clips(user, match) -> bool:
@@ -216,8 +223,10 @@ def can_tag_clip(user, clip) -> bool:
     return can_view(user) and _staff_or_author(user, clip)
 
 
-def can_delete_clip(user, clip) -> bool:
-    return _is_admin(user) or (_has(user, clip.match.workspace_id, COACH, REFEREE) and clip.author_id == user.id)
+def can_delete_clip(user, clip, *, rows_free: bool = False) -> bool:
+    """`rows_free`: the caller already knows that `sharing.may_delete` allows it."""
+    return _is_admin(user) or (_has(user, clip.match.workspace_id, COACH, REFEREE) and clip.author_id == user.id
+                               and (rows_free or sharing.may_delete(user, clip)))
 
 
 def can_share_clip(user, clip) -> bool:
@@ -386,6 +395,8 @@ def can_edit_set(user, training_set) -> bool:
     return can_create_set(user, training_set.workspace_id)
 
 
-def can_add_clip_to_set(user, clip) -> bool:
-    """A clip goes only into a set of its own workspace, a new one included."""
-    return can_create_set(user, clip.match.workspace_id)
+def can_add_clip_to_set(user, clip, workspace_id: int | None = None) -> bool:
+    """A clip goes into a set of its own workspace, a new one included; a shared one also into the sets of the
+    workspace it is viewed in.
+    """
+    return can_create_set(user, clip.match.workspace_id if workspace_id is None else workspace_id)

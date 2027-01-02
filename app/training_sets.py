@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, feedback, groups, services, share, workspaces
+from app import config, feedback, groups, services, share, sharing, workspaces
 from app.models import (DEFAULT_WORKSPACE_ID, Clip, Match, TrainingGroup, TrainingSet, TrainingSetClip, TrainingSetGroup,
                         User)
 from app.pagination import Page, paginate
@@ -55,7 +55,7 @@ def _with_counts():
     counts = (select(TrainingSetClip.set_id.label("set_id"), func.count().label("n"))
               .join(TrainingSet, TrainingSet.id == TrainingSetClip.set_id)
               .join(Clip, Clip.id == TrainingSetClip.clip_id)
-              .join(Match, (Match.id == Clip.match_id) & (Match.workspace_id == TrainingSet.workspace_id))
+              .join(Match, (Match.id == Clip.match_id) & sharing.shown_in(TrainingSet.workspace_id))
               .group_by(TrainingSetClip.set_id).subquery())
     return select(TrainingSet, func.coalesce(counts.c.n, 0)).outerjoin(counts, counts.c.set_id == TrainingSet.id)
 
@@ -150,19 +150,21 @@ def add_clip(db: Session, training_set: TrainingSet, clip: Clip) -> TrainingSetC
     return item
 
 
-def add_clip_to(db: Session, user: User, clip: Clip, set_id: str, new_name: str) -> TrainingSet:
-    """An existing set (`set_id`) or a new one (`new_name`), not both. A new set is created only when the
-    clip can be added, in one transaction.
+def add_clip_to(db: Session, user: User, clip: Clip, set_id: str, new_name: str,
+                workspace_id: int | None = None) -> TrainingSet:
+    """An existing set (`set_id`) or a new one (`new_name`) of `workspace_id` (the clip's own by default), not both.
+    A new set is created only when the clip can be added, in one transaction.
     """
+    workspace_id = clip.match.workspace_id if workspace_id is None else workspace_id
     new_name = new_name.strip()
     if new_name and set_id.strip():
         raise SetError("Wybierz istniejący zestaw albo wpisz nazwę nowego — nie oba naraz.")
     _require_ready(clip)
     if new_name:
-        training_set = create_set(db, user, new_name, workspace_id=clip.match.workspace_id)
+        training_set = create_set(db, user, new_name, workspace_id=workspace_id)
     else:
         found = workspaces.get(db, user, TrainingSet, _int(set_id)) if _int(set_id) is not None else None
-        if found is None or found.workspace_id != clip.match.workspace_id:
+        if found is None or found.workspace_id != workspace_id:
             raise SetError("Wybierz zestaw z listy albo wpisz nazwę nowego.")
         training_set = found
     add_clip(db, training_set, clip)
@@ -176,7 +178,7 @@ def locate(items: list[TrainingSetClip], clip_id: int) -> int | None:
 
 def item_of(db: Session, user: User, training_set: TrainingSet, clip_id: int) -> TrainingSetClip | None:
     item = db.get(TrainingSetClip, (training_set.id, clip_id))
-    if (item is None or item.clip.match.workspace_id != training_set.workspace_id
+    if (item is None or workspaces.viewing(item.clip.match, training_set.workspace_id) is None
             or not workspaces.can_access(db, user, item.clip)):
         return None
     return item
@@ -193,10 +195,11 @@ def move_clip(db: Session, user: User, training_set: TrainingSet, clip_id: int, 
     if direction not in ("up", "down"):
         raise SetError("Nieznany kierunek przesunięcia.")
     _item(db, user, training_set, clip_id)
-    items = list(training_set.items)
-    index = locate(items, clip_id)
-    target = index - 1 if direction == "up" else index + 1
-    if 0 <= target < len(items):
+    shown = [item.clip_id for item in items_of(db, training_set)]  # a hidden clip is stepped over
+    step = shown.index(clip_id) + (-1 if direction == "up" else 1)
+    if 0 <= step < len(shown):
+        items = list(training_set.items)
+        index, target = locate(items, clip_id), locate(items, shown[step])
         items[index], items[target] = items[target], items[index]
         _renumber(items)
         db.commit()
@@ -248,13 +251,11 @@ class Choice:
     has_clip: bool
 
 
-def choices_for(db: Session, clip: Clip) -> list[Choice]:
-    """Every set of the clip's workspace, flagged when it already holds the clip (the clip page offers the
-    rest).
-    """
+def choices_for(db: Session, clip: Clip, workspace_id: int) -> list[Choice]:
+    """Every set of the workspace, flagged when it already holds the clip (the clip page offers the rest)."""
     holding = set(db.scalars(select(TrainingSetClip.set_id).where(TrainingSetClip.clip_id == clip.id)))
     rows = db.execute(_by_name(select(TrainingSet.id, TrainingSet.name)
-                               .where(TrainingSet.workspace_id == clip.match.workspace_id)))
+                               .where(TrainingSet.workspace_id == workspace_id)))
     return [Choice(i, name, i in holding) for i, name in rows]
 
 

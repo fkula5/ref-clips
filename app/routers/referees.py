@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
-from app import permissions, referee_profile
+from app import permissions, referee_profile, sharing
 from app.auth import require
 from app.db import get_db
 from app.loaders import current_workspace
@@ -40,7 +40,8 @@ def referee_profile_page(request: Request, user_id: int, db: Session = Depends(g
         "page": profile.pager.page, "pages": profile.pager.pages,
         "groups": [{"id": group.id, "name": group.name} for group in profile.groups],
         "matches": [{"id": row.match.id, "name": row.match.title,
-                     "level": row.match.level, "function": row.function, "tally": _tally(row.tally)}
+                     "level": row.match.level, "function": row.function, "tally": _tally(row.tally),
+                     "shared": sharing.is_shared(row.match, workspace_id)}
                     for row in profile.matches],
         "categories": [{"id": row.category.id, "name": row.category.name, "tally": _tally(row.tally)}
                        for row in profile.categories],

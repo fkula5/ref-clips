@@ -16,7 +16,7 @@ from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.orm.exc import StaleDataError
 from starlette.requests import ClientDisconnect
 
-from app import archive, audit, config, permissions, services, standalone, uploads, web, workspaces
+from app import archive, audit, config, permissions, services, sharing, standalone, uploads, web, workspaces
 from app.auth import require
 from app.db import get_db
 from app.models import Clip, Match, UploadSession, User
@@ -126,6 +126,8 @@ def create_upload(request: Request, db: Session = Depends(get_db), user: User = 
         if match is None or match.standalone:
             raise UploadError(400, "Brak meczu w metadanych uploadu (match_id)")
         audit.annotate(request, target=f"match {match.id}")
+        if not sharing.at_home(match, workspaces.current(db, user, request.state.session)):
+            raise UploadError(403, sharing.HOME_ONLY_MESSAGE)
         if not permissions.can_upload_to_match(user, match):
             raise UploadError(403, "Brak uprawnień do wgrywania nagrań do tego meczu")
         try:

@@ -23,9 +23,9 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, mail, notify, security, workspaces
+from app import config, mail, notify, security, sharing, workspaces
 from app.models import (DIGEST_EVENTS, RATING_VERDICTS, Clip, Comment, EmailPreference, GroupMember, Match,
-                        MatchOfficial, Notification, TrainingGroup, User)
+                        MatchOfficial, Notification, TrainingGroup, User, Workspace)
 from app.timeutil import local, local_tz, to_local, utcnow
 
 log = logging.getLogger("digest")
@@ -126,6 +126,8 @@ class Digest:
 @dataclass
 class _MatchBlock:
     match: Match
+    context: int  # whose events these are
+    organization: str = ""  # named only when one match has blocks of several organizations
     new_match: bool = False
     clips: Counter = field(default_factory=Counter)
     comments: list[Notification] = field(default_factory=list)
@@ -204,10 +206,11 @@ def _actor_name(note: Notification) -> str:
 def collect(db: Session, user: User, pref: EmailPreference | None, since: datetime, until: datetime,
             base: str) -> Digest:
     events = enabled_events(user, pref)
-    blocks: dict[int, _MatchBlock] = {}
+    blocks: dict[tuple[int, int | None], _MatchBlock] = {}
 
-    def block(match: Match) -> _MatchBlock:
-        return blocks.setdefault(match.id, _MatchBlock(match))
+    def block(match: Match, context: int) -> _MatchBlock:
+        key = (match.id, context if sharing.enabled() else None)
+        return blocks.setdefault(key, _MatchBlock(match, context))
 
     if "new_clips_in_groups" in events:
         clips = db.scalars(select(Clip).where(
@@ -215,13 +218,13 @@ def collect(db: Session, user: User, pref: EmailPreference | None, since: dateti
             or_(Clip.described_by_id.is_(None), Clip.described_by_id != user.id))
             .options(selectinload(Clip.category), selectinload(Clip.match)))
         for clip in clips:
-            block(clip.match).clips[clip.category_label or "bez kategorii"] += 1
+            block(clip.match, clip.match.workspace_id).clips[clip.category_label or "bez kategorii"] += 1
 
     if "new_match_in_groups" in events:
         for match in db.scalars(select(Match).where(
                 Match.id.in_(_coached_matches(user.id)), Match.created_at > since, Match.created_at <= until,
                 Match.standalone.is_(False), or_(Match.created_by.is_(None), Match.created_by != user.id))):
-            block(match).new_match = True
+            block(match, match.workspace_id).new_match = True
 
     kinds = []
     if "comments_and_ratings" in events:
@@ -251,17 +254,23 @@ def collect(db: Session, user: User, pref: EmailPreference | None, since: dateti
         elif note.match is None:
             continue
         elif note.kind in COMMENT_KINDS:
-            block(note.match).comments.append(note)
+            block(note.match, note.context_workspace_id).comments.append(note)
         elif note.kind in RATING_KINDS:
-            block(note.match).ratings.append(note)
+            block(note.match, note.context_workspace_id).ratings.append(note)
         elif note.kind == "self_assessment":
-            block(note.match).self_assessments.append(note)
+            block(note.match, note.context_workspace_id).self_assessments.append(note)
         else:
-            block(note.match).sheets.append(note)
+            block(note.match, note.context_workspace_id).sheets.append(note)
 
     texts = _comment_texts(db, [n for b in blocks.values() for n in b.comments])
-    sections = [_section(b, texts, base) for b in sorted(
-        blocks.values(), key=lambda b: (b.match.date, b.match.id), reverse=True)]
+    ordered = sorted(sorted(blocks.values(), key=lambda b: b.context),
+                     key=lambda b: (b.match.date, b.match.id), reverse=True)
+    for match_id, seen in Counter(b.match.id for b in ordered).items():
+        if seen > 1:
+            for b in ordered:
+                if b.match.id == match_id:
+                    b.organization = db.get(Workspace, b.context).name
+    sections = [_section(b, texts, base) for b in ordered]
     if standalone_notes:
         sections.append(Section("Mecze spoza systemu", None, [_standalone_entry(n, base) for n in standalone_notes]))
     if group_notes:
@@ -269,12 +278,24 @@ def collect(db: Session, user: User, pref: EmailPreference | None, since: dateti
     return Digest(sections, since, until)
 
 
+def _in_organization(url: str, workspace_id: int) -> str:
+    """With shared matches a link names the workspace of the event, which the app then selects."""
+    if not sharing.enabled():
+        return url
+    path, mark, anchor = url.partition("#")
+    return f"{path}?organization={workspace_id}{mark}{anchor}"
+
+
+def _event_url(note: Notification) -> str:
+    return _in_organization(notify.target_url(note), note.context_workspace_id)
+
+
 def _section(b: _MatchBlock, texts: dict[int, str], base: str) -> Section:
     match = b.match
     if match.standalone:  # no match page: the section points at the clip
         match_url = f"{base}/clips/{match.clips[0].id}" if match.clips else f"{base}/clips"
     else:
-        match_url = f"{base}/matches/{match.id}"
+        match_url = base + _in_organization(f"/matches/{match.id}", b.context)
     entries = []
     if b.new_match:
         crew = ", ".join(o.label for o in match.officials) or "brak"
@@ -295,30 +316,31 @@ def _section(b: _MatchBlock, texts: dict[int, str], base: str) -> Section:
             if note.kind in RATING_KINDS:
                 verdict = RATING_VERDICTS.get(note.verdict or "", "")
                 verb = "zmienił(a) ocenę" if note.kind == "rating_changed" else "ocenił(a) klip"
-                snippets.append(Snippet(f"{_actor_name(note)} {verb}: {verdict}", f"{base}{notify.target_url(note)}"))
+                snippets.append(Snippet(f"{_actor_name(note)} {verb}: {verdict}", f"{base}{_event_url(note)}"))
             elif note.id in texts:
                 snippets.append(Snippet(f"{_actor_name(note)}: „{_first_words(texts[note.id])}”",
-                                        f"{base}{notify.target_url(note)}"))
+                                        f"{base}{_event_url(note)}"))
         entries.append(Entry(", ".join(counts), match_url, snippets[:SNIPPETS_PER_MATCH],
                              max(0, len(snippets) - SNIPPETS_PER_MATCH)))
     for note in b.sheets:
         entries.append(Entry(f"Opublikowano arkusz oceny (szkoleniowiec: {_actor_name(note)})",
-                             f"{base}{notify.target_url(note)}"))
+                             f"{base}{_event_url(note)}"))
     for note in b.self_assessments:
-        entries.append(Entry(f"Wysłano samoocenę sędziego: {_actor_name(note)}", f"{base}{notify.target_url(note)}"))
-    return Section(match.title if match.standalone else f"Mecz {match.title}", match_url, entries)
+        entries.append(Entry(f"Wysłano samoocenę sędziego: {_actor_name(note)}", f"{base}{_event_url(note)}"))
+    title = match.title if match.standalone else f"Mecz {match.title}"
+    return Section(f"{title} ({b.organization})" if b.organization else title, match_url, entries)
 
 
 def _standalone_entry(note: Notification, base: str) -> Entry:
     return Entry(f"Wysłano samoocenę sędziego: {_actor_name(note)} ({note.self_assessment.title})",
-                 f"{base}{notify.target_url(note)}")
+                 f"{base}{_event_url(note)}")
 
 
 def _group_entry(note: Notification, base: str) -> Entry:
     names = ", ".join(m.user.name for m in note.group.coaches)
     label = plural(len(note.group.coaches), "szkoleniowiec", "szkoleniowcy", "szkoleniowcy")
     suffix = f" ({label}: {names})" if names else ""
-    return Entry(f"Dodano Cię do grupy {note.group.name}{suffix}", f"{base}{notify.target_url(note)}")
+    return Entry(f"Dodano Cię do grupy {note.group.name}{suffix}", f"{base}{_event_url(note)}")
 
 
 def build_message(user: User, digest: Digest, base: str, token: str, *, test: bool = False) -> EmailMessage:

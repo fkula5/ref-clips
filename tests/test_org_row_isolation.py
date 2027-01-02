@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import func, select
 
-from app import archive, digest, feedback, notify, self_assessment_pdf, workspaces
+from app import archive, config, digest, feedback, notify, self_assessment_pdf, sharing, workspaces
 from app.models import (DEFAULT_WORKSPACE_ID as A, Clip, Comment, GroupMember, Notification, Rating, SelfAssessment,
                         SelfAssessmentClip, Sheet, SheetCell, SheetColumn, SheetRow, TrainingGroup, TrainingSet,
                         TrainingSetClip, Workspace)
@@ -97,6 +97,20 @@ def w(db, monkeypatch, mailbox):
         video=video, clip=clip, group=group, training_set=training_set, own_rating=own_rating,
         own_comment=own_comment, own_match_comment=own_match_comment, ratings=ratings, comments=comments,
         published=published, draft_sheet=draft_sheet, submitted=submitted, draft=draft, loose=loose)
+
+
+@pytest.fixture(params=[False, True], ids=["unshared", "shared"])
+def either(w, request, monkeypatch):
+    """The rules of rows hold with shared matches off and on."""
+    monkeypatch.setattr(config, "SHARED_MATCHES", request.param)
+    return w
+
+
+@pytest.fixture()
+def shared(w, monkeypatch):
+    """The crew of the match of A belongs to B too, so with the switch on the match shows in both."""
+    monkeypatch.setattr(config, "SHARED_MATCHES", True)
+    return w
 
 
 def _sheet(match, coach, status) -> Sheet:
@@ -194,10 +208,12 @@ def leaked(bodies: dict[str, str], *markers: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("who", ["admin", "coach", "ref"])
-def test_no_get_response_shows_rows_of_another_workspace(w, who):
+def test_no_get_response_shows_rows_of_another_workspace(either, who):
+    w = either
     bodies = scan(w, client_for(w, getattr(w, who)))
     assert not leaked(bodies, MARK, LOOSE)
-    assert set(leaked(bodies, NAME)) <= DIRECTORIES
+    # Notifications list every membership's events; with the match shared, those of B on it are among them.
+    assert set(leaked(bodies, NAME)) <= DIRECTORIES | ({"/notifications"} if config.SHARED_MATCHES else set())
     # The scan does reach the places that show such rows.
     assert {f"/api/frontend/clips/{w.clip.id}", f"/clips/{w.clip.id}/comments",
             f"/matches/{w.match.id}/comments", f"/referees/{w.ref.id}",
@@ -214,7 +230,8 @@ def test_viewing_the_other_workspace_shows_nothing_of_the_match_there(w, who):
         assert leaked(bodies, LOOSE)
 
 
-def test_counts_filters_and_offers_see_only_the_viewed_rows(w):
+def test_counts_filters_and_offers_see_only_the_viewed_rows(either):
+    w = either
     coach = client_for(w, w.coach).main
     item, = coach.get("/api/frontend/clips").json()["items"]
     assert (item["comments"], item["ratings"]) == (1, 1)
@@ -229,7 +246,8 @@ def test_counts_filters_and_offers_see_only_the_viewed_rows(w):
     assert listing["submitted"] == [] and listing["mine"] == []
 
 
-def test_the_review_queue_ignores_a_rating_made_elsewhere(w):
+def test_the_review_queue_ignores_a_rating_made_elsewhere(either):
+    w = either
     coach = client_for(w, w.coach).main
     assert coach.get(f"/groups/{w.group.id}").json()["review_count"] == 0  # rated in A
     w.db.delete(w.own_rating)
@@ -264,7 +282,8 @@ def test_notifications_of_rows_elsewhere_on_the_match_do_not_show(w):
     assert w.db.scalar(select(func.count()).select_from(Notification).where(Notification.read_at.is_not(None))) == 0
 
 
-def test_looking_at_the_match_reads_only_what_happened_in_the_viewed_workspace(w):
+def test_looking_at_the_match_reads_only_what_happened_in_the_viewed_workspace(either):
+    w = either
     own = Notification(recipient_id=w.coach.id, kind="clip_comment", actor_id=w.ref.id, match_id=w.match.id,
                        clip_id=w.clip.id, context_workspace_id=A)
     w.db.add(own)
@@ -294,7 +313,8 @@ def test_the_digest_says_nothing_about_rows_of_another_workspace(w):
                                                 now + timedelta(hours=1), "https://x.pl").sections)
 
 
-def test_only_participants_of_the_same_workspace_are_notified(w):
+def test_only_participants_of_the_same_workspace_are_notified(either):
+    w = either
     db = w.db
     db.query(Notification).delete()
     comment = feedback.create_comment(db, w.ref.id, "x", workspace_id=A, clip_id=w.clip.id)
@@ -336,7 +356,8 @@ def _by_id_writes(w) -> list[tuple[str, dict]]:
 
 
 @pytest.mark.parametrize("who", ["admin", "coach", "ref"])
-def test_rows_of_another_workspace_cannot_be_changed_by_id(w, who):
+def test_rows_of_another_workspace_cannot_be_changed_by_id(either, who):
+    w = either
     client = client_for(w, getattr(w, who)).main
     before = _state(w)
     for url, body in _by_id_writes(w):
@@ -365,7 +386,8 @@ def _creations(w) -> list[tuple[str, dict]]:
             (f"/matches/{w.match.id}/self-assessments", {})]
 
 
-def test_a_row_elsewhere_is_not_taken_for_the_own_one_when_writing(w):
+def test_a_row_elsewhere_is_not_taken_for_the_own_one_when_writing(either):
+    w = either
     client = client_for(w, w.coach).main
     w.db.delete(w.own_rating)
     w.db.commit()
@@ -431,7 +453,8 @@ def _own_url(w, path, sheet, assessment) -> str:
 
 
 @pytest.mark.parametrize("shown", [str(B), None, "", "nonsense"], ids=["stale", "missing", "empty", "garbage"])
-def test_a_write_from_a_tab_showing_something_else_is_refused(w, shown):
+def test_a_write_from_a_tab_showing_something_else_is_refused(either, shown):
+    w = either
     sheet = Sheet(match_id=w.match.id, coach_id=w.admin.id, workspace_id=A)
     sa = SelfAssessment(match_id=w.match.id, user_id=w.admin.id, workspace_id=A)
     w.db.add_all([sheet, sa])
@@ -509,7 +532,8 @@ def _rows_of(w, workspace_id):
 
 
 @pytest.mark.parametrize("archived", [B, A], ids=["the row's workspace", "the match's workspace"])
-def test_an_archive_freezes_its_own_rows_and_no_others(w, archived):
+def test_an_archive_freezes_its_own_rows_and_no_others(either, archived):
+    w = either
     rows = {A: _rows_of(w, A), B: _rows_of(w, B)}
     w.db.get(Workspace, archived).archived_at = utcnow()
     w.db.commit()
@@ -532,3 +556,99 @@ def test_requests_on_an_archived_match_are_refused_and_rows_of_an_archived_works
     select_workspace(client, A)
     assert client.post(url).json()["detail"] == archive.MESSAGE
     assert client.post(f"/clips/{w.clip.id}/comments", data={"body": "x"}).json()["detail"] == archive.MESSAGE
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Shared matches (switch on): the match of A shows in B too
+
+
+@pytest.mark.parametrize("who", ["admin", "coach", "ref"])
+def test_a_shared_match_shows_each_workspace_its_own_rows(shared, who):
+    bodies = scan(shared, client_for(shared, getattr(shared, who), B))
+    assert not leaked(bodies, OWN)
+    if who != "admin":  # the administrator holds no rows there and has their own view of drafts
+        assert {f"/api/frontend/clips/{shared.clip.id}", f"/clips/{shared.clip.id}/comments",
+                f"/matches/{shared.match.id}/comments", f"/referees/{shared.ref.id}",
+                f"/clips/export.zip?ids={shared.clip.id}"} <= set(leaked(bodies, MARK))
+    for url in (f"/api/frontend/matches/{shared.match.id}", f"/api/frontend/clips/{shared.clip.id}"):
+        assert '"shared":true' in bodies[url], url
+
+
+def test_writes_from_the_other_workspace_are_its_own_rows(shared):
+    w, db = shared, shared.db
+    client = client_for(w, w.coach, B).main
+    for url, body in _creations(w):
+        assert client.post(url, data=body).status_code in (200, 204), url
+    db.expire_all()
+    ratings = db.scalars(select(Rating).where(Rating.coach_id == w.coach.id).order_by(Rating.workspace_id)).all()
+    assert [(r.workspace_id, r.verdict) for r in ratings] == [(A, "correct"), (B, "debatable")]
+    assert db.scalar(select(func.count()).select_from(Comment).where(Comment.body == "nowy",
+                                                                     Comment.workspace_id == B)) == 2
+    for model, user_column in ((Sheet, Sheet.coach_id), (SelfAssessment, SelfAssessment.user_id)):
+        rows = db.scalars(select(model).where(user_column == w.coach.id, model.match_id == w.match.id)).all()
+        assert [r.workspace_id for r in rows] == [B]
+    # Its own rows are edited there too; those of the home workspace do not exist there.
+    assert client.post(f"/clips/{w.clip.id}/ratings/{ratings[1].id}/edit",
+                       data={"verdict": "correct"}).status_code == 204
+    for url in (f"/clips/{w.clip.id}/ratings/{w.own_rating.id}/delete",
+                f"/clips/{w.clip.id}/comments/{w.own_comment.id}/delete",
+                f"/matches/{w.match.id}/comments/{w.own_match_comment.id}/delete"):
+        assert client.post(url).status_code == 404, url
+
+
+def test_notifications_of_the_other_workspace_open_there(shared):
+    w = shared
+    client = client_for(w, w.coach).main  # looking at A
+    assert len(client.get("/notifications").json()["items"]) == 5
+    assert client.get("/notifications/bell").json() == {"unread": 5}
+    note = w.db.scalar(select(Notification).where(Notification.recipient_id == w.coach.id,
+                                                  Notification.kind == "clip_comment"))
+    opened = client.post(f"/notifications/{note.id}/open").json()
+    assert opened == {"target": f"/clips/{w.clip.id}#komentarze", "workspace_id": B}
+    assert client.get("/api/frontend/session").json()["user"]["workspace"]["id"] == B
+
+
+def test_the_digest_follows_the_workspace_of_the_event(shared):
+    w, now = shared, utcnow()
+    found = digest.collect(w.db, w.ref, None, now - timedelta(hours=1), now + timedelta(hours=1), "https://x.pl")
+    text = repr(found.sections)
+    assert MARK in text and f"?organization={B}#komentarze" in text
+    assert OWN not in text
+
+
+@pytest.mark.parametrize("archived", [B, A], ids=["the sharing workspace", "the home workspace"])
+def test_archiving_either_side_of_a_shared_match(shared, archived):
+    w, db = shared, shared.db
+    db.get(Workspace, archived).archived_at = utcnow()
+    db.commit()
+    client = client_for(w, w.coach).main
+
+    def write(workspace_id):
+        select_workspace(client, workspace_id)
+        return [client.post(url, data=body) for url, body in _creations(w)]
+
+    if archived == B:
+        assert all(r.status_code in (200, 204) for r in write(A))
+        assert [r.json()["detail"] for r in write(B)] == [archive.MESSAGE] * 5
+        select_workspace(client, A)
+        detail = client.get(f"/api/frontend/matches/{w.match.id}").json()
+        assert detail["can_edit"] and not detail["can_delete"]
+        # Deleting would take B's rows along.
+        for url in (f"/matches/{w.match.id}/delete", f"/videos/{w.video.id}/delete", f"/clips/{w.clip.id}/delete"):
+            assert client.post(url).status_code == 403, url
+        db.expire_all()
+        assert db.get(Clip, w.clip.id) is not None
+    else:
+        assert [r.json()["detail"] for r in write(A)] == [archive.MESSAGE] * 5
+        assert all(r.status_code in (200, 204) for r in write(B))
+        detail = client.get(f"/api/frontend/matches/{w.match.id}").json()
+        assert detail["can_comment"] and detail["documents"]["sheets"] and not detail["can_edit"]
+        clip = client.get(f"/api/frontend/clips/{w.clip.id}").json()
+        assert clip["can_rate"] and clip["can_comment"]
+        comment = next(c for c in clip["comments"] if c["can_edit"])
+        assert client.post(f"/clips/{w.clip.id}/comments/{comment['id']}/edit",
+                           data={"body": "poprawka"}).status_code == 204
+        older = client.get(f"/clips/{w.clip.id}/comments", params={"before": 999999}).json()
+        assert any(item["can_edit"] for item in older["items"])
+        # The content itself is the home workspace's.
+        assert client.post(f"/matches/{w.match.id}/delete").json()["detail"] == sharing.HOME_ONLY_MESSAGE

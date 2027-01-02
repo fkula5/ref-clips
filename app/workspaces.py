@@ -7,13 +7,16 @@ too. The filters below take that id; None (an account without a membership) matc
 
 Ratings, comments, sheets and self-assessments (`ORG_ROWS`) are narrower still: each belongs to the workspace in its
 own column, and is read or written only while that one is viewed, by id too and for administrators too.
+
+With shared matches on (app/sharing.py) a match, its recordings, clips and scoresheet files are also reached by the
+members of every other workspace it shows in. What they may do there is limited by app/shared_guard.py.
 """
 from __future__ import annotations
 
 from sqlalchemy import exists, false, func, or_, select
 from sqlalchemy.orm import Session
 
-from app import permissions
+from app import permissions, sharing
 from app.models import (DEFAULT_WORKSPACE_ID, AuthSession, Clip, Comment, Match, MatchScoresheet, PeriodMark, Rating,
                         SelfAssessment, ShareLink, Sheet, TrainingGroup, TrainingSet, UploadSession, User, UserRole,
                         Video, Workspace, WorkspaceMember, WorkspaceMemberRole)
@@ -74,14 +77,32 @@ def is_listed(db: Session, user_id: int, workspace_id: int | None) -> bool:
 
 
 def match_ids(workspace_id: int | None):
+    """Subquery: the matches that show in the workspace."""
+    return select(Match.id).where(sharing.shown_in(workspace_id))
+
+
+def home_match_ids(workspace_id: int | None):
+    """Subquery: the workspace's own matches, which alone it manages."""
     return select(Match.id).where(Match.workspace_id == workspace_id)
 
 
 def viewing(match: Match, context: int | None) -> int | None:
     """Whose ratings, comments, sheets and self-assessments of the match are read and written while `context` is
-    viewed: that workspace's if the match shows there, otherwise nobody's. A match shows only in its own so far.
+    viewed: that workspace's if the match shows there, otherwise nobody's.
     """
-    return context if match.workspace_id == context else None
+    return context if context is not None and context in sharing.shown_to(match) else None
+
+
+def workspace_for(db: Session, user: User, match: Match, context: int | None) -> int:
+    """The workspace to open the match in: the viewed one if it shows there, else its home if the account is a
+    member, else another one it shows in.
+    """
+    shown = sharing.shown_to(match)
+    if context in shown:
+        return context
+    if is_member(db, user, match.workspace_id):
+        return match.workspace_id
+    return next((ws for ws in sorted(shown) if is_member(db, user, ws)), match.workspace_id)
 
 
 def shows(row: Rating | Comment | Sheet | SelfAssessment, context: int | None) -> bool:
@@ -180,6 +201,9 @@ def workspace_of(db: Session, obj) -> int:
 def can_access(db: Session, user: User, obj) -> bool:
     if user.is_admin:
         return True
+    if sharing.enabled() and isinstance(obj, (Match, Video, Clip, MatchScoresheet, PeriodMark)):
+        match = obj if isinstance(obj, Match) else obj.video.match if isinstance(obj, PeriodMark) else obj.match
+        return any(is_member(db, user, workspace_id) for workspace_id in sharing.shown_to(match))
     found = workspaces_of(db, obj)
     if not found:  # a share link whose clips are all gone: only its creator still has business with it
         return isinstance(obj, ShareLink) and obj.created_by == user.id

@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import leagues, permissions, services, uploads
+from app import archive, leagues, permissions, services, uploads
 from app.auth import require
 from app.db import get_db
 from app.loaders import creation_workspace, get_match
@@ -142,6 +142,7 @@ def delete_match(request: Request, db: Session = Depends(get_db), match: Match =
     files = [s.path for s in match.scoresheets]
     files += [uploads.part_key(up.id)
               for up in db.scalars(select(UploadSession).where(UploadSession.match_id == match.id))]
+    archive.refuse_frozen(db, match)
     db.delete(match)
     db.commit()
     for video in videos:

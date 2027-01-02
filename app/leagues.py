@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app import archive
+from app import archive, sharing
 from app.models import League, Match, SelfAssessment
 from app.textutil import normalize
 
@@ -62,7 +62,7 @@ def filter_levels(db: Session, workspace_id: int | None) -> list[str]:
     names = [league.name for league in ordered(db)]
     known = set(names)
     legacy = {lv.strip() for lv in db.scalars(select(Match.level).where(
-        Match.standalone.is_(False), Match.workspace_id == workspace_id).distinct())
+        Match.standalone.is_(False), sharing.shown_in(workspace_id)).distinct())
               if lv and lv.strip()} - known
     return [*names, *sorted(legacy, key=lambda lv: (normalize(lv), lv))]
 

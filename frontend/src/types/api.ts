@@ -28,6 +28,7 @@ export interface MatchSummary {
   level: string
   officials: { function: string; name: string; user_id: number | null }[]
   state: { code: string; label: string; detail: string }
+  shared: boolean
 }
 
 export interface Match extends MatchSummary {
@@ -126,6 +127,7 @@ export interface ClipDetail extends MatchClip {
   can_recut: boolean
   pending: boolean
   adjust: { start: number; end: number; time: number; video_id: number; fps: number } | null
+  shared: boolean
   can_delete: boolean
   sharing: {
     can_create: boolean
@@ -158,6 +160,7 @@ export interface ClipLibrary {
     ratings: number
     shareable: boolean
     exportable: boolean
+    shared: boolean
   })[]
   total: number
   page: number
@@ -185,6 +188,8 @@ export interface MatchClipPage {
 }
 
 export interface MatchDetail extends MatchSummary {
+  officials: (MatchSummary['officials'][number] & { profile?: boolean })[]
+  seen_elsewhere?: boolean
   teams_detail: { name: string | null; color: string | null; hex: string }[]
   created_by: string | null
   created_on: string

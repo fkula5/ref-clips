@@ -17,7 +17,7 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy import Select, event, false, inspect, select, update
 from sqlalchemy.orm import Session, object_session
 
-from app import permissions, workspaces
+from app import permissions, sharing, workspaces
 from app.db import Base, get_db
 from app.models import (DEFAULT_WORKSPACE_ID, Clip, Comment, Match, MatchScoresheet, PeriodMark, Rating,
                         SelfAssessment, ShareLink, ShareLinkClip, Sheet, SheetRow, TrainingGroup, TrainingSet,
@@ -188,6 +188,31 @@ def _on_write(mapper, connection, target) -> None:
         _check(connection, table, [{column.key: getattr(target, column.key) for column in mapper.columns}])
 
 
+def frozen_rows(db: Session, obj: Match | Video | Clip) -> bool:
+    """Deleting `obj` would take rows of an archived workspace with it, whoever's `obj` is."""
+    return db.scalar(ids().where(Workspace.id.in_(sharing.row_workspaces(obj))).limit(1)) is not None
+
+
+class FrozenRowsError(HTTPException):
+    def __init__(self):
+        super().__init__(403, "Nie można tego teraz usunąć, bo część powiązanych danych jest tylko do odczytu.")
+
+
+def refuse_frozen(db: Session, obj: Match | Video | Clip) -> None:
+    """Ask before deleting: the cascade would otherwise stop at a row and say that an organization is archived."""
+    if frozen_rows(db, obj):
+        raise FrozenRowsError
+
+
+def _on_delete(mapper, connection, target) -> None:
+    """Training sets and self-assessments lose a clip through the database's own cascade, past the events."""
+    _on_write(mapper, connection, target)
+    if (isinstance(target, (Match, Video, Clip))
+            and not object_session(target).info.get(_ALLOWED)
+            and connection.scalar(ids().where(Workspace.id.in_(sharing.row_workspaces(target))).limit(1)) is not None):
+        raise FrozenRowsError
+
+
 def _on_update(mapper, connection, target) -> None:
     if not object_session(target).is_modified(target):
         return
@@ -217,7 +242,7 @@ def _on_statement(state) -> None:
 
 
 event.listen(Base, "before_insert", _on_write, propagate=True)
-event.listen(Base, "before_delete", _on_write, propagate=True)
+event.listen(Base, "before_delete", _on_delete, propagate=True)
 event.listen(Base, "before_update", _on_update, propagate=True)
 event.listen(Session, "do_orm_execute", _on_statement)
 
@@ -258,10 +283,20 @@ def guard_request(request: Request, db: Session = Depends(get_db)) -> None:
         db.info[_ALLOWED] = True
         return
     user = request.state.user
+    # With shared matches, a write of a workspace's own rows is frozen by that workspace, not by the match's.
+    own_rows = sharing.enabled() and (request.method, getattr(route, "path", None)) in sharing.OWN_ROW_WRITES
+    in_set = sharing.enabled() and "set_id" in request.path_params
     for name, value in request.path_params.items():
         model = PATH_OBJECTS.get(name)
-        if model is None or not (model is UploadSession or str(value).isdigit()):
+        if model is None or (in_set and name == "clip_id"):
             continue
-        obj = db.get(model, value if model is UploadSession else int(value))
-        if obj is not None and any(is_archived(db, ws) for ws in _workspaces_seen(db, user, obj)):
+        key = value if model is UploadSession else sharing.path_id(value)
+        obj = db.get(model, key) if key is not None else None
+        if obj is None:
+            continue
+        seen = _workspaces_seen(db, user, obj)
+        if seen and own_rows and isinstance(obj, (Match, Clip)):
+            context = workspaces.current(db, user, request.state.session)
+            seen = {context} if workspaces.viewing(obj if isinstance(obj, Match) else obj.match, context) else set()
+        if any(is_archived(db, ws) for ws in seen):
             raise ArchivedError

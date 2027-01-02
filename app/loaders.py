@@ -1,7 +1,7 @@
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from app import archive, workspaces
+from app import archive, sharing, workspaces
 from app.auth import SAFE_METHODS, current_user
 from app.db import get_db
 from app.models import Clip, Match, MatchScoresheet, PeriodMark, ShareLink, TrainingSet, User, Video
@@ -65,6 +65,14 @@ def writing_to_match(match: Match = Depends(get_match), context: int | None = De
 
 def writing_to_clip(clip: Clip = Depends(get_clip), context: int | None = Depends(row_workspace)) -> int:
     return _stamp(clip.match, context)
+
+
+def clip_set_workspace(request: Request, clip: Clip = Depends(get_clip),
+                       context: int | None = Depends(current_workspace)) -> int:
+    """Whose training sets the clip goes into: its own workspace's, or with shared matches the viewed one's."""
+    if not sharing.enabled() or clip.match.standalone:
+        return clip.match.workspace_id
+    return _stamp(clip.match, row_workspace(request, context))
 
 
 def get_mark(mark_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)) -> PeriodMark:

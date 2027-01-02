@@ -70,7 +70,7 @@ def restore(db: Session, workspace: Workspace) -> None:
 
 def pending_work(db: Session, workspace: Workspace) -> dict[str, int]:
     """What would wait for a restore if the workspace were archived now."""
-    matches = workspaces.match_ids(workspace.id)
+    matches = workspaces.home_match_ids(workspace.id)
     videos = db.scalar(select(func.count()).select_from(Video).where(
         Video.match_id.in_(matches), Video.status.in_(("queued", "processing"))))
     clips = db.scalar(select(func.count()).select_from(Clip).where(

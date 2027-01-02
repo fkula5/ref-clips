@@ -12,7 +12,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, notify, permissions, standalone, workspaces
+from app import config, notify, permissions, sharing, standalone, workspaces
 from app.models import (DEFAULT_WORKSPACE_ID, GROUP_ROLES, Clip, GroupMember, Match, MatchOfficial, Rating,
                         TrainingGroup, User, Video)
 from app.pagination import Page, paginate
@@ -30,13 +30,16 @@ class GroupError(Exception):
         self.status_code = status_code
 
 
-def match_ids(group_id: int):
-    """Subquery of the ids of the group's workspace matches whose crew includes a referee member of the group."""
-    return (select(MatchOfficial.match_id)
-            .join(GroupMember, GroupMember.user_id == MatchOfficial.user_id)
-            .join(TrainingGroup, TrainingGroup.id == GroupMember.group_id)
-            .join(Match, (Match.id == MatchOfficial.match_id) & (Match.workspace_id == TrainingGroup.workspace_id))
-            .where(GroupMember.group_id == group_id, GroupMember.role == "referee"))
+def match_ids(group_id: int, workspace_id: int | None = None):
+    """Subquery of the ids of the matches that show in the group's workspace and whose crew includes a referee
+    member of the group. A list filter passes its `workspace_id`, so a group of another one matches nothing.
+    """
+    found = (select(MatchOfficial.match_id)
+             .join(GroupMember, GroupMember.user_id == MatchOfficial.user_id)
+             .join(TrainingGroup, TrainingGroup.id == GroupMember.group_id)
+             .join(Match, (Match.id == MatchOfficial.match_id) & sharing.shown_in(TrainingGroup.workspace_id))
+             .where(GroupMember.group_id == group_id, GroupMember.role == "referee"))
+    return found if workspace_id is None else found.where(TrainingGroup.workspace_id == workspace_id)
 
 
 def all_groups(db: Session, workspace_id: int | None) -> list[TrainingGroup]:
