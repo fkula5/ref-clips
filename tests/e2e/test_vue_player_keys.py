@@ -6,7 +6,7 @@ import re
 import pytest
 from playwright.sync_api import Page, expect
 
-from tests.e2e.test_vue_player import VIDEO, marker_heading, open_recording, seek_to, wait_ready
+from tests.e2e.test_vue_player import VIDEO, marker_heading, open_recording, play, seek_to, wait_ready
 
 
 def wait_time(page: Page, seconds: float, tolerance: float = 0.2) -> None:
@@ -38,7 +38,7 @@ def test_arrow_keys_seek_by_1_and_5_s_and_comma_and_period_step_one_frame(vue_ui
     wait_time(page, 20.04, 0.02)
     assert page.evaluate(f"{VIDEO}.paused") is True
 
-    page.evaluate(f"{VIDEO}.play()")  # a frame step stops a running recording
+    play(page)  # a frame step stops a running recording
     page.wait_for_function(f"() => !{VIDEO}.paused")
     page.keyboard.press(".")
     page.wait_for_function(f"() => {VIDEO}.paused")

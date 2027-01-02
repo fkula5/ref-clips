@@ -8,6 +8,7 @@ import zipfile
 
 import pytest
 from playwright.sync_api import expect
+from tests.e2e.test_vue_player import play
 
 SECRETS = ("Roman", "Sędzia", "Legia", "Wisła", "SEKRET-OPIS", "28.10.2026")
 
@@ -51,7 +52,7 @@ def test_single_clip_link_from_creation_to_revocation(vue_ui, vue_server, shared
     assert not [secret for secret in SECRETS if secret in body], body
     expect(guest.get_by_role("link")).to_have_count(1)  # only the download
     guest.wait_for_function("() => document.querySelector('video')?.readyState >= 1 && document.querySelector('video').duration > 0")
-    guest.evaluate("document.querySelector('video').play()")
+    play(guest, "document.querySelector('video')")
     guest.wait_for_function("() => document.querySelector('video')?.currentTime > 0.5")
     with guest.expect_download() as download:
         guest.get_by_role("link", name="Pobierz MP4").click()
