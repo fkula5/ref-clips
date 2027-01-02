@@ -131,6 +131,8 @@ def test_session_is_refreshed_with_new_cookie(make_client, db):
     db.commit()
     r = client.get("/api/frontend/session")
     assert config.SESSION_COOKIE in r.headers.get("set-cookie", "")
+    # TestClient accepts two Content-Length values; a real server drops the connection.
+    assert r.headers.get_list("content-length") == [str(len(r.content))]
     db.refresh(session)
     assert session.expires_at > utcnow() + timedelta(days=29)
     assert config.SESSION_COOKIE not in client.get("/api/frontend/session").headers.get("set-cookie", "")
