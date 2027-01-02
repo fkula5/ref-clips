@@ -118,6 +118,8 @@ ALLOWED: dict[tuple[str, str], str] = {
 # Routes without any object id. A new route has to be put here or get a case, so it cannot slip past the test.
 NO_OBJECT_ID = {
     ("GET", "/health"), ("HEAD", "/health"), ("GET", "/api/status"),
+    ("GET", "/favicon.ico"), ("HEAD", "/favicon.ico"), ("GET", "/favicon.svg"), ("HEAD", "/favicon.svg"),
+    ("GET", "/apple-touch-icon.png"), ("HEAD", "/apple-touch-icon.png"),
     ("POST", "/forgot-password"),
     ("GET", "/api/frontend/csrf"), ("POST", "/api/frontend/login"), ("GET", "/api/frontend/session"),
     ("POST", "/api/frontend/logout"),

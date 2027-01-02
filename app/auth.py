@@ -61,8 +61,9 @@ class SessionRefreshMiddleware:
                 if token:
                     carrier = Response()
                     set_session_cookie(carrier, token)
-                    message = {**message, "headers": [*message.get("headers", []),
-                                                      *carrier.raw_headers]}
+                    # Only the cookie: an empty Response also carries `content-length: 0`.
+                    cookies = [(k, v) for k, v in carrier.raw_headers if k == b"set-cookie"]
+                    message = {**message, "headers": [*message.get("headers", []), *cookies]}
             await send(message)
 
         await self.app(scope, receive, send_with_cookie)

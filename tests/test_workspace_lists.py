@@ -819,6 +819,7 @@ GET_ROUTES: dict[str, str] = {
     **dict.fromkeys(("/api/frontend/csrf", "/api/frontend/session", "/health", "/settings/notifications"),
                     f"{GLOBAL}: no workspace content"),
     "/api/status": f"{GLOBAL}: worker job counts without content",
+    **dict.fromkeys(("/favicon.ico", "/favicon.svg", "/apple-touch-icon.png"), f"{GLOBAL}: the application's icons"),
     **dict.fromkeys(("/s/{code}", "/s/{code}/clips/{position}/download", "/s/{code}/clips/{position}/file",
                      "/s/{code}/video/download", "/s/{code}/video/file", "/s/{code}/zip"), "public share link"),
     **dict.fromkeys(("/set-password/{token}", "/unsubscribe/{token}", "/register/{token}"),
