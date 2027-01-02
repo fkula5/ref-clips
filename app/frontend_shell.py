@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 SERVER_OWNED = re.compile(
     r"/health|/(?:api|assets|uploads|watch)/.*|/s/[^/]+/.+"
     r"|.*/(?:download|file|stream|pdf|zip)|.*\.zip"
+    r"|/(?:favicon\.(?:ico|svg)|apple-touch-icon\.png)"
 )
 # Addresses the server itself links to (notifications, redirects, e-mails) for pages that live under another
 # path in the Vue app, and the former form pages (delete confirmations, edit and create forms, the notes editor)
