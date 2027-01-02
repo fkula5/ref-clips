@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryNotice from '../components/common/HistoryNotice.vue'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { fetchCsrf } from '../api/auth'
@@ -11,7 +12,7 @@ const route = useRoute()
 const router = useRouter()
 const session = useSession()
 const path = computed(() => `/register/${encodeURIComponent(String(route.params.token))}`)
-const { data, loading, error } = useResource<{ email: string; workspace: string }>(() => path.value)
+const { data, loading, error } = useResource<{ email: string; workspace: string; shares_history?: boolean }>(() => path.value)
 const name = ref('')
 const password = ref('')
 const repeat = ref('')
@@ -48,6 +49,7 @@ async function save() {
       <q-banner v-if="error || formError" class="error-banner q-my-md" role="alert">{{ error || formError }}</q-banner>
       <q-form v-if="data" @submit="save">
         <p class="register-facts">Adres {{ data.email }} jest potwierdzony. Po założeniu konta prośbę o dołączenie do organizacji <strong>{{ data.workspace }}</strong> zatwierdzi koordynator albo szkoleniowiec.</p>
+        <HistoryNotice v-if="data.shares_history" audience="joining" />
         <q-input v-model="name" outlined label="Imię i nazwisko" autocomplete="name" maxlength="100" :rules="[v => Boolean(v?.trim()) || 'Podaj imię i nazwisko']" />
         <q-input v-model="password" outlined type="password" label="Hasło" autocomplete="new-password" hint="Co najmniej 10 znaków" :rules="[v => (v?.length ?? 0) >= 10 || 'Co najmniej 10 znaków']" />
         <q-input v-model="repeat" outlined type="password" label="Powtórz hasło" autocomplete="new-password" :rules="[v => v === password || 'Hasła nie są takie same']" />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SharedBadge from '../components/common/SharedBadge.vue'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -23,6 +24,10 @@ const refresh = ref(0)
 const confirmDelete = ref(false)
 const deleting = ref(false)
 const dateFormatter = new Intl.DateTimeFormat('pl-PL', { dateStyle: 'long' })
+const deleteWarning = computed(() => 'Usunięcie meczu oraz jego nagrań, klipów i opinii jest trwałe.'
+  + (match.value?.seen_elsewhere
+    ? ' Ten mecz jest widoczny także w innej organizacji. Usunięcie obejmie również wszystko, co mogła przy nim dodać.'
+    : ''))
 
 async function deleteMatch() {
   const id = match.value?.id
@@ -109,6 +114,7 @@ function changeFilters(filters: Record<string, string>, tags: string[]) {
           </p>
           <p v-if="match.created_by" class="muted q-mb-xs">Dodał(a): {{ match.created_by }}, {{ match.created_on }}</p>
           <q-badge class="state-badge" :data-status="match.state.code" :label="match.state.label" />
+          <SharedBadge v-if="match.shared" class="q-ml-sm" />
           <p v-if="match.state.detail" class="muted q-mt-sm">{{ match.state.detail }}</p>
           <p v-if="match.expiry" class="muted q-mt-sm">{{ match.expiry }}</p>
         </div>
@@ -123,7 +129,7 @@ function changeFilters(filters: Record<string, string>, tags: string[]) {
           <div v-if="match.officials.length" class="row q-gutter-sm">
             <q-chip v-for="official in match.officials" :key="official.function" class="crew-chip">
               <strong class="q-mr-sm">{{ official.function }}</strong>
-              <RouterLink v-if="official.user_id" :to="{ name: 'referee', params: { id: official.user_id } }">{{ official.name }}</RouterLink>
+              <RouterLink v-if="official.user_id && official.profile !== false" :to="{ name: 'referee', params: { id: official.user_id } }">{{ official.name }}</RouterLink>
               <span v-else>{{ official.name }}</span>
               <small v-if="official.user_id" class="q-ml-sm muted" title="Ma konto w aplikacji">konto</small>
               <small v-else class="q-ml-sm muted" title="Sędzia bez konta">bez konta</small>
@@ -145,7 +151,7 @@ function changeFilters(filters: Record<string, string>, tags: string[]) {
           <MatchClips :match-id="match.id" :clips="match.clips" :loading="loading" @change-page="changePage" @change-filters="changeFilters" />
         </q-card-section>
       </q-card>
-      <ConfirmAction v-model="confirmDelete" title="Usunąć mecz?" message="Usunięcie meczu oraz jego nagrań, klipów i opinii jest trwałe." label="Usuń mecz" :busy="deleting" @confirm="deleteMatch" />
+      <ConfirmAction v-model="confirmDelete" title="Usunąć mecz?" :message="deleteWarning" label="Usuń mecz" :busy="deleting" @confirm="deleteMatch" />
       <MatchDocuments :key="`documents-${match.id}`" :id="match.id" :documents="match.documents" @saved="refresh++" />
       <q-card flat bordered>
         <q-card-section><CommentsPanel :key="`comments-${match.id}`" :base="`/matches/${match.id}`" :can-add="match.can_comment" /></q-card-section>

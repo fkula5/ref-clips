@@ -25,7 +25,8 @@ from app.storage import storage
 from app.timeutil import utcnow
 from tests.conftest import login_client
 from tests.helpers import TUS, anon_csrf_headers, join, make_user, tus_metadata
-from tests.test_workspace_isolation import (CASES, OTHER_WORKSPACE_ID, ROUTES, Caller, _call, build_world,
+from tests.test_workspace_isolation import (CASES, ID_FORMS, OTHER_WORKSPACE_ID, PATH_ID_KEYS, ROUTES, V2_KEYS,
+                                           Caller, _call, _request, build_world,
                                             worlds)  # noqa: F401 - the isolation test's content, one workspace of it
 
 SAFE = ("GET", "HEAD", "OPTIONS", "WS")
@@ -184,6 +185,25 @@ def test_a_write_to_an_archived_workspace_is_refused(archived, key):
         response = send()
         assert response.status_code == status, f"{response.status_code} {response.text}"
         assert message in response.text
+    assert _rows(archived.db) == rows
+    assert _files() == files
+
+
+@pytest.mark.parametrize("form", ID_FORMS)
+@pytest.mark.parametrize("key", [key for key in REFUSED if key in CASES and "_id}" in key[1]], ids=" ".join)
+def test_a_respelled_id_is_refused_by_the_request_check(archived, key, form):
+    """FastAPI reads "1.0", "+1" and " 1" as 1, so the check has to as well."""
+    ids = {name: form.format(value) if name in PATH_ID_KEYS else value for name, value in archived.world.ids.items()}
+    method, path = key
+    rows, files = _rows(archived.db), _files()
+    for case in CASES[key]:
+        url = _request(case, path, ids)[0]
+        kwargs = _request(case, path, archived.world.ids)[1]
+        client = archived.owner.v2 if key in V2_KEYS else archived.owner.main
+        response = client.request(method, url, follow_redirects=False, **kwargs)
+        # The route itself may not know the spelling; it must never act on it.
+        assert response.status_code == 404 or (response.status_code, archive.MESSAGE in response.text) == (403, True), \
+            f"{url} {response.status_code} {response.text}"
     assert _rows(archived.db) == rows
     assert _files() == files
 

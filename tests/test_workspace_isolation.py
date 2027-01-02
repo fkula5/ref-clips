@@ -29,12 +29,13 @@ from starlette.exceptions import HTTPException
 from starlette.routing import Mount
 from starlette.websockets import WebSocketDisconnect
 
-from app import config, invites, self_assessment_pdf, self_assessments, share, sheets, watch
+from app import config, invites, self_assessment_pdf, self_assessments, share, sharing, sheets, watch
 from app.auth import PROTECTED
 from app.main import app, http_error
-from app.models import (DEFAULT_WORKSPACE_ID, Clip, Comment, GroupMember, Match, MatchScoresheet, Notification, Rating,
-                        SelfAssessment, SelfAssessmentClip, TrainingGroup, TrainingSet, TrainingSetClip,
-                        TrainingSetGroup, UploadSession, Video, Workspace, WorkspaceMember)
+from app.models import (DEFAULT_WORKSPACE_ID, Clip, Comment, GroupMember, Match, MatchOfficial, MatchScoresheet,
+                        Notification, PeriodMark, Rating, SelfAssessment, SelfAssessmentClip, ShareLink, Sheet,
+                        TrainingGroup, TrainingSet, TrainingSetClip, TrainingSetGroup, UploadSession, Video, Workspace,
+                        WorkspaceMember)
 from app.routers import clips_v2, videos
 from app.storage import storage
 from app.timeutil import utcnow
@@ -606,6 +607,197 @@ def test_every_id_in_a_query_or_body_is_accounted_for():
 def test_admin_only_exceptions_refuse_everybody_else(worlds, key):
     path = key[1].format(user_id=worlds.b.ids["mate"], video_id=worlds.b.ids["video"], rejection_id=1)
     assert Caller(worlds.db, worlds.a.owner).main.request(key[0], path).status_code == 403
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Shared matches (switch on): the matrix for a member of B only who is in the crew of A's match, viewing B
+
+VIEW = "the match shows there"
+OWN = "writes the viewing workspace's own rows"
+HOME = "only the match's home workspace"
+HIDDEN = "belongs to A alone"
+
+SHARED: dict[tuple[str, str], str] = {
+    **dict.fromkeys([
+        ("GET", "/api/frontend/clips/{clip_id}"), ("GET", "/api/frontend/matches/{match_id}"),
+        ("GET", "/videos/{video_id}/stream"), ("GET", "/api/videos/{video_id}/state"),
+        ("POST", "/api/videos/{video_id}/watch"), ("GET", "/clips/{clip_id}/file"),
+        ("GET", "/clips/{clip_id}/download"), ("GET", "/clips/export.zip"),
+        *(("GET", f"/{plural}/{{{kind}_id}}/comments") for plural, kind in COMMENTED),
+        ("GET", "/matches/{match_id}/scoresheets/{scoresheet_id}/file"),
+        ("GET", "/matches/{match_id}/scoresheets/{scoresheet_id}/download"),
+        *(("GET", f"/api/frontend/{plural}/{{{kind}_id}}/workspace") for plural, kind in (
+            ("matches", "match"), ("videos", "video"), ("clips", "clip"))),
+    ], VIEW),
+    **dict.fromkeys([
+        ("POST", "/clips/{clip_id}/rating"),
+        *(("POST", f"/{plural}/{{{kind}_id}}/comments") for plural, kind in COMMENTED),
+        ("POST", "/matches/{match_id}/sheets"), ("POST", "/matches/{match_id}/self-assessments"),
+        ("POST", "/clips/{clip_id}/sets"),
+    ], OWN),
+    **dict.fromkeys([
+        ("GET", "/matches/{match_id}/describe"), ("GET", "/matches/{match_id}/edit"),
+        ("POST", "/matches/{match_id}"), ("POST", "/matches/{match_id}/delete"),
+        ("GET", "/videos/{video_id}/download"), ("POST", "/videos/{video_id}/retry"),
+        ("GET", "/videos/{video_id}/edit"), ("POST", "/videos/{video_id}/update"),
+        ("POST", "/videos/{video_id}/delete"), ("POST", "/api/videos/{video_id}/marks"),
+        ("DELETE", "/api/marks/{mark_id}"), ("POST", "/api/videos/{video_id}/markers"),
+        ("POST", "/api/videos/{video_id}/markers/undo"), ("POST", "/api/videos/{video_id}/quick-clip"),
+        ("POST", "/api/videos/{video_id}/clips"), ("POST", "/api/videos/{video_id}/notes/parse"),
+        ("POST", "/api/videos/{video_id}/notes/preview"), ("POST", "/api/matches/{match_id}/notes/parse"),
+        ("POST", "/videos/{video_id}/notes/commit"), ("POST", "/clips/{clip_id}/update"),
+        ("POST", "/clips/{clip_id}/recut"), ("POST", "/clips/{clip_id}/delete"),
+        ("POST", "/clips/{clip_id}/adjust"), ("POST", "/api/clips/{clip_id}/range"),
+        ("DELETE", "/api/clips/{clip_id}"), ("POST", "/share-links/videos/{video_id}"), ("POST", "/share-links"),
+        ("POST", "/uploads/"),
+        ("POST", "/matches/{match_id}/scoresheets"),
+        ("POST", "/matches/{match_id}/scoresheets/{scoresheet_id}/delete"),
+    ], HOME),
+    **dict.fromkeys([
+        ("GET", "/watch/{room_id}"), ("POST", "/share-links/{link_id}/revoke"),
+        ("POST", "/clips/{clip_id}/ratings/{rating_id}/edit"),
+        ("POST", "/clips/{clip_id}/ratings/{rating_id}/delete"),
+        *(("POST", f"/{plural}/{{{kind}_id}}/comments/{{comment_id}}/{verb}")
+          for plural, kind in COMMENTED for verb in ("edit", "delete")),
+        ("GET", "/sheets/{sheet_id}"), ("GET", "/sheets/{sheet_id}/edit"), ("POST", "/sheets/{sheet_id}/edit"),
+        ("POST", "/sheets/{sheet_id}/delete"),
+        *((method, f"/self-assessments/{{self_assessment_id}}{tail}") for method, tail in (
+            ("GET", ""), ("GET", "/pdf"), ("GET", "/zip"), ("GET", "/edit"), ("POST", "/edit"), ("POST", "/delete"),
+            ("POST", "/reopen"))),
+        ("POST", "/notifications/{notification_id}/read"), ("POST", "/notifications/{notification_id}/open"),
+        ("HEAD", "/uploads/{upload_id}"), ("PATCH", "/uploads/{upload_id}"), ("DELETE", "/uploads/{upload_id}"),
+        ("GET", "/uploads/{upload_id}/clip"), ("POST", "/uploads/{upload_id}/notes"),
+        *(("GET", f"/groups/{{group_id}}{tail}") for tail in ("", "/review")),
+        *(("POST", f"/groups/{{group_id}}/{tail}") for tail in (
+            "edit", "referees", "coaches", "referees/{user_id}/remove", "coaches/{user_id}/remove", "delete")),
+        ("GET", "/sets/{set_id}"), ("GET", "/sets/{set_id}/clips/{clip_id}"),
+        ("GET", "/sets/{set_id}/clips/{clip_id}/download"),
+        *(("POST", f"/sets/{{set_id}}/{tail}") for tail in (
+            "edit", "delete", "clips/{clip_id}/note", "clips/{clip_id}/move", "clips/{clip_id}/remove", "groups",
+            "groups/{group_id}/unpin")),
+        *(("GET", f"/api/frontend/{plural}/{{{kind}_id}}/workspace") for plural, kind in (
+            ("sets", "set"), ("groups", "group"), ("sheets", "sheet"),
+            ("self-assessments", "self_assessment"))),
+        ("POST", "/api/frontend/session/workspace"), ("GET", "/workspaces/{workspace_id}"),
+        *(("POST", f"/workspaces/{{workspace_id}}/{tail}") for tail in (
+            "archive", "restore", "self-assessment-form", "coordinator", "members", "members/{user_id}/coach",
+            "members/{user_id}/referee", "members/{user_id}/remove", "invites", "invites/{invite_id}/revoke",
+            "requests/{user_id}/approve", "requests/{user_id}/reject")),
+    ], HIDDEN),
+}
+
+SHARED_CONTENT = (Match, Video, Clip, PeriodMark, MatchScoresheet, ShareLink, Rating, Comment, Sheet, SelfAssessment,
+                  UploadSession, TrainingSetClip)
+
+
+def _snapshot(db) -> list:
+    db.expire_all()
+    return [sorted(tuple(map(str, row)) for row in db.execute(select(model.__table__))) for model in SHARED_CONTENT]
+
+
+@pytest.fixture()
+def shared(worlds, monkeypatch):
+    monkeypatch.setattr(config, "SHARED_MATCHES", True)
+    db = worlds.db
+    visitor = make_user(db, [], email="visitor@example.com", name="Gość")
+    join(db, visitor, OTHER_WORKSPACE_ID, roles=("coach", "referee"))
+    worlds.a.match.officials.append(MatchOfficial(function="U2", user_id=visitor.id))
+    db.commit()
+    watch.registry.rooms[worlds.a.ids["room"]].workspace_id = DEFAULT_WORKSPACE_ID
+    worlds.visitor = visitor
+    return worlds
+
+
+def _shared_params():
+    for param in _leak_params():
+        key, case = param.values
+        if key in SHARED:
+            yield param
+
+
+def test_the_shared_matrix_covers_every_case():
+    assert set(SHARED) == set(CASES)
+
+
+@pytest.mark.parametrize(("key", "case"), _shared_params())
+def test_a_shared_match_from_another_workspace(shared, key, case):
+    method, path = key
+    db, theirs = shared.db, shared.a
+    visitor = Caller(db, shared.visitor)
+    alone = case.name in ("standalone", "without-match")  # no match, so nothing of it is shared
+    expected = HIDDEN if alone else SHARED[key]
+    ids = theirs.ids
+    if key == ("POST", "/clips/{clip_id}/sets"):
+        case = Case(body=data(new_name="Z B"))
+    before = _snapshot(db)
+
+    if expected == HIDDEN:
+        # A row of A under a parent that does show: only the row has to look missing.
+        row = next((key for key in (case.use.get(name) or PARAM_IDS[name] for name in _path_params(path))
+                    if key in ("rating", "clip_comment", "match_comment")), None)
+        absent = _call(visitor, method, path, case, {**ids, row: MISSING} if row else _missing(ids))
+        found = _call(visitor, method, path, case, ids)
+        assert (found.status_code, found.content) == (case.hidden, absent.content), found.text
+        assert _snapshot(db) == before
+        return
+    r = _call(visitor, method, path, case, ids)
+    if expected == HOME:
+        assert r.status_code == 403 and sharing.HOME_ONLY_MESSAGE in r.text, (r.status_code, r.text)
+        assert _snapshot(db) == before
+    else:
+        assert r.status_code == case.status, f"{r.status_code} {r.text}"
+
+
+def _home_only_params():
+    """Routes of a match that only its home workspace may use."""
+    return [p for p in _shared_params() if SHARED[p.values[0]] == HOME
+            and p.values[1].name not in ("standalone", "without-match")]
+
+
+PATH_ID_KEYS = {"match", "video", "mark", "clip", "scoresheet", "link"}
+
+
+# Spellings FastAPI reads as the same integer.
+ID_FORMS = ("{}.0", "+{}", "%20{}")
+
+
+@pytest.mark.parametrize("form", ID_FORMS)
+@pytest.mark.parametrize(("key", "case"), _home_only_params())
+def test_a_respelled_id_is_still_home_only(shared, key, case, form):
+    method, path = key
+    db = shared.db
+    visitor = Caller(db, shared.visitor)
+    ids = shared.a.ids
+    respelled = {k: form.format(v) if isinstance(v, int) and k in PATH_ID_KEYS else v for k, v in ids.items()}
+    url, _ = _request(case, path, respelled)
+    _, kwargs = _request(case, path, ids)
+    before = _snapshot(db)
+    client = visitor.v2 if key in V2_KEYS else visitor.main
+    r = client.request(method, url, follow_redirects=False, **kwargs)
+    assert r.status_code == 404 or (r.status_code == 403 and sharing.HOME_ONLY_MESSAGE in r.text), \
+        (url, r.status_code, r.text)
+    assert _snapshot(db) == before
+
+
+@pytest.mark.parametrize(("key", "case"), _shared_params())
+def test_the_home_workspace_keeps_everything_with_sharing_on(shared, key, case):
+    method, path = key
+    r = _call(Caller(shared.db, shared.a.owner), method, path, case, shared.a.ids)
+    assert r.status_code == case.status, f"{r.status_code} {r.text}"
+
+
+@pytest.mark.parametrize(("key", "case"), _home_only_params())
+def test_an_administrator_is_bound_by_the_viewed_workspace(shared, key, case):
+    method, path = key
+    db = shared.db
+    admin = make_user(db, ["admin"], email="boss@example.com", name="Boss")
+    caller = Caller(db, admin)
+    assert caller.main.post("/api/frontend/session/workspace",
+                            data={"workspace_id": str(OTHER_WORKSPACE_ID)}).status_code == 200
+    before = _snapshot(db)
+    r = _call(caller, method, path, case, shared.a.ids)
+    assert r.status_code == 403 and sharing.HOME_ONLY_MESSAGE in r.text, (r.status_code, r.text)
+    assert _snapshot(db) == before
 
 
 # ---------------------------------------------------------------------------------------------------------------

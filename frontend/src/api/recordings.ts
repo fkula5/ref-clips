@@ -19,6 +19,7 @@ export interface RecordingState {
   name: string
   match_id: number
   match_title: string
+  shared: boolean
   playable: boolean
   can_mark: boolean
   can_clip: boolean

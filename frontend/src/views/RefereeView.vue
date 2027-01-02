@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SharedBadge from '../components/common/SharedBadge.vue'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -13,7 +14,7 @@ interface Profile {
   name: string; active: boolean; person: string; period: string; since: string;
   periods: SelectOption[]; verdicts: Record<string, string>; match_count: number;
   total: Tally; uncategorised: number; page: number; pages: number; groups: NamedItem[];
-  matches: (NamedItem & { level: string; function: string; tally: Tally })[];
+  matches: (NamedItem & { level: string; function: string; tally: Tally; shared: boolean })[];
   categories: (NamedItem & { tally: Tally })[];
   clips: { id: number; match: string; category: string; time: string; description: string }[];
   ratings: FeedbackRow[]; comments: FeedbackRow[]
@@ -65,6 +66,7 @@ function clipQuery(filters: Record<string, string> = {}) {
               <q-item-section>
                 <RouterLink :to="{ name: 'match-detail', params: { id: match.id } }">{{ match.name }}</RouterLink>
                 <q-item-label caption><MetaRow :items="[match.level, match.function]" /></q-item-label>
+                <SharedBadge v-if="match.shared" />
                 <div class="row">
                   <q-btn flat dense color="primary" :label="`Klipy: ${match.tally.clips}`" :to="clipQuery({ match_id: String(match.id) })" />
                   <q-btn v-for="(label, verdict) in data.verdicts" :key="verdict" flat dense :label="`${label}: ${match.tally.verdicts[verdict]}`" :to="clipQuery({ match_id: String(match.id), rating: verdict })" />

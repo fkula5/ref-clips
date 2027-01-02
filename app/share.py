@@ -25,7 +25,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, permissions, services, workspaces
+from app import config, permissions, services, sharing, workspaces
 from app.models import Clip, ShareLink, ShareLinkClip, User, Video
 from app.security import hash_token, new_token
 from app.storage import storage
@@ -85,7 +85,8 @@ def _listed(clips: list[Clip]) -> str:
     return text + (f" i {len(clips) - LISTED_MAX} inne" if len(clips) > LISTED_MAX else "")
 
 
-def create_link(db: Session, user: User, clip_ids: list[str], days: str) -> tuple[ShareLink, str]:
+def create_link(db: Session, user: User, clip_ids: list[str], days: str,
+                context: int | None = None) -> tuple[ShareLink, str]:
     """Returns the link with the plain code (the only time it exists). All or nothing: one disallowed or
     uncut clip rejects the whole form.
     """
@@ -97,6 +98,8 @@ def create_link(db: Session, user: User, clip_ids: list[str], days: str) -> tupl
         raise ShareError("Część zaznaczonych klipów już nie istnieje — odśwież listę i zaznacz je jeszcze raz.", 404)
     if len({c.match.workspace_id for c in found.values()}) > 1:
         raise ShareError("W jednym linku mogą być tylko klipy z jednej organizacji. Nic nie zostało udostępnione.")
+    if not all(sharing.at_home(c.match, context) for c in found.values()):
+        raise ShareError(sharing.HOME_ONLY_MESSAGE + " Nic nie zostało udostępnione.", 403)
     clips = sorted(found.values(), key=lambda c: (c.match_id, *services.clip_order_key(c)))
     denied = [c for c in clips if not permissions.can_share_clip(user, c)]
     if denied:

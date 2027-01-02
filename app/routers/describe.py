@@ -135,7 +135,8 @@ def describe_data(request: Request, db: Session, match: Match, *, clip_id: int |
             "id": current.id, "time": format_clock(current.time_sec), "editor": editor_data(db, current, request.state.user),
             "video_id": current.video_id, "video": current.video.display_name if many_videos else None,
             "period": None if current.match.standalone else services.period_label(current.video.marks, current.time_sec),
-            "can_delete": writable and permissions.can_delete_clip(request.state.user, current),
+            "can_delete": writable and permissions.can_delete_clip(request.state.user, current)
+                          and not archive.frozen_rows(db, current),
             "preview": preview_of(current), "problem": _problem(current, writable),
             "proposal": PROPOSAL_NOTE if services.is_proposal(current) else "",
         } if current else None,

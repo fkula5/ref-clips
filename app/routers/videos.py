@@ -8,10 +8,10 @@ from pydantic import BaseModel, FiniteFloat
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from app import archive, config, permissions, services, watch
+from app import archive, config, permissions, services, sharing, watch
 from app.auth import require, via_match
 from app.db import get_db
-from app.loaders import get_clip, get_mark, get_match, get_video
+from app.loaders import current_workspace, get_clip, get_mark, get_match, get_video
 from app.models import PERIODS, Category, Clip, Match, PeriodMark, User, Video
 from app.notes_parser import parse_notes, parse_time
 from app.storage import storage
@@ -103,6 +103,7 @@ def _content_kind(content: str | None) -> str:
 @router.post("/videos/{video_id}/delete")
 def delete_video(db: Session = Depends(get_db), video: Video = Depends(get_video),
                  user: User = require(permissions.can_delete_video, get_video)):
+    archive.refuse_frozen(db, video)
     db.delete(video)
     db.commit()
     services.remove_video_files(video)
@@ -127,9 +128,14 @@ def _periods(video: Video) -> list[dict]:
             for p in services.allowed_periods(video.content)]
 
 
-def _state(video: Video, user: User) -> dict:
-    writable = archive.writable(object_session(video), video)
+def _state(video: Video, user: User, *, shared: bool = False) -> dict:
+    """`shared` is set for a viewer from another organization, who may only watch; their writes never get here."""
+    db = object_session(video)
+    writable = not shared and archive.writable(db, video)
+    # One question for the whole recording; only a recording with such rows is asked clip by clip.
+    unbound, thawed = sharing.may_delete(user, video), not archive.frozen_rows(db, video)
     return {
+        "shared": shared,
         "video_id": video.id,
         "name": video.display_name,
         "match_id": video.match_id,
@@ -139,7 +145,7 @@ def _state(video: Video, user: User) -> dict:
         "can_clip": writable and can_manage_video_clips(user, video),
         "can_range": writable and config.ENABLE_V2_FEATURES and can_manage_video_clips(user, video),
         "quick_cut": {"before": config.DEFAULT_MARGIN_BEFORE, "after": config.DEFAULT_MARGIN_AFTER},
-        "can_download": can_download_recording(user, video),
+        "can_download": not shared and can_download_recording(user, video),
         "duration": video.duration,
         "fps": video.fps or 25,
         "content_label": services.content_label(video.content),
@@ -150,20 +156,22 @@ def _state(video: Video, user: User) -> dict:
         "missing_periods": services.missing_periods(video.content, (mk.period for mk in video.marks))
         if writable else [],
         "clips": [{**clip_json(c), "mine": c.author_id == user.id,
-                   "can_delete": writable and _can_delete_marker(user, c)}
+                   "can_delete": writable and _can_delete_marker(user, c, rows_free=unbound)
+                   and (thawed or not archive.frozen_rows(db, c))}
                   for c in sorted(video.clips, key=lambda x: x.time_sec)],
         "next_period": services.next_period(video.marks, video.content) if writable else None,
     }
 
 
-def _can_delete_marker(user: User, clip: Clip) -> bool:
-    return (not clip.match.standalone and permissions.can_delete_clip(user, clip)
+def _can_delete_marker(user: User, clip: Clip, *, rows_free: bool = False) -> bool:
+    return (not clip.match.standalone and permissions.can_delete_clip(user, clip, rows_free=rows_free)
             and permissions.can_manage_clips(user, clip.match))
 
 
 @router.get("/api/videos/{video_id}/state")
-def video_state(video: Video = Depends(get_video), user: User = require(permissions.can_view)):
-    return _state(video, user)
+def video_state(video: Video = Depends(get_video), user: User = require(permissions.can_view),
+                context: int | None = Depends(current_workspace)):
+    return _state(video, user, shared=sharing.is_shared(video.match, context))
 
 
 class MarkIn(BaseModel):
@@ -274,6 +282,11 @@ def add_marker(body: MarkerIn, db: Session = Depends(get_db), video: Video = Dep
 def undo_marker(db: Session = Depends(get_db), video: Video = Depends(get_video),
                 user: User = require(can_manage_video_clips, get_video)):
     _require_playable(video)
+    last = services.undoable_marker(db, video, user)
+    if last is not None:
+        if not sharing.may_delete(user, last):
+            raise HTTPException(403, "Brak uprawnień do tej operacji")
+        archive.refuse_frozen(db, last)
     clip = services.undo_marker(db, video, user)
     if clip is None:
         raise HTTPException(404, "Nie masz nieopisanego znacznika do cofnięcia")
@@ -289,6 +302,7 @@ def delete_marker(confirm: bool = False, db: Session = Depends(get_db), clip: Cl
     if clip.is_described and not confirm:
         raise HTTPException(409, "Klip jest już opisany — potwierdź usunięcie")
     video = clip.video
+    archive.refuse_frozen(db, clip)
     db.delete(clip)
     db.commit()
     services.remove_clip_files(clip)

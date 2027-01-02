@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app import permissions, services, standalone, tags
+from app import archive, permissions, services, standalone, tags
 from app.auth import require, via_match
 from app.db import get_db
 from app.loaders import get_clip
@@ -68,6 +68,7 @@ def clip_recut(db: Session = Depends(get_db), clip: Clip = Depends(get_clip),
 @router.post("/clips/{clip_id}/delete")
 def clip_delete(db: Session = Depends(get_db), clip: Clip = Depends(get_clip),
                 user: User = require(permissions.can_delete_clip, get_clip)):
+    archive.refuse_frozen(db, clip)
     if clip.match.standalone:
         standalone.delete_clip(db, clip)
     else:

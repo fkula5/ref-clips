@@ -153,8 +153,9 @@ class Participant:
 
 class Room:
     def __init__(self, registry: Registry, video_id: int, duration: float | None, creator_id: int,
-                 creator_name: str):
+                 creator_name: str, workspace_id: int | None = None):
         self.registry = registry
+        self.workspace_id = workspace_id  # with shared matches, only its members watch
         self.id = security.new_token()
         self.video_id = video_id
         self.duration = duration
@@ -261,19 +262,21 @@ class Registry:
         self.clock = clock
         self.rooms: dict[str, Room] = {}
 
-    def create(self, video_id: int, duration: float | None, creator_id: int, creator_name: str) -> Room:
+    def create(self, video_id: int, duration: float | None, creator_id: int, creator_name: str,
+               workspace_id: int | None = None) -> Room:
         self.tick()
         rooms = list(self.rooms.values())
         if len(rooms) >= MAX_ROOMS or sum(r.creator_id == creator_id for r in rooms) >= MAX_ROOMS_PER_USER:
             raise LimitError
-        room = Room(self, video_id, duration, creator_id, creator_name)
+        room = Room(self, video_id, duration, creator_id, creator_name, workspace_id)
         self.rooms[room.id] = room
         return room
 
-    def find_own(self, creator_id: int, video_id: int) -> Room | None:
+    def find_own(self, creator_id: int, video_id: int, workspace_id: int | None = None) -> Room | None:
         now = self.clock()
         return next((r for r in self.rooms.values()
-                     if r.creator_id == creator_id and r.video_id == video_id and not r.expired(now)), None)
+                     if r.creator_id == creator_id and r.video_id == video_id and r.workspace_id == workspace_id
+                     and not r.expired(now)), None)
 
     def get(self, room_id: str) -> Room | None:
         room = self.rooms.get(room_id)

@@ -91,16 +91,16 @@ As an administrator, I archive a workspace, so that it stops being used without 
 
 ## Assumptions in the implementation
 
-- A match (with recordings, clips, comments, ratings, sheets and self-assessments) belongs to exactly one workspace.
+- A match (with recordings, clips, comments, ratings, sheets and self-assessments) has exactly one home workspace. With shared matches on, other workspaces see it too (below).
 - Training sets and training groups belong to a workspace. Groups remain a subdivision inside their workspace.
 - Dictionaries (leagues, categories, tags, sheet elements) are shared by all workspaces.
 - The self-assessment sheet is switched on per workspace ([samoocena-sedziow.md](samoocena-sedziow.md)); a new one has it off.
-- A new season is a new workspace. Referee history does not carry over.
+- A new season is a new workspace. Referee history does not carry over, unless shared matches are on.
 - An account with no workspace can sign in and sees only a notice.
 
 ## Shared matches
 
-Planned: a match is visible in every workspace one of its crew referees belongs to, while ratings, comments, assessment sheets and self-assessments stay separate per workspace.
+A match is visible in every workspace one of its crew referees belongs to, while ratings, comments, assessment sheets and self-assessments stay separate per workspace. Built, but switched off (stage 3).
 
 Stage 1 (done, no visible change) records where each of those rows was made: `workspace_id` on ratings, comments, sheets and self-assessments, `context_workspace_id` on notifications (`notifications.workspace_id` still means the workspace of a join request). So far it is always the workspace of the match (or of the group). A rating, sheet or self-assessment is unique per workspace.
 
@@ -108,11 +108,28 @@ The migration is additive ([ci-cd.md](ci-cd.md)): in the database the columns de
 
 Stage 2 (no visible change, no migration) reads those columns: a rating, comment, sheet or self-assessment is listed, counted, e-mailed and changed only where its own `workspace_id` is the one being viewed, for admins too, and it is archived with that workspace, not with its match.
 
-- A match still shows in its own workspace only. `workspaces.viewing` and `notify._made_there` are the places that say so, and sharing changes them.
+- Where a match shows is answered by `app/sharing.py` (stage 3).
 - A write to those four has to name the workspace the tab shows, in the `X-Workspace` header, and it must be the session's current one: otherwise 409. The selection is shared by all tabs, so a tab left behind would write into the wrong workspace. A missing header is refused the same way, which covers tabs opened before a deploy. Reads ignore the header.
 - Rows written by an image from before stage 1 carry the default organization. There were none outside their match's workspace when stage 2 was made, so nothing was re-derived. After a rollback to such an image (v1.34 or older), re-derive the columns from the match (for notifications also from the group) before going forward again; until then those rows stay hidden.
-- Deleting a match or clip still deletes the rows of every workspace; published or submitted sheets of any of them keep everybody but admins from deleting a match. Sharing has to settle this.
-- Opening a notification selects the workspace of its target. With sharing it has to select `context_workspace_id`.
+
+Stage 3 (no migration) is the behaviour itself, behind one server-side switch: `REFCLIPS_SHARED_MATCHES`, off by default. With it off the app behaves as before, except for the two protections named below. Stage 4 turns it on together with a data migration, which does not exist yet. Do not turn it on by hand before that.
+
+With the switch on:
+
+- A match shows in its home workspace (`matches.workspace_id`) and in every workspace where a crew official with an account has an active membership. This is computed on every request; there is no link table. A deactivated account still counts, a pending membership does not, a typed name does not. All history is shared. A clip without a match is never shared.
+- Shared: the match and its crew, recordings, quarter marks, clips with descriptions and tags, scoresheet files. Per workspace: ratings, comments, sheets, self-assessments, training sets.
+- Only the home workspace edits or deletes the match, uploads, sets quarter marks, manages scoresheet files, creates, describes, cuts and deletes clips, makes and revokes public links and downloads recordings. Elsewhere members view, play, watch together, comment, rate (coach there), fill sheets (coach there) and self-assessments (crew referee, if that workspace has the form) and put clips into that workspace's training sets. The viewed workspace decides, for administrators too.
+- `app/shared_guard.py` enforces this: a request that changes something and names a match, recording, clip, marker, scoresheet file or public link in its path is refused (403) unless the route is listed as open to other workspaces. A new route is therefore home only until listed. Uploads and public links of clips check for themselves. An upload accepted in the home workspace can be continued whatever is selected later.
+- When the last crew member leaves a workspace, the match disappears there. Its rows are kept and reappear if someone returns.
+- A match, recording or clip with rows of another workspace is deleted only by a coach or administrator of the home workspace. The refusal says nothing about the other one, and the delete dialog of a shared match warns about other organizations' work whether or not there is any.
+- An archived home workspace freezes the match's content; a live workspace that sees the match still writes its own rows. An archived other workspace freezes only its rows, and a deletion that would take them along is refused, for administrators too, without saying that anything is archived. Retention and purge follow the home workspace only.
+- Notifications, the e-mail summary and their recipients follow the workspace where the event happened, and opening a notification or a link from the summary selects it; the summary lists one match once per workspace with events. New clips and new matches of a group happen in the home workspace, so only its coaches are told.
+- A watch-together room belongs to the workspace it was opened in; only its members can join.
+- Lists, filters, pickers, referee profiles and group activity count shared matches, including what a referee did on them in the home workspace. Names of co-referees, uploaders and authors on a shared match are visible with it. A crew name links to a profile only where that profile opens.
+- A typed crew name is saved against the accounts of the home workspace's members and matches alone. When reading, they also win over a namesake known only from a shared match.
+- The interface marks such a match „Mecz z innej organizacji” (without naming it), hides what is refused there, and tells people on the invite, registration and approval screens that the workspace will see a referee's whole match history.
+
+Rows written while the switch was on stay after it is turned off, so two protections hold either way: the restriction on deleting a match, recording or clip with rows of another workspace, and the refusal to delete anything holding rows of an archived one.
 
 ## Delivery order
 

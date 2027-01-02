@@ -11,7 +11,7 @@ from datetime import timedelta
 from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
-from app import config, permissions, workspaces
+from app import config, permissions, sharing, workspaces
 from app.models import (Clip, Comment, GroupMember, Match, Notification, Rating, SelfAssessment, Sheet, TrainingGroup,
                         User, UserRole, Video, Workspace)
 from app.pagination import Page, paginate
@@ -109,11 +109,12 @@ def join_request_closed(db: Session, workspace_id: int, user_id: int) -> None:
 
 
 def _made_there(column, model):
-    """The notification has no such target, or the target belongs to the workspace the event happened in. A match
-    shows there only if it is its own so far (see `workspaces.viewing`).
+    """The notification has no such target, or the target is still in the workspace the event happened in: a row
+    of that workspace, or a match that shows there.
     """
-    return or_(column.is_(None), select(model.id).where(
-        model.id == column, model.workspace_id == Notification.context_workspace_id).correlate(Notification).exists())
+    there = (sharing.shown_in(Notification.context_workspace_id) if model is Match
+             else model.workspace_id == Notification.context_workspace_id)
+    return or_(column.is_(None), select(model.id).where(model.id == column, there).correlate(Notification).exists())
 
 
 def addressed_to(user_id: int):

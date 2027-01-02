@@ -77,6 +77,8 @@ PUBLIC_URL = os.environ.get("REFCLIPS_PUBLIC_URL", "").rstrip("/")
 TRUST_PROXY = _flag("REFCLIPS_TRUST_PROXY")
 # Hidden in the MVP: clip boundary editing and ZIP export.
 ENABLE_V2_FEATURES = _flag("REFCLIPS_V2_FEATURES")
+# A match also shows in the other workspaces of its crew (docs/workspaces.md, "Shared matches").
+SHARED_MATCHES = _flag("REFCLIPS_SHARED_MATCHES")
 
 
 # The built Vue interface (Docker image: app/frontend_dist). app/main.py refuses to start without it.

@@ -53,9 +53,9 @@ def video_expiry(db: Session):
 Identity = tuple[str, object]
 
 
-def _workspace_accounts(db: Session, workspace_id: int | None) -> list[tuple[int, str]]:
-    """Members, plus former members who still hold a crew slot there, so their history stays one person."""
-    in_crews = select(MatchOfficial.user_id).where(MatchOfficial.match_id.in_(workspaces.match_ids(workspace_id)),
+def _accounts(db: Session, workspace_id: int | None, match_ids) -> list[tuple[int, str]]:
+    """Members, plus whoever else holds a crew slot on those matches, so their history stays one person."""
+    in_crews = select(MatchOfficial.user_id).where(MatchOfficial.match_id.in_(match_ids),
                                                    MatchOfficial.user_id.is_not(None))
     return [(user_id, name) for user_id, name in db.execute(select(User.id, User.name).where(
         or_(User.id.in_(workspaces.member_ids(workspace_id)), User.id.in_(in_crews))))]
@@ -70,10 +70,26 @@ def _unique_names(accounts: Iterable[tuple[int, str]]) -> dict[str, int]:
 
 
 def account_names(db: Session, workspace_id: int | None) -> dict[str, int]:
-    """Two accounts with the same name (even inactive) are left out, so a typed name cannot be assigned
-    to either.
+    """What a typed name resolves to when a crew is saved: accounts of the workspace's own members and matches
+    alone, so a namesake of another organization cannot make a name ambiguous. Two of them with the same name
+    (even inactive) are left out, so a typed name cannot be assigned to either.
     """
-    return _unique_names(_workspace_accounts(db, workspace_id))
+    return _unique_names(_accounts(db, workspace_id, workspaces.home_match_ids(workspace_id)))
+
+
+def _shown_accounts(db: Session, workspace_id: int | None) -> tuple[dict[str, int], dict[int, str]]:
+    """For reading: (unique names, account names) including the crews of matches shared with the workspace,
+    where its own people's names win.
+    """
+    own = _accounts(db, workspace_id, workspaces.home_match_ids(workspace_id))
+    listed = _accounts(db, workspace_id, workspaces.match_ids(workspace_id))
+    taken = {normalize(name) for _, name in own}
+    others = _unique_names((user_id, name) for user_id, name in listed if normalize(name) not in taken)
+    return {**others, **_unique_names(own)}, dict(listed)
+
+
+def shown_names(db: Session, workspace_id: int | None) -> dict[str, int]:
+    return _shown_accounts(db, workspace_id)[0]
 
 
 def identity(user_id: int | None, name: str | None, accounts: Mapping[str, int]) -> Identity:
@@ -93,8 +109,7 @@ def person_key(user_id: int | None, name: str | None, accounts: Mapping[str, int
 
 
 def people(db: Session, workspace_id: int | None) -> list[tuple[str, str]]:
-    listed = _workspace_accounts(db, workspace_id)
-    accounts, user_names = _unique_names(listed), dict(listed)
+    accounts, user_names = _shown_accounts(db, workspace_id)
     found: dict[str, str] = {}
     for user_id, name in db.execute(select(MatchOfficial.user_id, MatchOfficial.name)
                                     .where(MatchOfficial.match_id.in_(workspaces.match_ids(workspace_id)))):
@@ -107,7 +122,7 @@ def person_officials(db: Session, person: str, workspace_id: int | None) -> list
     """(slot id, match id, function) of every crew slot in the workspace that belongs to the person key, so a
     typed name that equals an account's name counts for that account.
     """
-    accounts = account_names(db, workspace_id)
+    accounts = shown_names(db, workspace_id)
     return [(oid, match_id, function) for oid, match_id, function, user_id, name in db.execute(
         select(MatchOfficial.id, MatchOfficial.match_id, MatchOfficial.function, MatchOfficial.user_id,
                MatchOfficial.name).where(MatchOfficial.match_id.in_(workspaces.match_ids(workspace_id))))
@@ -676,10 +691,14 @@ def clamp_time(time_sec: float, duration: float | None) -> float:
     return min(time_sec, duration) if duration else time_sec
 
 
-def undo_marker(db: Session, video: Video, user: User) -> Clip | None:
-    clip = db.scalar(select(Clip).where(
+def undoable_marker(db: Session, video: Video, user: User) -> Clip | None:
+    return db.scalar(select(Clip).where(
         Clip.video_id == video.id, Clip.author_id == user.id, Clip.described_at.is_(None))
         .order_by(Clip.id.desc()))
+
+
+def undo_marker(db: Session, video: Video, user: User) -> Clip | None:
+    clip = undoable_marker(db, video, user)
     if clip is None:
         return None
     db.delete(clip)

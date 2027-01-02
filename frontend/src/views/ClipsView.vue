@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SharedBadge from '../components/common/SharedBadge.vue'
 import LoadingSkeleton from '../components/common/LoadingSkeleton.vue'
 import ResponsiveFilters from '../components/common/ResponsiveFilters.vue'
 import ClipListSummary from '../components/clips/ClipListSummary.vue'
@@ -121,6 +122,7 @@ function changePage(page: number) {
             </q-item-section>
             <q-item-section side class="clip-result-meta">
               <q-badge class="state-badge" :data-status="clip.status_key" :label="clip.status" />
+              <SharedBadge v-if="clip.shared" class="q-mt-xs" />
               <span class="q-mt-xs text-caption info-context"><span class="meta-row"><span>Oceny {{ clip.ratings }}</span><span>Komentarze {{ clip.comments }}</span></span></span>
             </q-item-section>
           </q-item>

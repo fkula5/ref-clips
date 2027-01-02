@@ -801,7 +801,7 @@ As an admin, I look up who did what and when, so that I can investigate a proble
 
 ## 19. Workspaces („Organizacje”)
 
-A workspace is an access boundary: its matches, clips, sheets, self-assessments, training sets and groups are visible to its members and to administrators only. The design is in [workspaces.md](workspaces.md).
+A workspace is an access boundary: its matches, clips, sheets, self-assessments, training sets and groups are visible to its members and to administrators only. The one exception, shared matches (WS-09 to WS-11), is switched off by default. The design is in [workspaces.md](workspaces.md).
 
 ### WS-01 Create a workspace
 As an admin, I create a workspace, so that a group of people can work in its own space.
@@ -885,6 +885,31 @@ As an admin, I archive a workspace, so that it stops being used without losing d
 - After a restore the queued work runs, and the deadlines of recordings and unfinished uploads are moved by the time spent in the archive.
 - Screens say „Organizacja … jest zarchiwizowana” and hide actions that would be refused. The switcher, the phone menu and „Administracja” → „Organizacje” mark the workspace „zarchiwizowana”.
 - While the selected workspace is archived, „Użytkownicy” (ADM-02) creates accounts in the first workspace that is not, and names it. When all are archived, only administrator accounts can be created.
+
+### WS-09 See matches my referees officiated elsewhere
+As a member, I see every match one of my workspace's referees was in the crew of, whichever workspace it was added in, so that their whole work can be reviewed. Only with shared matches switched on.
+
+- A match shows in its own workspace and wherever a crew referee with an account is an active member, with its recordings, clips, descriptions, tags and scoresheet files. Clips added without a match are not shared.
+- It is marked „Mecz z innej organizacji” in the lists and on the pages of the match, recording and clip.
+- It counts in filters, referee profiles, group activity and the review queue of the workspace.
+- When no crew referee belongs to the workspace any more, the match disappears from it. What the workspace wrote is kept and comes back with them.
+- The invite, registration and approval screens say that the workspace will see a referee's whole match history, with recordings and co-referees.
+
+### WS-10 Assess a shared match on my side
+As a coach or referee, I comment, rate, fill sheets and use clips of a match from another workspace, without anyone there seeing it. Only with shared matches switched on.
+
+- Comments, ratings, sheets, self-assessments and training sets stay in the workspace they were made in.
+- Editing or deleting the match, uploading, quarter marks, scoresheet files, clips, public links and downloading the recording are possible only in the workspace the match belongs to. Elsewhere the app does not offer them and the server refuses them, for admins too.
+- Notifications and the e-mail summary follow the workspace where the event happened; opening one selects it.
+
+### WS-11 Delete and archive shared matches
+As a member of the workspace a match belongs to, I keep control of it without destroying other people's work by accident. Only with shared matches switched on.
+
+- When another workspace has written something on a match, recording or clip, only a coach or admin of its own workspace can delete it.
+- Before deleting a shared match the app warns that other workspaces' work on it would go too, whether or not there is any.
+- Archiving the match's workspace freezes the match and its content; others still write their own comments, ratings, sheets, self-assessments and sets.
+- Archiving another workspace freezes only what it wrote; deleting something that would take that along is refused.
+- Retention of recordings follows the match's own workspace.
 
 ## Not covered / unclear
 

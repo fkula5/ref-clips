@@ -124,6 +124,15 @@ router.beforeEach(async (to, from) => {
     return loginLocation(to)
   }
   if (to.name === 'login' && session.user.value) return { name: 'matches' }
+  if (to.query.organization !== undefined) {
+    // A link from an e-mail names the organization of the event: a shared match shows in several.
+    const { organization, ...query } = to.query
+    const id = Number(organization)
+    if (session.user.value?.workspaces.some(item => item.id === id) && id !== session.user.value.workspace?.id) {
+      try { await session.switchWorkspace(id) } catch { /* the page opens in the selected one */ }
+    }
+    return { path: to.path, query, hash: to.hash, replace: true }
+  }
   const opened = to.name !== from.name || to.params.id !== from.params.id || to.params.mode !== from.params.mode
   if (opened && to.meta.object && (session.user.value?.workspaces.length ?? 0) > 1) {
     await selectWorkspaceOf(String(to.meta.object), String(to.params.id))

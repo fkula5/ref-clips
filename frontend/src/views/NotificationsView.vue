@@ -47,7 +47,8 @@ async function change(path: string, open = false) {
   error.value = ''
   try {
     if (open) {
-      const { target } = await session.submit<{ target: string }>(path)
+      const { target, workspace_id } = await session.submit<{ target: string; workspace_id?: number }>(path)
+      if (workspace_id && workspace_id !== session.user.value?.workspace?.id) await session.switchWorkspace(workspace_id)
       const clip = target.match(/^\/clips\/(\d+)(?:#(oceny|komentarze))?$/)
       if (clip) {
         await router.push({ name: 'clip-detail', params: { id: clip[1] }, hash: clip[2] ? `#${clip[2]}` : '' })

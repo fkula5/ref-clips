@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HistoryNotice from '../components/common/HistoryNotice.vue'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmAction from '../components/common/ConfirmAction.vue'
@@ -22,6 +23,7 @@ interface Page {
   requests: Applicant[]
   invites: { id: number; created: string; expires: string; creator: string | null }[]
   invite_days: number
+  shares_history?: boolean
 }
 interface Applicant { id: number; name: string; email: string; active: boolean; date: string }
 type Pending = { kind: 'remove' | 'coach'; member: Member } | { kind: 'reject'; member: Applicant }
@@ -117,6 +119,7 @@ function labels(member: Member) {
           <q-btn flat no-caps label="Przywróć organizację" :disable="saving" @click="stateChange = true" />
         </template>
       </q-banner>
+      <HistoryNotice v-if="data.shares_history && !data.archived && (data.accounts || data.requests.length)" audience="approving" />
       <q-card v-if="data.accounts" flat bordered class="q-mb-lg">
         <q-card-section>
           <h2 class="text-h6">Koordynator</h2>

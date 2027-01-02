@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app import archive, permissions, share, training_sets, workspaces
 from app.auth import require
 from app.db import get_db
-from app.loaders import creation_workspace, current_workspace, get_clip, get_training_set
+from app.loaders import clip_set_workspace, creation_workspace, current_workspace, get_clip, get_training_set
 from app.models import Clip, TrainingSet, User
 from app.pagination import parse_page
 from app.storage import storage
@@ -197,10 +197,11 @@ def unpin_from_group(*, group_id: int, db: Session = Depends(get_db),
 
 @router.post("/clips/{clip_id}/sets")
 def add_clip_to_set(db: Session = Depends(get_db), clip: Clip = Depends(get_clip),
-                    user: User = require(permissions.can_add_clip_to_set, get_clip),
+                    user: User = require(permissions.can_create_set, clip_set_workspace),
+                    workspace_id: int = Depends(clip_set_workspace),
                     set_id: str = Form(""), new_name: str = Form("")):
     try:
-        training_set = training_sets.add_clip_to(db, user, clip, set_id, new_name)
+        training_set = training_sets.add_clip_to(db, user, clip, set_id, new_name, workspace_id)
     except SetError as exc:
         db.rollback()
         raise HTTPException(exc.status_code, str(exc)) from exc

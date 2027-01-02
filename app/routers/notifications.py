@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import notify, permissions, services
+from app import notify, permissions, services, sharing, workspaces
 from app.auth import current_user, require
 from app.db import get_db
 from app.models import NOTIFICATION_KINDS, RATING_VERDICTS, Notification, User
@@ -66,9 +66,14 @@ def read_one(db: Session = Depends(get_db), notification: Notification = Depends
 
 
 @router.post("/notifications/{notification_id}/open")
-def open_target(db: Session = Depends(get_db), notification: Notification = Depends(own_notification)):
+def open_target(request: Request, db: Session = Depends(get_db),
+                notification: Notification = Depends(own_notification)):
+    """With shared matches a target shows in several workspaces, so the one of the event is selected."""
+    answer = {"target": notify.target_url(notification)}
+    if sharing.enabled() and workspaces.is_member(db, request.state.user, notification.context_workspace_id):
+        request.state.session.workspace_id = answer["workspace_id"] = notification.context_workspace_id
     notify.mark_read(notification)
     notify.mark_target_read(db, notification.recipient_id, context=notification.context_workspace_id,
                             **notify.target_of(notification))
     db.commit()
-    return JSONResponse({"target": notify.target_url(notification)}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(answer, headers={"Cache-Control": "no-store"})

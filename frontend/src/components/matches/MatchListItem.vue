@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SharedBadge from '../common/SharedBadge.vue'
 import { clipCount } from '../../utils/plural'
 import type { Match } from '../../types/api'
 
@@ -15,6 +16,7 @@ const dateLabel = (value: string) => dateFormatter.format(new Date(`${value}T12:
         <span>{{ dateLabel(match.date) }}</span>
         <span v-if="match.level" class="info-category">{{ match.level }}</span>
         <span v-else>Bez ligi</span>
+        <SharedBadge v-if="match.shared" />
       </div>
       <h3>{{ match.teams }}</h3>
       <p class="crew meta-row" :class="match.officials.length ? 'info-person' : 'info-context'">

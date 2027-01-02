@@ -13,7 +13,7 @@ from app.timeutil import utcnow
 
 def public_links(db: Session, creator: User, workspace_id: int) -> None:
     """The account's public links to content of the workspace; its links elsewhere stay."""
-    matches = workspaces.match_ids(workspace_id)
+    matches = workspaces.home_match_ids(workspace_id)
     of_recording = ShareLink.video_id.in_(select(Video.id).where(Video.match_id.in_(matches)))
     of_clips = ShareLink.id.in_(select(ShareLinkClip.link_id).join(Clip, Clip.id == ShareLinkClip.clip_id)
                                 .where(Clip.match_id.in_(matches)))

@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Form, HTTPException, Re
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy.orm import Session
 
-from app import accounts, archive, audit, auth, config, digest, invites, mail, password_reset
+from app import accounts, archive, audit, auth, config, digest, invites, mail, password_reset, sharing
 from app.db import get_db
 from app.models import User, WorkspaceInvite
 from app.routers.auth import TOKEN_THROTTLE_MESSAGE
@@ -66,7 +66,8 @@ def join_page(request: Request, token: str, db: Session = Depends(get_db)):
         return refusal
     session = accounts.get_session(db, request.cookies.get(config.SESSION_COOKIE))
     member = session.user.membership(invite.workspace_id) if session else None
-    return _answer({"workspace": invite.workspace.name, "membership": member.status if member else None})
+    return _answer({"workspace": invite.workspace.name, "membership": member.status if member else None,
+                    **sharing.history_notice()})
 
 
 @public_router.post("/join/{token}/email")
@@ -101,7 +102,8 @@ def register_page(request: Request, token: str, db: Session = Depends(get_db)):
         return registration
     if refusal := _limited(request, db, "join_view", config.JOIN_VIEW_IP_MAX):
         return refusal
-    return _answer({"email": registration.email, "workspace": registration.invite.workspace.name})
+    return _answer({"email": registration.email, "workspace": registration.invite.workspace.name,
+                    **sharing.history_notice()})
 
 
 @public_router.post("/register/{token}")
