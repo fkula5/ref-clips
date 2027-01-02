@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.36.0](https://github.com/fkula5/ref-clips/compare/v1.35.0...v1.36.0) (2027-01-02)
+
+
+### Features
+
+* add a favicon and a home screen icon ([#146](https://github.com/fkula5/ref-clips/issues/146)) ([a9358e0](https://github.com/fkula5/ref-clips/commit/a9358e0c025c5a139137225af12d8c831cfb2d0d))
+* isolate ratings, comments, sheets and self-assessments by organization ([#143](https://github.com/fkula5/ref-clips/issues/143)) ([f615cd5](https://github.com/fkula5/ref-clips/commit/f615cd547db2d9bd956c6dc29f1e99c195d6508b))
+* show matches in every organization of their crew, behind a switch ([#148](https://github.com/fkula5/ref-clips/issues/148)) ([069783f](https://github.com/fkula5/ref-clips/commit/069783f33ae284a6d1c2abc84d04bbbbabf8bfec))
+
+
+### Bug Fixes
+
+* **auth:** stop the session refresh from adding a second Content-Length ([#145](https://github.com/fkula5/ref-clips/issues/145)) ([68a3da8](https://github.com/fkula5/ref-clips/commit/68a3da8391c7f6425991f86df220b0df612dce08))
+
 ## [1.35.0](https://github.com/fkula5/ref-clips/compare/v1.34.1...v1.35.0) (2027-01-01)
 
 
