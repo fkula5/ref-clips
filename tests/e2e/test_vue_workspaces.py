@@ -14,6 +14,7 @@ from sqlalchemy import select
 from app.models import DEFAULT_WORKSPACE_ID, AuthSession, Comment, Match, User, Workspace, WorkspaceMember
 from tests.e2e.conftest import UI, VUE_DIST, vue_login
 from tests.e2e.support import USERS, Server, overflow
+from tests.e2e.test_vue_player import PLAY
 
 counter = itertools.count(1)
 
@@ -339,7 +340,7 @@ def test_archiving_and_restoring_a_workspace(vue_ui, vue_server):
     referee.goto(f"/recordings/{video_id}")
     player = referee.locator("video")
     expect(player).to_be_visible()
-    player.evaluate("video => video.play()")
+    player.evaluate(PLAY)
     referee.wait_for_function("() => document.querySelector('video').currentTime > 0.2")
     player.evaluate("video => video.pause()")
     expect(referee.get_by_role("link", name="Pobierz nagranie")).to_be_visible()

@@ -6,6 +6,7 @@ import shutil
 from datetime import timedelta
 
 from playwright.sync_api import expect
+from tests.e2e.test_vue_player import play
 
 from app.models import Video
 from app.timeutil import utcnow
@@ -117,6 +118,6 @@ def test_admin_removes_the_full_recording_early_while_the_clips_still_play(vue_u
     clip_page = vue_ui.page("admin")
     clip_page.goto(f"/clips/{clip_id}")
     clip_page.wait_for_function("() => document.querySelector('video')?.readyState >= 1 && document.querySelector('video').duration > 0")
-    clip_page.evaluate("document.querySelector('video').play()")
+    play(clip_page, "document.querySelector('video')")
     clip_page.wait_for_function("() => document.querySelector('video')?.currentTime > 0.5")
     expect(clip_page.get_by_role("link", name="Pokaż w pełnym nagraniu")).to_have_count(0)

@@ -11,12 +11,28 @@ from tests.e2e.support import press_together
 VIDEO = "document.querySelector('.recording-studio video')"
 
 
+# `page.evaluate` has no timeout of its own: a media promise that never settles hangs until the whole run is killed.
+PLAY = """video => Promise.race([video.play(), new Promise((_, reject) => setTimeout(() => reject(new Error(
+    `play did not start: readyState ${video.readyState}, networkState ${video.networkState}`)), 15000))])"""
+
+
+def play(page: Page, video: str = VIDEO) -> None:
+    page.evaluate(f"({PLAY})({video})")
+
+
 def seek_to(page: Page, seconds: float) -> None:
-    page.evaluate(f"""new Promise(resolve => {{
-        const v = {VIDEO};
-        v.addEventListener('seeked', () => resolve(), {{once: true}});
-        v.currentTime = {seconds};
-    }})""")
+    # Asked again when `seeked` does not come, and on whichever element the page has by then.
+    page.evaluate(f"""async () => {{
+        let v;
+        for (let attempt = 0; attempt < 3; attempt++) {{
+            v = {VIDEO};
+            const seeked = new Promise(resolve => v.addEventListener('seeked', () => resolve(true), {{once: true}}));
+            v.currentTime = {seconds};
+            if (await Promise.race([seeked, new Promise(resolve => setTimeout(resolve, 5000, false))])) return;
+        }}
+        throw new Error(`seek did not finish: readyState ${{v.readyState}}, networkState ${{v.networkState}}, ` +
+            `seeking ${{v.seeking}}, currentTime ${{v.currentTime}}`);
+    }}""")
 
 
 def open_recording(vue_ui, role="admin", *, content="Q1,Q2", mobile=False) -> tuple[Page, int, int]:
@@ -80,7 +96,7 @@ def test_z_marks_during_playback_a_double_press_is_one_marker_and_backspace_undo
     page, _, video_id = open_recording(vue_ui)
     expect(page.get_by_text("Brak znaczników.")).to_be_visible()
     seek_to(page, 12)
-    page.evaluate(f"{VIDEO}.play()")
+    play(page)
     page.wait_for_function(f"() => !{VIDEO}.paused && {VIDEO}.currentTime > 12.5")
     page.keyboard.press("z")
     expect(page.get_by_text(re.compile(r"Znacznik zapisany w 0:1[2-4]"))).to_be_visible()
@@ -116,7 +132,7 @@ def vue_server_clips(vue_ui, video_id: int):
 def test_m_opens_a_note_that_swallows_shortcuts_and_saves_a_described_marker(vue_ui):
     page, _, video_id = open_recording(vue_ui)
     seek_to(page, 25)
-    page.evaluate(f"{VIDEO}.play()")
+    play(page)
     page.wait_for_function(f"() => !{VIDEO}.paused")
     page.keyboard.press("m")
     note = page.get_by_label("Notatka do znacznika")
@@ -179,7 +195,7 @@ def test_a_referee_outside_the_crew_sees_the_recording_but_cannot_mark(vue_ui):
     page.get_by_role("link", name="Otwórz analizę").click()
     expect(page).to_have_url(re.compile(rf"/recordings/{video_id}$"))
     wait_ready(page)
-    page.evaluate(f"{VIDEO}.play()")
+    play(page)
     page.wait_for_function(f"() => {VIDEO}.currentTime > 0.3")
     expect(page.get_by_role("button", name=re.compile(r"Wytnij|Cofnij znacznik|Znacznik z notatką|Początek Q\d \(Q\)"))
            ).to_have_count(0)

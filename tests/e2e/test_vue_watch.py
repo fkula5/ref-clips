@@ -5,7 +5,7 @@ import re
 
 from playwright.sync_api import expect
 
-from tests.e2e.test_vue_player import VIDEO, open_recording, seek_to, wait_ready
+from tests.e2e.test_vue_player import VIDEO, open_recording, play, seek_to, wait_ready
 
 INSTALL_SOCKET_LOG = """
 window.__sockets = [];
@@ -39,7 +39,7 @@ def test_two_viewers_follow_the_leader_mark_together_and_hand_over_control(vue_u
     expect(follower.get_by_role("button", name="Przekaż sterowanie")).to_have_count(0)
 
     seek_to(leader, 20)
-    leader.evaluate(f"{VIDEO}.play()")
+    play(leader)
     follower.wait_for_function(f"() => {VIDEO}.currentTime > 20.3 && !{VIDEO}.paused")
     assert abs(position(follower) - position(leader)) < 1.0
     leader.evaluate(f"{VIDEO}.playbackRate = 0.5")

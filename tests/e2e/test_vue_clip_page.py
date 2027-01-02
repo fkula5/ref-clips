@@ -6,6 +6,7 @@ import re
 
 import pytest
 from playwright.sync_api import Page, expect
+from tests.e2e.test_vue_player import play
 
 CLIP_VIDEO = "document.querySelector('video-player video')"
 
@@ -60,7 +61,7 @@ def test_the_clip_plays_a_30_s_file_with_the_quarter_and_time_since_its_start(vu
     expect(page.locator(".state-badge").first).to_have_text("wycięty")
     expect(page.get_by_role("link", name="Pobierz MP4")).to_have_attribute("href", f"/clips/{clip_id}/download")
 
-    page.evaluate(f"{CLIP_VIDEO}.play()")
+    play(page, CLIP_VIDEO)
     page.wait_for_function(f"() => {CLIP_VIDEO}.currentTime > 0.5")
     page.get_by_role("link", name="Pokaż w pełnym nagraniu").click()
     expect(page).to_have_url(re.compile(rf"/recordings/{video_id}\?t=30$"))
