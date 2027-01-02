@@ -5,7 +5,7 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -51,6 +51,16 @@ if not (frontend_dist / "index.html").is_file():
                        "REFCLIPS_FRONTEND_DIST at it (the Docker image already contains it).")
 app.add_middleware(VueShell, directory=frontend_dist)
 app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="vue-assets")
+
+
+def _serve_icon(name: str, media_type: str) -> None:
+    app.add_api_route(f"/{name}", lambda: FileResponse(frontend_dist / name, media_type=media_type),
+                      methods=["GET", "HEAD"], include_in_schema=False)
+
+
+for _name, _type in (("favicon.ico", "image/x-icon"), ("favicon.svg", "image/svg+xml"),
+                     ("apple-touch-icon.png", "image/png")):
+    _serve_icon(_name, _type)
 app.add_middleware(VaryAccept)  # outside the Vue shell: it answers the same URLs as the JSON routes
 app.add_middleware(ContentSecurityPolicyMiddleware)
 app.add_middleware(audit.AuditMiddleware)  # last = outermost: sees the final status of every request
